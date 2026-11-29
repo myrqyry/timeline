@@ -123,6 +123,11 @@ inline const char *MOON_PAUSE =
 
 inline const char *MOON_STOP = "<rect x=\"5\" y=\"5\" width=\"14\" height=\"14\" rx=\"2\"/>";
 
+// Colorway's record symbol, adapted to the IconaMoon Bold stroke wrapper.
+inline const char *MOON_RECORD = "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/>"
+				 "<circle cx=\"12\" cy=\"12\" r=\"4\" fill=\"currentColor\" stroke=\"none\"/>";
+inline const char *MOON_RECORD_ACTIVE = "<circle cx=\"12\" cy=\"12\" r=\"8.5\" fill=\"currentColor\"/>";
+
 inline const char *MOON_UNDO = "<path d=\"M9 4L3 10L9 16M3 10H15C19 10 21 13 21 17V20\"/>";
 inline const char *MOON_REDO = "<path d=\"M15 4L21 10L15 16M21 10H9C5 10 3 13 3 17V20\"/>";
 

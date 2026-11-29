@@ -4590,6 +4590,46 @@ private slots:
 		QCOMPARE(recorder.finish().size(), size_t(1199));
 	}
 
+	void testTimelineRecordToolbarVisibility()
+	{
+		QTemporaryDir dir;
+		const auto path = dir.filePath("timeline.json");
+		TimelineDock dock(nullptr, path);
+		dock.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&dock));
+		auto *rec = dock.findChild<QPushButton *>("timeline-record-automation-btn");
+		auto *play = dock.findChild<QPushButton *>("timeline-play-btn");
+		auto *stop = dock.findChild<QPushButton *>("timeline-stop-btn");
+		auto *showRecord = dock.findChild<QCheckBox *>("timeline-show-record");
+		auto *compact = dock.findChild<QCheckBox *>("timeline-compact-mode");
+		QVERIFY(rec && play && stop && compact);
+		QVERIFY(rec->text().isEmpty() && !rec->icon().isNull());
+		QCOMPARE(rec->size(), play->size());
+		QCOMPARE(rec->iconSize(), stop->iconSize());
+		QVERIFY(!rec->accessibleName().isEmpty());
+		QVERIFY(showRecord && showRecord->isChecked() && rec->isVisible());
+		const auto idle = rec->icon().pixmap(rec->iconSize()).toImage();
+		rec->click();
+		QVERIFY(rec->isChecked() && !showRecord->isEnabled());
+		QVERIFY(rec->icon().pixmap(rec->iconSize()).toImage() != idle);
+		rec->click();
+		QVERIFY(showRecord->isEnabled() && !rec->isChecked());
+		showRecord->setChecked(false);
+		QVERIFY(rec->isHidden());
+		compact->setChecked(true);
+		QVERIFY(rec->isHidden());
+		QCOMPARE(rec->size(), play->size());
+		dock.save();
+		TimelineDock restored(nullptr, path);
+		restored.load();
+		restored.show();
+		QVERIFY(restored.findChild<QPushButton *>("timeline-record-automation-btn")->isHidden());
+		auto *toggle = restored.findChild<QCheckBox *>("timeline-show-record");
+		QVERIFY(toggle && !toggle->isChecked());
+		toggle->setChecked(true);
+		QVERIFY(restored.findChild<QPushButton *>("timeline-record-automation-btn")->isVisible());
+	}
+
 	void testMacroStripRecordingCapturesOnlyCommittedUserAdjustments()
 	{
 		auto *source = obs_source_create("timeline_parameter_probe", "Record source", nullptr, nullptr);

@@ -168,6 +168,8 @@ vertical audio dock.
 With Timeline **paused or stopped**, move its playhead to the desired starting
 position and press **Record** in the Timeline toolbar. Adjust sliders, knobs,
 XY pads, or numeric toggles on Macro Strip. Press **Record** again to finish.
+The Record icon matches the playback buttons; disable **Show Record button**
+in Timeline settings to hide it when not recording.
 The recorded adjustments appear as editable parameter cues, with successive
 numeric movements converted into short linear ramps. **Undo** removes the
 entire recorded take in one operation.

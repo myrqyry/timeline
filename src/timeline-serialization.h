@@ -19,6 +19,7 @@ struct TimelineDocument {
 	bool alternatingBg = false;
 	bool compactMode = false;
 	bool showEndTimeOnDock = true;
+	bool showRecordButton = true;
 	double currentTimeMs = 0.0;
 	double zoomPixelsPerSecond = 100.0;
 };
@@ -29,7 +30,7 @@ public:
 					double snapIntervalMs, double bpm, bool gridToBpm, double noteLengthBeats,
 					bool centerControls, bool alternatingBg, bool compactMode = false,
 					bool showEndTimeOnDock = true, double currentTimeMs = 0.0,
-					double zoomPixelsPerSecond = 100.0);
+					double zoomPixelsPerSecond = 100.0, bool showRecordButton = true);
 
 	static bool fromJsonDocument(const QJsonDocument &doc, TimelineModel &model, TimelineDocument &outDocument,
 				     QString *errorMessage = nullptr);

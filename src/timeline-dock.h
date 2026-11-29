@@ -109,6 +109,7 @@ private:
 	void updateZoomLabel();
 	void updateEndMarker();
 	void updatePlayButtonIcon();
+	void updateRecordButtonIcon();
 	void updateToolbarIcons();
 	void refreshTheme();
 	void refreshVisibleCueHealth();
@@ -199,6 +200,7 @@ private:
 	QCheckBox *centerControlsCheckbox = nullptr;
 	QCheckBox *alternatingBgCheckbox = nullptr;
 	QCheckBox *compactModeCheckbox = nullptr;
+	QCheckBox *showRecordCheckbox = nullptr;
 	QCheckBox *showEndTimeCheckbox = nullptr;
 	QDoubleSpinBox *endTimeSpinbox = nullptr;
 	QDoubleSpinBox *bpmSpinbox = nullptr;
@@ -215,6 +217,7 @@ private:
 	bool centerControls = true;
 	bool alternatingBg = false;
 	bool compactMode = false;
+	bool showRecordButton = true;
 	bool showEndTimeOnDock = true;
 	double bpm = 120.0;
 	bool gridToBpm = false;

@@ -4,6 +4,7 @@
 #include <QMainWindow>
 #include <QDockWidget>
 #include <QPushButton>
+#include <QCheckBox>
 #include <QSlider>
 #include <QMenu>
 #include <QTimer>
@@ -100,7 +101,13 @@ static void probe()
 	check("stable_native_ids", audio->objectName().startsWith("timeline_macro_strip_") &&
 					   scenes->objectName().startsWith("timeline_macro_strip_") &&
 					   audio->objectName() != scenes->objectName());
+	auto *timeline = findDock(main, "Timeline");
+	auto *rec = timeline ? timeline->findChild<QPushButton *>("timeline-record-automation-btn") : nullptr;
+	auto *play = timeline ? timeline->findChild<QPushButton *>("timeline-play-btn") : nullptr;
+	auto *stop = timeline ? timeline->findChild<QPushButton *>("timeline-stop-btn") : nullptr;
+	auto *showRecord = timeline ? timeline->findChild<QCheckBox *>("timeline-show-record") : nullptr;
 	if (restart) {
+		check("restored_record_hidden", rec && rec->isHidden() && showRecord && !showRecord->isChecked());
 		check("restored_audio_area", main->dockWidgetArea(audio) == Qt::RightDockWidgetArea);
 		check("restored_scenes_area", main->dockWidgetArea(scenes) == Qt::BottomDockWidgetArea);
 		check("restored_visible", audio->isVisible() && scenes->isVisible());
@@ -111,6 +118,49 @@ static void probe()
 		main->close();
 		return;
 	}
+	if (timeline) {
+		timeline->show();
+		timeline->raise();
+		QTest::qWait(150);
+	}
+	check("record_icon_parity", rec && play && stop && rec->isVisible() && rec->text().isEmpty() &&
+					    !rec->icon().isNull() && rec->size() == play->size() &&
+					    rec->iconSize() == stop->iconSize());
+	bool active = false, stopped = false, hidden = false, restored = false;
+	if (rec && showRecord) {
+		const auto before = rec->icon().pixmap(rec->iconSize()).toImage();
+		if (timeline)
+			timeline->grab().save(qEnvironmentVariable("MACROLAYOUT_ROOT") +
+					      "/timeline-record-visible.png");
+		QTest::mouseClick(rec, Qt::LeftButton);
+		active = rec->isChecked() && !showRecord->isEnabled() &&
+			 before != rec->icon().pixmap(rec->iconSize()).toImage();
+		QTest::mouseClick(rec, Qt::LeftButton);
+		stopped = !rec->isChecked() && showRecord->isEnabled();
+		auto *menu = timeline->findChild<QMenu *>("timeline-settings-menu");
+		auto toggle = [&] {
+			if (!menu)
+				return;
+			menu->popup(timeline->mapToGlobal(QPoint(10, 10)));
+			QTest::qWait(50);
+			QTest::mouseClick(showRecord, Qt::LeftButton, Qt::NoModifier,
+					  QPoint(8, showRecord->height() / 2));
+			menu->hide();
+			QTest::qWait(80);
+		};
+		toggle();
+		hidden = rec->isHidden() && !showRecord->isChecked();
+		if (timeline)
+			timeline->grab().save(qEnvironmentVariable("MACROLAYOUT_ROOT") + "/timeline-record-hidden.png");
+		toggle();
+		restored = rec->isVisible() && showRecord->isChecked();
+		toggle(); // persist the hidden choice through the native restart
+		QTest::qWait(300);
+	}
+	check("record_active_icon_and_guard", active);
+	check("record_finish", stopped);
+	check("record_hide_menu", hidden);
+	check("record_show_menu", restored);
 	// Other system-installed docks can constrain the available space.
 	// Hide them in this disposable profile; never touch normal OBS layout.
 	for (auto *dock : main->findChildren<QDockWidget *>())

@@ -325,7 +325,7 @@ void TimelineDock::save()
 	const QJsonObject root = TimelineSerialization::toJsonObject(
 		*model, loopCheckbox->isChecked(), endTimeSpinbox->value(), snapCheckbox->isChecked(),
 		getSnapIntervalMs(), bpm, gridToBpm, noteLengthBeats, centerControls, alternatingBg, compactMode,
-		showEndTimeOnDock, scheduler->getCurrentTime(), pixelsPerSecond);
+		showEndTimeOnDock, scheduler->getCurrentTime(), pixelsPerSecond, showRecordButton);
 	QString errorMessage;
 	if (TimelineSerialization::saveToFile(configPath, root, &errorMessage)) {
 		blog(LOG_DEBUG, "[Timeline] Saved → %s", configPath.toUtf8().constData());
@@ -385,7 +385,7 @@ void TimelineDock::load()
 		const QJsonObject root = TimelineSerialization::toJsonObject(
 			*model, loopCheckbox->isChecked(), endTimeSpinbox->value(), snapCheckbox->isChecked(),
 			getSnapIntervalMs(), bpm, gridToBpm, noteLengthBeats, centerControls, alternatingBg,
-			compactMode, showEndTimeOnDock, scheduler->getCurrentTime(), pixelsPerSecond);
+			compactMode, showEndTimeOnDock, scheduler->getCurrentTime(), pixelsPerSecond, showRecordButton);
 		if (TimelineSerialization::saveToFile(configPath, root, &errorMessage)) {
 			blog(LOG_INFO, "[Timeline] Default config created: %s", configPath.toUtf8().constData());
 		} else {
@@ -423,6 +423,12 @@ void TimelineDock::applyTimelineDocument(const TimelineDocument &doc)
 	alternatingBgCheckbox->blockSignals(true);
 	alternatingBgCheckbox->setChecked(alternatingBg);
 	alternatingBgCheckbox->blockSignals(false);
+	showRecordButton = doc.showRecordButton;
+	{
+		const QSignalBlocker blocker(showRecordCheckbox);
+		showRecordCheckbox->setChecked(showRecordButton);
+	}
+	updateControlsLayout();
 	compactMode = doc.compactMode;
 	compactModeCheckbox->blockSignals(true);
 	compactModeCheckbox->setChecked(compactMode);
@@ -495,6 +501,9 @@ void TimelineDock::setupUi()
 	recordAutomationButton = new QPushButton(obs_module_text("TimelineDock.RecordAutomation"), this);
 	recordAutomationButton->setObjectName("timeline-record-automation-btn");
 	recordAutomationButton->setCheckable(true);
+	recordAutomationButton->setAccessibleName(obs_module_text("TimelineDock.RecordAutomation"));
+	recordAutomationButton->setStyleSheet("QPushButton:checked { background-color: palette(highlight); }");
+	connect(recordAutomationButton, &QPushButton::toggled, this, [this] { updateRecordButtonIcon(); });
 	recordAutomationButton->setToolTip(obs_module_text("TimelineDock.RecordAutomationTooltip"));
 	zoomOutButton = new QPushButton("-", this);
 	zoomOutButton->setObjectName("timeline-zoom-out-btn");
@@ -672,6 +681,23 @@ void TimelineDock::setupUi()
 	QWidgetAction *compactAction = new QWidgetAction(settingsMenu);
 	compactAction->setDefaultWidget(compactModeCheckbox);
 	settingsMenu->addAction(compactAction);
+
+	showRecordCheckbox = new QCheckBox(obs_module_text("TimelineDock.ShowRecordButton"), this);
+	showRecordCheckbox->setObjectName("timeline-show-record");
+	showRecordCheckbox->setChecked(showRecordButton);
+	connect(showRecordCheckbox, &QCheckBox::toggled, this, [this](bool checked) {
+		if (automationRecorder.active()) {
+			const QSignalBlocker blocker(showRecordCheckbox);
+			showRecordCheckbox->setChecked(showRecordButton);
+			return;
+		}
+		showRecordButton = checked;
+		updateControlsLayout();
+		debounceSaveTimer->start();
+	});
+	auto *recordAction = new QWidgetAction(settingsMenu);
+	recordAction->setDefaultWidget(showRecordCheckbox);
+	settingsMenu->addAction(recordAction);
 
 	settingsMenu->addSeparator();
 	QWidget *endContainer = new QWidget(settingsMenu);
@@ -903,7 +929,10 @@ void TimelineDock::updateControlsLayout()
 	}
 	controlsLayout->addWidget(show(playButton));
 	controlsLayout->addWidget(show(stopButton));
-	controlsLayout->addWidget(show(recordAutomationButton));
+	if (showRecordButton)
+		controlsLayout->addWidget(show(recordAutomationButton));
+	else
+		recordAutomationButton->hide();
 	controlsLayout->addWidget(show(playbackSeparator));
 
 	// Time display sits close to playback controls (no large stretches)
@@ -1741,6 +1770,8 @@ void TimelineDock::finishAutomationRecording(bool commit)
 		const QSignalBlocker blocker(recordAutomationButton);
 		recordAutomationButton->setChecked(false);
 	}
+	updateRecordButtonIcon();
+	showRecordCheckbox->setEnabled(true);
 	playButton->setEnabled(true);
 	stopButton->setEnabled(true);
 	if (!events.empty()) {
@@ -1758,6 +1789,7 @@ void TimelineDock::onRecordAutomationClicked()
 		}
 		automationTimer.start();
 		automationStopTimer->start();
+		showRecordCheckbox->setEnabled(false);
 		playButton->setEnabled(false);
 		stopButton->setEnabled(false);
 	} else {
@@ -1907,7 +1939,7 @@ void TimelineDock::onSaveClicked()
 	const QJsonObject root = TimelineSerialization::toJsonObject(
 		*model, loopCheckbox->isChecked(), endTimeSpinbox->value(), snapCheckbox->isChecked(),
 		getSnapIntervalMs(), bpm, gridToBpm, noteLengthBeats, centerControls, alternatingBg, compactMode,
-		showEndTimeOnDock, scheduler->getCurrentTime(), pixelsPerSecond);
+		showEndTimeOnDock, scheduler->getCurrentTime(), pixelsPerSecond, showRecordButton);
 	QString errorMessage;
 	if (TimelineSerialization::saveToFile(fileName, root, &errorMessage)) {
 		blog(LOG_INFO, "[Timeline] Exported → %s", fileName.toStdString().c_str());
@@ -2943,6 +2975,18 @@ void TimelineDock::updatePlayButtonIcon()
 	}
 }
 
+void TimelineDock::updateRecordButtonIcon()
+{
+	const bool recording = recordAutomationButton->isChecked();
+	updateMoonButtonIcon(recordAutomationButton,
+			     recording ? ThemeIcons::MOON_RECORD_ACTIVE : ThemeIcons::MOON_RECORD,
+			     compactMode ? 28 : 32, QString(), 6);
+	recordAutomationButton->setAccessibleName(obs_module_text(recording ? "TimelineDock.FinishAutomationRecording"
+									    : "TimelineDock.RecordAutomation"));
+	recordAutomationButton->setToolTip(obs_module_text(recording ? "TimelineDock.FinishAutomationRecording"
+								     : "TimelineDock.RecordAutomationTooltip"));
+}
+
 void TimelineDock::updateToolbarIcons()
 {
 	int primarySize = compactMode ? 28 : 32;
@@ -2952,6 +2996,7 @@ void TimelineDock::updateToolbarIcons()
 	updateMoonButtonIcon(settingsButton, ThemeIcons::MOON_MENU, primarySize, QString(), 8);
 	updatePlayButtonIcon();
 	updateMoonButtonIcon(stopButton, ThemeIcons::MOON_STOP, primarySize, QString(), 6);
+	updateRecordButtonIcon();
 	updateMoonButtonIcon(zoomOutButton, ThemeIcons::MOON_MINUS, zoomSize, QString(), 6);
 	updateMoonButtonIcon(zoomInButton, ThemeIcons::MOON_PLUS, zoomSize, QString(), 6);
 	updateMoonButtonIcon(snapCheckbox,
