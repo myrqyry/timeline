@@ -10,6 +10,7 @@ struct MacroStripDefinition {
 	QString name = QStringLiteral("Macro Strip");
 	bool vertical = false;
 	QList<MacroButton> buttons;
+	bool compact = false;
 };
 
 class MacroSerialization {

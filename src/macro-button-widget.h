@@ -44,6 +44,10 @@ public:
 	// Macro Strip hit targets are larger than timeline event bubbles.
 	static constexpr double kBubbleSize = 30.0;
 	static constexpr int kGridCellSize = 36;
+	static constexpr int kCompactGridCellSize = 28;
+	static constexpr int kCompactControlHeight = 32;
+	static constexpr int kCompactLabelHeight = 16;
+	void setCompactMode(bool compact);
 	static constexpr int kLabelHeight = 18;
 	static constexpr int kControlHeight = 40;
 	static constexpr int kBottomHeight = 16;
@@ -77,6 +81,7 @@ private:
 	MacroButton m_button;
 	QSvgRenderer *m_renderer = nullptr;
 
+	bool m_compact = false;
 	bool m_gridCell = false;
 	int m_gridIndex = 0;
 	bool m_unassigned = false;

@@ -6384,6 +6384,104 @@ private slots:
 		QCOMPARE(MacroParameter::readText(text.binding).value(), QString("keep"));
 	}
 
+	void testMacroStripCompactModePreservesLiveControls()
+	{
+		QTemporaryDir dir;
+		auto *source = obs_source_create("timeline_parameter_probe", "Compact target", nullptr, nullptr);
+		QVERIFY(source);
+		auto cleanup = qScopeGuard([&] {
+			obs_source_remove(source);
+			obs_source_release(source);
+		});
+		MacroStripDock dock(nullptr, dir.filePath("macros.json"));
+		MacroButton text;
+		text.kind = MacroControlKind::Text;
+		text.binding = {QString::fromUtf8(obs_source_get_uuid(source)),
+				{},
+				"untouched",
+				MacroParameterType::Text};
+		text.gapBefore = 25;
+		MacroButton grid;
+		grid.kind = MacroControlKind::ButtonGrid;
+		grid.gridActions.resize(4);
+		for (auto &slot : grid.gridActions)
+			slot.id.clear();
+		MacroButton knob;
+		knob.kind = MacroControlKind::Knob;
+		knob.label = "Gain";
+		knob.binding = {text.binding.sourceUuid, {}, "gain", MacroParameterType::Float};
+		MacroButton xy;
+		xy.kind = MacroControlKind::XY;
+		xy.xySize = 48;
+		xy.label = "XY";
+		xy.binding = knob.binding;
+		xy.bindingY = {text.binding.sourceUuid, {}, "count", MacroParameterType::Integer};
+		for (const auto &button : {text, grid, knob, xy})
+			dock.buttonModel()->addButton(button);
+		dock.resize(800, 200);
+		dock.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&dock));
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QPointer<QLineEdit> entry = dock.findChild<QLineEdit *>("macro-parameter-text");
+		QPointer<QWidget> cell = dock.findChild<QWidget *>("macro-grid-cell-0");
+		QPointer<QWidget> dial = dock.findChild<QWidget *>("macro-parameter-knob");
+		QPointer<QWidget> pad = dock.findChild<QWidget *>("macro-parameter-xy");
+		auto *add = dock.findChild<QPushButton *>("macro-strip-add");
+		QVERIFY(entry && cell && dial && pad && add);
+		entry->setText("unsubmitted draft");
+		entry->setModified(true);
+		const auto normal = dock.toJson();
+		const int height = dock.minimumHeight();
+		const int textWidth = entry->width();
+		auto choose = [&](const QString &name) {
+			bool found = false;
+			QTimer::singleShot(0, &dock, [&] {
+				auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+				if (!menu)
+					return;
+				for (auto *action : menu->actions())
+					if (action->objectName() == name) {
+						found = true;
+						QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier,
+								  menu->actionGeometry(action).center());
+						return;
+					}
+				menu->close();
+			});
+			QTest::mouseClick(add, Qt::LeftButton);
+			QCoreApplication::processEvents();
+			return found;
+		};
+		QVERIFY(choose("macro-strip-compact"));
+		QVERIFY(entry && cell && dial && pad);
+		QCOMPARE(entry->text(), QString("unsubmitted draft"));
+		QVERIFY(entry->isModified());
+		QCOMPARE(MacroParameter::readText(text.binding).value(), QString("keep"));
+		QVERIFY(entry->width() < textWidth);
+		QCOMPARE(cell->size(), QSize(28, 28));
+		QCOMPARE(dial->size(), QSize(28, 28));
+		QCOMPARE(pad->size(), QSize(48, 48));
+		QVERIFY(dock.minimumHeight() < height);
+		QVERIFY(dock.toJson()["compactMode"].toBool());
+		QCOMPARE(dock.toJson()["buttons"], normal["buttons"]);
+		QVERIFY(dock.saveNow());
+		MacroStripDock restored(nullptr, dir.filePath("macros.json"));
+		QVERIFY(restored.loadNow());
+		QVERIFY(restored.toJson()["compactMode"].toBool());
+		QCOMPARE(restored.findChild<QWidget *>("macro-grid-cell-0")->size(), QSize(28, 28));
+		QVERIFY(choose("macro-strip-compact"));
+		QCOMPARE(dock.toJson(), normal);
+		QCOMPARE(entry->width(), textWidth);
+		QCOMPARE(cell->size(), QSize(36, 36));
+		QCOMPARE(dock.minimumHeight(), height);
+		QVERIFY(entry->isModified());
+		QVERIFY(choose("macro-strip-vertical"));
+		QVERIFY(choose("macro-strip-compact"));
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QCOMPARE(dock.findChild<QWidget *>("macro-grid-cell-0")->size(), QSize(28, 28));
+		QCOMPARE(dock.findChild<QWidget *>("macro-parameter-knob")->size(), QSize(28, 28));
+	}
+
 	void testDockSurvivesThemeEvent()
 	{
 		MacroStripDock dock;

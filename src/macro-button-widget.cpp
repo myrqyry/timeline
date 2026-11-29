@@ -95,15 +95,31 @@ void MacroButtonWidget::setGridCell(bool unassigned, int index)
 	m_gridIndex = index;
 	setAccessibleName(unassigned ? tr("Assign action") : fallbackLabel(m_button));
 	setToolTip(accessibleName());
-	setFixedSize(kGridCellSize, kGridCellSize);
-	setRowHeights(0, kGridCellSize, 0);
+	const int extent = m_compact ? kCompactGridCellSize : kGridCellSize;
+	setFixedSize(extent, extent);
+	setRowHeights(0, extent, 0);
 	rebuildRenderer();
+}
+
+void MacroButtonWidget::setCompactMode(bool compact)
+{
+	if (m_compact == compact)
+		return;
+	m_compact = compact;
+	if (m_gridCell) {
+		const int extent = compact ? kCompactGridCellSize : kGridCellSize;
+		setFixedSize(extent, extent);
+		setRowHeights(0, extent, 0);
+	}
+	updateGeometry();
+	update();
 }
 
 QSize MacroButtonWidget::sizeHint() const
 {
 	if (m_gridCell)
-		return QSize(kGridCellSize, kGridCellSize);
+		return QSize(m_compact ? kCompactGridCellSize : kGridCellSize,
+			     m_compact ? kCompactGridCellSize : kGridCellSize);
 	QFont labelFont = font();
 	labelFont.setPointSize(8);
 	labelFont.setBold(true);
@@ -112,7 +128,7 @@ QSize MacroButtonWidget::sizeHint() const
 	labelWidth = std::max(labelWidth,
 			      qCeil(QFontMetricsF(labelFont, this).horizontalAdvance(m_button.bottomLabel)) + 10);
 	// Keep labels readable without making a long macro name dominate the strip.
-	return QSize(qBound(static_cast<int>(kBubbleSize) + 12, labelWidth, 160),
+	return QSize(qBound(m_compact ? 30 : static_cast<int>(kBubbleSize) + 12, labelWidth, m_compact ? 120 : 160),
 		     m_labelHeight + m_controlHeight + m_bottomHeight);
 }
 
@@ -186,7 +202,7 @@ void MacroButtonWidget::paintEvent(QPaintEvent *event)
 	painter.setRenderHint(QPainter::Antialiasing);
 	painter.setRenderHint(QPainter::TextAntialiasing);
 
-	const double bubble = kBubbleSize;
+	const double bubble = m_compact ? 22.0 : kBubbleSize;
 	const QColor fill = effectiveColor();
 	const double bubbleGrowth = motion.value().x();
 	const double radius = (bubble + bubbleGrowth) / 2.0;
@@ -198,7 +214,7 @@ void MacroButtonWidget::paintEvent(QPaintEvent *event)
 		glow.setAlpha(qRound(80 * motion.value().y()));
 		painter.setPen(Qt::NoPen);
 		painter.setBrush(QBrush(glow));
-		const double halo = m_gridCell ? 1.0 : 3.0;
+		const double halo = m_gridCell || m_compact ? 1.0 : 3.0;
 		painter.drawEllipse(center, radius + halo, radius + halo);
 	}
 
@@ -214,7 +230,7 @@ void MacroButtonWidget::paintEvent(QPaintEvent *event)
 		painter.drawLine(center + QPointF(-4, 0), center + QPointF(4, 0));
 		painter.drawLine(center + QPointF(0, -4), center + QPointF(0, 4));
 	} else if (m_renderer && m_renderer->isValid()) {
-		const double pad = 6.0;
+		const double pad = m_compact ? 4.0 : 6.0;
 		const QRectF iconRect(center.x() - radius + pad, center.y() - radius + pad, (radius - pad) * 2.0,
 				      (radius - pad) * 2.0);
 		m_renderer->render(&painter, iconRect);

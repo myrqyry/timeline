@@ -127,6 +127,7 @@ private:
 	void addStrip();
 	void renameStrip();
 	void setStripVertical(bool vertical);
+	void setStripCompact(bool compact);
 	void removeStrip();
 	void editGridCell(const QString &id, int index);
 	void editGrid(const QString &id);

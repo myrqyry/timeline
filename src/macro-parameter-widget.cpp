@@ -545,7 +545,8 @@ public:
 		row = new QWidget(this);
 		auto *controls = new QVBoxLayout(row);
 		controls->setContentsMargins(0, 0, 0, 0);
-		pad = new XYPad(row, button.padSize());
+		normalPadSize = button.padSize();
+		pad = new XYPad(row, normalPadSize);
 		pad->setAccessibleName(title + tr(" XY pad"));
 		pad->setAccessibleDescription(tr("Arrow keys adjust individual axes."));
 		controls->addWidget(pad, 0, Qt::AlignCenter);
@@ -588,6 +589,11 @@ public:
 		setRowHeights(size.width(), size.height(),
 			      button.hasBottomCaption() ? MacroButtonWidget::kBottomHeight : 0);
 		refresh();
+	}
+	void setCompactMode(bool compact)
+	{
+		const int extent = compact && normalPadSize == 40 ? 32 : normalPadSize;
+		pad->setFixedSize(extent, extent);
 	}
 	QSize requiredRows() const
 	{
@@ -673,6 +679,7 @@ private:
 	StableCaption *bottom;
 	QWidget *row;
 	XYPad *pad;
+	int normalPadSize = 40;
 	QTimer writer;
 	std::shared_ptr<MacroParameterMonitor> monitor = MacroParameterMonitor::acquire();
 };
@@ -852,6 +859,26 @@ public:
 			      button.hasBottomCaption() ? MacroButtonWidget::kBottomHeight : 0);
 	}
 
+	void setCompactMode(bool compactMode)
+	{
+		compact = compactMode;
+		const int extent = compact ? MacroButtonWidget::kCompactGridCellSize : MacroButtonWidget::kGridCellSize;
+		if (auto *dial = qobject_cast<QDial *>(slider))
+			dial->setFixedSize(extent, extent);
+		else if (slider && slider->orientation() == Qt::Vertical)
+			slider->setFixedHeight(compact ? 76 : 100);
+		else if (slider) {
+			slider->setFixedWidth(compact ? 76 : 100);
+			slider->setMinimumHeight(compact ? 22 : 30);
+		}
+		if (textEntry) {
+			textEntry->setFixedWidth(compact ? 110 : 140);
+			editText->setFixedWidth(compact ? 120 : 160);
+			for (QWidget *input : {static_cast<QWidget *>(textEntry), static_cast<QWidget *>(editText),
+					       static_cast<QWidget *>(applyText)})
+				input->setMinimumHeight(compact ? 22 : 30);
+		}
+	}
 	QSize requiredRows() const
 	{
 		const int labelHeight =
@@ -861,8 +888,10 @@ public:
 			editText->ensurePolished();
 			applyText->ensurePolished();
 			return QSize(labelHeight,
-				     std::max({MacroButtonWidget::kControlHeight, textEntry->sizeHint().height(),
-					       editText->sizeHint().height(), applyText->sizeHint().height()}));
+				     std::max({(compact ? MacroButtonWidget::kCompactControlHeight
+							: MacroButtonWidget::kControlHeight),
+					       textEntry->sizeHint().height(), editText->sizeHint().height(),
+					       applyText->sizeHint().height()}));
 		}
 		auto *input = slider ? static_cast<QWidget *>(slider) : static_cast<QWidget *>(toggle);
 		input->ensurePolished();
@@ -871,7 +900,9 @@ public:
 		const int height = (qobject_cast<QDial *>(input) || (slider && slider->orientation() == Qt::Vertical))
 					   ? input->height()
 					   : std::max(input->sizeHint().height(), input->minimumSizeHint().height());
-		return QSize(labelHeight, std::max(MacroButtonWidget::kControlHeight, height));
+		return QSize(labelHeight, std::max((compact ? MacroButtonWidget::kCompactControlHeight
+							    : MacroButtonWidget::kControlHeight),
+						   height));
 	}
 	void setRowHeights(int labelHeight, int controlHeight, int bottomHeight)
 	{
@@ -1064,6 +1095,7 @@ private:
 	QWidget *controlRow = nullptr;
 	QString title, subtitle;
 	bool showValue;
+	bool compact = false;
 	std::shared_ptr<MacroParameterMonitor> monitor = MacroParameterMonitor::acquire();
 	QTimer writeTimer;
 	int pollCount = 0;
@@ -1075,6 +1107,14 @@ QWidget *createMacroParameterWidget(const MacroButton &button, QWidget *parent, 
 	if (button.kind == MacroControlKind::XY)
 		return new XYParameterWidget(button, parent, std::move(onCommitted));
 	return new ParameterWidget(button, parent, std::move(onCommitted));
+}
+
+void setMacroParameterCompact(QWidget *widget, bool compact)
+{
+	if (auto *control = dynamic_cast<ParameterWidget *>(widget))
+		control->setCompactMode(compact);
+	else if (auto *xy = dynamic_cast<XYParameterWidget *>(widget))
+		xy->setCompactMode(compact);
 }
 
 QSize macroParameterRequiredRows(QWidget *widget)

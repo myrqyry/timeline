@@ -439,6 +439,7 @@ void MacroStripDock::addIndividualStrip(bool detach)
 		if (!ok || strip.name.isEmpty())
 			return;
 		strip.vertical = m_strips[m_activeStrip].vertical;
+		strip.compact = m_strips[m_activeStrip].compact;
 	}
 	m_individualStrips.append(strip);
 	syncIndividualDocks();
@@ -582,6 +583,7 @@ void MacroStripDock::rebuildFromModel()
 						       });
 		}
 		w->setProperty("macro-control-id", b.id);
+		w->setProperty("macro-bottom-caption", b.hasBottomCaption());
 		w->setEnabled(!m_editLayout);
 		w->setContextMenuPolicy(Qt::CustomContextMenu);
 		connect(w, &QWidget::customContextMenuRequested, this, [this, w, id = b.id](const QPoint &pos) {
@@ -649,67 +651,83 @@ void MacroStripDock::rebuildFromModel()
 
 void MacroStripDock::updateStripHeight()
 {
-	const bool vertical = m_strips[m_activeStrip].vertical;
+	const auto &strip = m_strips[m_activeStrip];
+	const bool vertical = strip.vertical;
+	const bool compact = strip.compact;
+	const int cellExtent = compact ? MacroButtonWidget::kCompactGridCellSize : MacroButtonWidget::kGridCellSize;
+	const int minLabel = compact ? MacroButtonWidget::kCompactLabelHeight : MacroButtonWidget::kLabelHeight;
+	const int minControl = compact ? MacroButtonWidget::kCompactControlHeight : MacroButtonWidget::kControlHeight;
+	m_addButton->setFixedSize(compact ? 28 : 32, compact ? 28 : 32);
+	m_stripLayout->setSpacing(compact ? 4 : 6);
 	m_buttonContainer->setMinimumHeight(0);
 	m_buttonContainer->setMaximumHeight(QWIDGETSIZE_MAX);
 	m_scrollArea->setMinimumHeight(0);
 	m_scrollArea->setMaximumHeight(QWIDGETSIZE_MAX);
 	const int tabHeight = m_strips.size() > 1 ? m_tabs->sizeHint().height() + layout()->spacing() : 0;
 	const auto margins = layout()->contentsMargins();
+	QFont captionFont = font();
+	captionFont.setPointSize(8);
+	captionFont.setBold(true);
+	const int baseLabel = std::max(minLabel, QFontMetrics(captionFont).height() + 2);
+	captionFont.setBold(false);
+	const int baseBottom = std::max(MacroButtonWidget::kBottomHeight, QFontMetrics(captionFont).height() + 2);
+	int labelHeight = baseLabel, controlHeight = minControl, bottomHeight = 0;
+
+	struct Rows {
+		QWidget *widget;
+		int label, control, bottom;
+	};
+	QList<Rows> controls;
+	for (int i = 0; i < m_buttonLayout->count(); ++i) {
+		auto *widget = m_buttonLayout->itemAt(i)->widget();
+		if (!widget || !widget->property("macro-control-id").isValid())
+			continue;
+		int label = baseLabel, control = minControl;
+		if (auto *action = qobject_cast<MacroButtonWidget *>(widget))
+			action->setCompactMode(compact);
+		else if (widget->objectName() == "macro-button-grid") {
+			for (auto *cell : widget->findChildren<MacroButtonWidget *>())
+				cell->setCompactMode(compact);
+			auto *caption = widget->findChild<QLabel *>("macro-grid-caption");
+			caption->ensurePolished();
+			label = std::max(label, caption->sizeHint().height());
+			control = std::max(control, 2 * cellExtent);
+		} else {
+			setMacroParameterCompact(widget, compact);
+			const auto required = macroParameterRequiredRows(widget);
+			label = std::max(label, required.width());
+			control = std::max(control, required.height());
+		}
+		const int bottom = widget->property("macro-bottom-caption").toBool() ? baseBottom : 0;
+		controls.append({widget, label, control, bottom});
+		labelHeight = std::max(labelHeight, label);
+		controlHeight = std::max(controlHeight, control);
+		bottomHeight = std::max(bottomHeight, bottom);
+	}
+	for (const auto &rows : controls) {
+		auto *widget = rows.widget;
+		const int label = vertical ? rows.label : labelHeight;
+		const int control = vertical ? rows.control : controlHeight;
+		const int bottom = vertical ? rows.bottom : bottomHeight;
+		if (auto *action = qobject_cast<MacroButtonWidget *>(widget))
+			action->setRowHeights(label, control, bottom);
+		else if (widget->objectName() == "macro-button-grid") {
+			widget->findChild<QLabel *>("macro-grid-caption")->setFixedHeight(label);
+			widget->findChild<QWidget *>("macro-grid-control-row")->setFixedHeight(control);
+			auto *caption = widget->findChild<QLabel *>("macro-grid-bottom-caption");
+			caption->setFixedHeight(bottom);
+			caption->setVisible(bottom > 0);
+			widget->setFixedHeight(label + control + bottom);
+		} else
+			setMacroParameterRows(widget, label, control, bottom);
+	}
 	if (vertical) {
 		setMinimumHeight(tabHeight + m_addButton->height() + 48 + margins.top() + margins.bottom());
 		return;
 	}
-	QFont captionFont = font();
-	captionFont.setPointSize(8);
-	captionFont.setBold(true);
-	int labelHeight = std::max(MacroButtonWidget::kLabelHeight, QFontMetrics(captionFont).height() + 2);
-	int controlHeight = MacroButtonWidget::kControlHeight;
-	QFont bottomFont = captionFont;
-	bottomFont.setBold(false);
-	int bottomHeight = 0;
-	for (const auto &button : m_model.buttons())
-		if (button.hasBottomCaption()) {
-			bottomHeight =
-				std::max(MacroButtonWidget::kBottomHeight, QFontMetrics(bottomFont).height() + 2);
-			break;
-		}
-	for (int i = 0; i < m_buttonLayout->count(); ++i) {
-		if (auto *widget = m_buttonLayout->itemAt(i)->widget()) {
-			if (widget->objectName() == "macro-button-grid") {
-				auto *caption = widget->findChild<QLabel *>("macro-grid-caption");
-				if (caption)
-					labelHeight = std::max(labelHeight, caption->sizeHint().height());
-				controlHeight = std::max(controlHeight, 2 * MacroButtonWidget::kGridCellSize);
-			}
-			const QSize required = macroParameterRequiredRows(widget);
-			labelHeight = std::max(labelHeight, required.width());
-			controlHeight = std::max(controlHeight, required.height());
-		}
-	}
-	for (int i = 0; i < m_buttonLayout->count(); ++i) {
-		if (auto *widget = m_buttonLayout->itemAt(i)->widget()) {
-			if (auto *action = qobject_cast<MacroButtonWidget *>(widget))
-				action->setRowHeights(labelHeight, controlHeight, bottomHeight);
-			else if (widget->objectName() == "macro-button-grid") {
-				widget->findChild<QLabel *>("macro-grid-caption")->setFixedHeight(labelHeight);
-				widget->findChild<QWidget *>("macro-grid-control-row")->setFixedHeight(controlHeight);
-				auto *bottom = widget->findChild<QLabel *>("macro-grid-bottom-caption");
-				bottom->setFixedHeight(bottomHeight);
-				bottom->setVisible(bottomHeight > 0);
-				widget->setFixedHeight(labelHeight + controlHeight + bottomHeight);
-			} else
-				setMacroParameterRows(widget, labelHeight, controlHeight, bottomHeight);
-		}
-	}
-	int contentHeight = labelHeight + controlHeight + bottomHeight;
-	for (int i = 0; i < m_buttonLayout->count(); ++i)
-		if (auto *widget = m_buttonLayout->itemAt(i)->widget();
-		    widget && widget->objectName() == "macro-button-grid")
-			contentHeight = std::max(contentHeight, widget->sizeHint().height());
+	const int contentHeight = labelHeight + controlHeight + bottomHeight;
 	m_buttonContainer->setFixedHeight(contentHeight);
-	// Keep the content strip compact, reserving its horizontal scrollbar
-	// even when it is not currently visible. The outer dock stays resizable.
+	// Reserve the native scrollbar without clipping its controls at narrow widths.
 	const int scrollHeight = contentHeight + m_scrollArea->horizontalScrollBar()->sizeHint().height() +
 				 2 * m_scrollArea->frameWidth();
 	m_scrollArea->setFixedHeight(scrollHeight);
@@ -922,6 +940,7 @@ void MacroStripDock::addStrip()
 	MacroStripDefinition strip;
 	strip.name = name;
 	strip.vertical = m_strips[m_activeStrip].vertical;
+	strip.compact = m_strips[m_activeStrip].compact;
 	m_strips.append(strip);
 	selectStrip(m_strips.size() - 1);
 }
@@ -946,6 +965,17 @@ void MacroStripDock::setStripVertical(bool vertical)
 		return;
 	m_strips[m_activeStrip].vertical = vertical;
 	rebuildFromModel();
+}
+
+void MacroStripDock::setStripCompact(bool compact)
+{
+	if (m_strips[m_activeStrip].compact == compact)
+		return;
+	stopLayoutAnimation();
+	m_strips[m_activeStrip].compact = compact;
+	// Resize in place so unsent text and the current control state survive.
+	updateStripHeight();
+	emit saveRequested();
 }
 
 void MacroStripDock::removeStrip()
@@ -1197,6 +1227,10 @@ void MacroStripDock::addButtonAtEnd()
 	orientation->setCheckable(true);
 	orientation->setChecked(m_strips[m_activeStrip].vertical);
 	orientation->setObjectName("macro-strip-vertical");
+	auto *compact = menu.addAction(tr("Compact mode"));
+	compact->setObjectName("macro-strip-compact");
+	compact->setCheckable(true);
+	compact->setChecked(m_strips[m_activeStrip].compact);
 	auto *remove = menu.addAction(tr("Remove strip…"));
 	remove->setEnabled(m_workspaceOwner || m_strips.size() > 1);
 	auto *chosen = menu.exec(m_addButton->mapToGlobal(QPoint(0, m_addButton->height())));
@@ -1235,6 +1269,8 @@ void MacroStripDock::addButtonAtEnd()
 		renameStrip();
 	} else if (chosen == orientation) {
 		setStripVertical(orientation->isChecked());
+	} else if (chosen == compact) {
+		setStripCompact(compact->isChecked());
 	} else if (chosen == remove) {
 		if (m_workspaceOwner) {
 			if (QMessageBox::question(this, tr("Remove individual strip"),

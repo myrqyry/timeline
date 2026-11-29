@@ -120,6 +120,7 @@ orientation.
 
 | In the **+** menu | What happens |
 | --- | --- |
+| **Compact mode** | Shrink controls and the strip footprint without changing actions, values, custom colors, or saved spacing. Remembered separately for each strip. |
 | **New strip…** | Add a named tab to the main Macro Strip. Tabs are hidden when only one exists. |
 | **New individual dock…** | Create a separate native OBS dock that can be placed anywhere in the OBS dock layout. |
 | **Move current strip to individual dock** | Move an existing tab into its own dock without duplicating its controls; keep at least one main tab. |

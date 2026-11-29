@@ -103,6 +103,10 @@ static void probe()
 		check("restored_audio_area", main->dockWidgetArea(audio) == Qt::RightDockWidgetArea);
 		check("restored_scenes_area", main->dockWidgetArea(scenes) == Qt::BottomDockWidgetArea);
 		check("restored_visible", audio->isVisible() && scenes->isVisible());
+		auto *cell = scenes->findChild<QWidget *>("macro-grid-cell-0");
+		check("restored_compact", cell && cell->size() == QSize(28, 28));
+		auto *slider = audio->findChild<QSlider *>("macro-parameter-slider");
+		check("restored_independent_density", slider && slider->height() == 100);
 		main->close();
 		return;
 	}
@@ -185,6 +189,24 @@ static void probe()
 		QTest::mouseClick(cell0, Qt::LeftButton, Qt::NoModifier, cell0->rect().center());
 	QTest::qWait(200);
 	check("grid_scene_switch", current("Macro probe second"));
+	const auto originalHeight = scenes->widget()->minimumHeight();
+	const auto originalCell = cell0 ? cell0->size() : QSize();
+	check("compact_menu", choose(scenes->widget(), "macro-strip-compact"));
+	QTest::qWait(200);
+	check("compact_geometry",
+	      cell0 && cell0->size() == QSize(28, 28) && scenes->widget()->minimumHeight() < originalHeight);
+	check("compact_independent_density", slider && slider->height() == 100);
+	obs_frontend_set_current_scene(obs_scene_get_source(first));
+	if (cell0)
+		QTest::mouseClick(cell0, Qt::LeftButton, Qt::NoModifier, cell0->rect().center());
+	QTest::qWait(100);
+	check("compact_still_fires", current("Macro probe second"));
+	check("compact_toggle_back", choose(scenes->widget(), "macro-strip-compact"));
+	QTest::qWait(100);
+	check("normal_geometry_restored",
+	      cell0 && cell0->size() == originalCell && scenes->widget()->minimumHeight() == originalHeight);
+	check("compact_toggle_again", choose(scenes->widget(), "macro-strip-compact"));
+	QTest::qWait(100);
 	const auto base = QString::fromUtf8(qgetenv("MACROLAYOUT_ROOT"));
 	main->grab().save(base + "/native-live.png");
 	audio->grab().save(base + "/native-audio.png");

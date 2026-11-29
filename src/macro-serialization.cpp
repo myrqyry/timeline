@@ -245,18 +245,24 @@ QJsonObject MacroSerialization::encodeStrips(const QList<MacroStripDefinition> &
 	auto encode = [](const MacroStripDefinition &strip) {
 		MacroButtonModel model;
 		model.setButtons(strip.buttons);
-		return toJsonObject(model);
+		auto obj = toJsonObject(model);
+		if (strip.compact)
+			obj["compactMode"] = true;
+		return obj;
 	};
 	if (individual.isEmpty() && strips.size() == 1 && !strips.first().vertical &&
 	    strips.first().name == "Macro Strip")
 		return encode(strips.first());
 	auto encodeArray = [&](const QList<MacroStripDefinition> &definitions) {
 		QJsonArray array;
-		for (const auto &strip : definitions)
-			array.append(QJsonObject{{"id", strip.id},
-						 {"name", strip.name},
-						 {"orientation", strip.vertical ? "vertical" : "horizontal"},
-						 {"buttons", encode(strip)["buttons"]}});
+		for (const auto &strip : definitions) {
+			auto obj = encode(strip);
+			obj["id"] = strip.id;
+			obj["name"] = strip.name;
+			obj["orientation"] = strip.vertical ? "vertical" : "horizontal";
+			obj.remove("version");
+			array.append(obj);
+		}
 		return array;
 	};
 	QJsonObject result{{"version", 2}, {"activeStrip", strips.at(active).id}, {"strips", encodeArray(strips)}};
@@ -292,6 +298,7 @@ bool MacroSerialization::decodeStrips(const QJsonObject &root, QList<MacroStripD
 				return fail("Invalid macro strip definition");
 			ids.insert(strip.id);
 			strip.vertical = orientation == "vertical";
+			strip.compact = obj["compactMode"].toBool(false);
 			MacroButtonModel model;
 			if (!fromJsonDocument(QJsonDocument(obj), model, errorMessage))
 				return false;
@@ -309,6 +316,7 @@ bool MacroSerialization::decodeStrips(const QJsonObject &root, QList<MacroStripD
 		if (!fromJsonDocument(QJsonDocument(root), model, errorMessage))
 			return false;
 		MacroStripDefinition strip;
+		strip.compact = root["compactMode"].toBool(false);
 		strip.buttons = model.buttons();
 		parsed.append(strip);
 	}
