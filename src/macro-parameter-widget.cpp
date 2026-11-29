@@ -805,7 +805,7 @@ public:
 				dial->setObjectName("macro-parameter-knob");
 				dial->setWrapping(false);
 				dial->setNotchesVisible(false);
-				dial->setFixedSize(MacroButtonWidget::kGridCellSize, MacroButtonWidget::kGridCellSize);
+				dial->setFixedSize(MacroButtonWidget::kKnobSize, MacroButtonWidget::kKnobSize);
 				slider = dial;
 			} else {
 				auto *fader =
@@ -862,7 +862,7 @@ public:
 	void setCompactMode(bool compactMode)
 	{
 		compact = compactMode;
-		const int extent = compact ? MacroButtonWidget::kCompactGridCellSize : MacroButtonWidget::kGridCellSize;
+		const int extent = compact ? MacroButtonWidget::kCompactKnobSize : MacroButtonWidget::kKnobSize;
 		if (auto *dial = qobject_cast<QDial *>(slider))
 			dial->setFixedSize(extent, extent);
 		else if (slider && slider->orientation() == Qt::Vertical)

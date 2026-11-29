@@ -202,9 +202,9 @@ void MacroButtonWidget::paintEvent(QPaintEvent *event)
 	painter.setRenderHint(QPainter::Antialiasing);
 	painter.setRenderHint(QPainter::TextAntialiasing);
 
-	const double bubble = m_compact ? 22.0 : kBubbleSize;
+	const double bubble = m_gridCell ? (m_compact ? 12.0 : 14.0) : (m_compact ? 22.0 : kBubbleSize);
 	const QColor fill = effectiveColor();
-	const double bubbleGrowth = motion.value().x();
+	const double bubbleGrowth = m_gridCell ? motion.value().x() / 3.0 : motion.value().x();
 	const double radius = (bubble + bubbleGrowth) / 2.0;
 	const QPointF center(width() / 2.0, m_labelHeight + m_controlHeight / 2.0); // shared control row center
 
@@ -214,23 +214,26 @@ void MacroButtonWidget::paintEvent(QPaintEvent *event)
 		glow.setAlpha(qRound(80 * motion.value().y()));
 		painter.setPen(Qt::NoPen);
 		painter.setBrush(QBrush(glow));
-		const double halo = m_gridCell || m_compact ? 1.0 : 3.0;
+		const double halo = m_gridCell ? 0.5 : (m_compact ? 1.0 : 3.0);
 		painter.drawEllipse(center, radius + halo, radius + halo);
 	}
 
 	// Bubble fill + border
 	painter.setBrush(QBrush(fill));
-	painter.setPen(QPen(m_borderColor.isValid() ? m_borderColor : palette().color(QPalette::Text), 1.5));
+	painter.setPen(QPen(m_borderColor.isValid() ? m_borderColor : palette().color(QPalette::Text),
+			    m_gridCell ? 1.0 : 1.5));
 	painter.drawEllipse(center, radius, radius);
 
-	// Icon (use compact padding = 4 px to mirror TimelineEventItem::paint compact path)
+	// Keep glyphs legible at miniature grid sizes without changing standalone buttons.
 	if (m_unassigned) {
 		const int brightness = (fill.red() * 299 + fill.green() * 587 + fill.blue() * 114) / 1000;
-		painter.setPen(QPen(brightness > 128 ? Qt::black : Qt::white, 1.5, Qt::SolidLine, Qt::RoundCap));
-		painter.drawLine(center + QPointF(-4, 0), center + QPointF(4, 0));
-		painter.drawLine(center + QPointF(0, -4), center + QPointF(0, 4));
+		const double arm = m_gridCell ? (m_compact ? 2.0 : 2.5) : 4.0;
+		painter.setPen(QPen(brightness > 128 ? Qt::black : Qt::white, m_gridCell ? 1.2 : 1.5, Qt::SolidLine,
+				    Qt::RoundCap));
+		painter.drawLine(center + QPointF(-arm, 0), center + QPointF(arm, 0));
+		painter.drawLine(center + QPointF(0, -arm), center + QPointF(0, arm));
 	} else if (m_renderer && m_renderer->isValid()) {
-		const double pad = m_compact ? 4.0 : 6.0;
+		const double pad = m_gridCell ? (m_compact ? 1.5 : 2.0) : (m_compact ? 4.0 : 6.0);
 		const QRectF iconRect(center.x() - radius + pad, center.y() - radius + pad, (radius - pad) * 2.0,
 				      (radius - pad) * 2.0);
 		m_renderer->render(&painter, iconRect);

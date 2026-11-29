@@ -104,7 +104,7 @@ static void probe()
 		check("restored_scenes_area", main->dockWidgetArea(scenes) == Qt::BottomDockWidgetArea);
 		check("restored_visible", audio->isVisible() && scenes->isVisible());
 		auto *cell = scenes->findChild<QWidget *>("macro-grid-cell-0");
-		check("restored_compact", cell && cell->size() == QSize(28, 28));
+		check("restored_compact", cell && cell->size() == QSize(16, 16));
 		auto *slider = audio->findChild<QSlider *>("macro-parameter-slider");
 		check("restored_independent_density", slider && slider->height() == 100);
 		main->close();
@@ -139,6 +139,8 @@ static void probe()
 		if (w->property("macro-control-id").toString() == "other")
 			standalone = w;
 	check("uniform_grid_band", grid && standalone && grid->height() == standalone->height());
+	auto *band = grid ? grid->findChild<QWidget *>("macro-grid-control-row") : nullptr;
+	check("normal_grid_footprint", cell0 && cell0->size() == QSize(20, 20) && band && band->height() == 40);
 	QSet<QRgb> fills;
 	bool square = true;
 	for (int i = 0; i < 4; ++i) {
@@ -150,7 +152,7 @@ static void probe()
 		square &= cell->width() == cell->height();
 		const auto pixels = cell->grab().toImage();
 		if (!pixels.isNull())
-			fills.insert(pixels.pixel(pixels.width() / 2 + 7, pixels.height() / 2 + 5));
+			fills.insert(pixels.pixel(pixels.width() / 2 + 3, pixels.height() / 2 + 3));
 	}
 	check("four_theme_slot_colors", square && fills.size() == 4);
 
@@ -194,7 +196,7 @@ static void probe()
 	check("compact_menu", choose(scenes->widget(), "macro-strip-compact"));
 	QTest::qWait(200);
 	check("compact_geometry",
-	      cell0 && cell0->size() == QSize(28, 28) && scenes->widget()->minimumHeight() < originalHeight);
+	      cell0 && cell0->size() == QSize(16, 16) && scenes->widget()->minimumHeight() < originalHeight);
 	check("compact_independent_density", slider && slider->height() == 100);
 	obs_frontend_set_current_scene(obs_scene_get_source(first));
 	if (cell0)

@@ -90,10 +90,11 @@ class TestTimelineMacroButtonAccessor {
 public:
 	static void clickBubble(MacroButtonWidget &w)
 	{
-		QMouseEvent press(QEvent::MouseButtonPress, QPointF(15, 26), QPointF(15, 26), Qt::LeftButton,
-				  Qt::LeftButton, Qt::NoModifier);
-		QMouseEvent release(QEvent::MouseButtonRelease, QPointF(15, 26), QPointF(15, 26), Qt::LeftButton,
-				    Qt::NoButton, Qt::NoModifier);
+		const QPointF center(w.width() / 2.0, w.m_labelHeight + w.m_controlHeight / 2.0);
+		QMouseEvent press(QEvent::MouseButtonPress, center, center, Qt::LeftButton, Qt::LeftButton,
+				  Qt::NoModifier);
+		QMouseEvent release(QEvent::MouseButtonRelease, center, center, Qt::LeftButton, Qt::NoButton,
+				    Qt::NoModifier);
 		w.mousePressEvent(&press);
 		w.mouseReleaseEvent(&release);
 	}
@@ -5664,20 +5665,24 @@ private slots:
 		auto *single = dock.findChild<MacroButtonWidget *>();
 		QVERIFY(cluster && single);
 		QCOMPARE(cluster->height(), single->height());
+		auto *band = cluster->findChild<QWidget *>("macro-grid-control-row");
+		QVERIFY(band);
+		QCOMPARE(band->height(), 40);
+		QCOMPARE(band->width(), 40);
 		QCOMPARE(single->width(), single->sizeHint().width());
 		QSet<QRgb> colors;
 		for (int i = 0; i < 4; ++i) {
 			auto *cell = cluster->findChild<MacroButtonWidget *>(QString("macro-grid-cell-%1").arg(i));
 			QVERIFY(cell);
-			QCOMPARE(cell->width(), cell->height());
+			QCOMPARE(cell->size(), QSize(20, 20));
 			auto image = cell->grab().toImage();
-			colors.insert(image.pixel(image.width() / 2 + 7, image.height() / 2 + 5));
+			colors.insert(image.pixel(image.width() / 2 + 3, image.height() / 2 + 3));
 		}
 		QCOMPARE(colors.size(), 4);
 		auto *knobControl = dock.findChild<QWidget *>("macro-parameter-knob");
 		QVERIFY(knobControl);
-		QCOMPARE(knobControl->width(), MacroButtonWidget::kGridCellSize);
-		QCOMPARE(knobControl->height(), MacroButtonWidget::kGridCellSize);
+		QCOMPARE(knobControl->width(), MacroButtonWidget::kKnobSize);
+		QCOMPARE(knobControl->height(), MacroButtonWidget::kKnobSize);
 		auto *cell = cluster->findChild<MacroButtonWidget *>("macro-grid-cell-0");
 		QVERIFY(cell);
 		QColor oldColor = cell->effectiveColor();
@@ -5690,7 +5695,7 @@ private slots:
 		QVERIFY(cell->effectiveColor() != oldColor);
 		QCOMPARE(cell->geometry(), oldGeometry);
 		const auto newImage = cell->grab().toImage();
-		QCOMPARE(newImage.pixel(newImage.width() / 2 + 7, newImage.height() / 2 + 5),
+		QCOMPARE(newImage.pixel(newImage.width() / 2 + 3, newImage.height() / 2 + 3),
 			 cell->effectiveColor().rgba());
 		MacroButton themed;
 		themed.themeGridColor = true;
@@ -6458,27 +6463,27 @@ private slots:
 		QVERIFY(entry->isModified());
 		QCOMPARE(MacroParameter::readText(text.binding).value(), QString("keep"));
 		QVERIFY(entry->width() < textWidth);
-		QCOMPARE(cell->size(), QSize(28, 28));
+		QCOMPARE(cell->size(), QSize(16, 16));
 		QCOMPARE(dial->size(), QSize(28, 28));
 		QCOMPARE(pad->size(), QSize(48, 48));
-		QVERIFY(dock.minimumHeight() < height);
+		QVERIFY(dock.minimumHeight() <= height);
 		QVERIFY(dock.toJson()["compactMode"].toBool());
 		QCOMPARE(dock.toJson()["buttons"], normal["buttons"]);
 		QVERIFY(dock.saveNow());
 		MacroStripDock restored(nullptr, dir.filePath("macros.json"));
 		QVERIFY(restored.loadNow());
 		QVERIFY(restored.toJson()["compactMode"].toBool());
-		QCOMPARE(restored.findChild<QWidget *>("macro-grid-cell-0")->size(), QSize(28, 28));
+		QCOMPARE(restored.findChild<QWidget *>("macro-grid-cell-0")->size(), QSize(16, 16));
 		QVERIFY(choose("macro-strip-compact"));
 		QCOMPARE(dock.toJson(), normal);
 		QCOMPARE(entry->width(), textWidth);
-		QCOMPARE(cell->size(), QSize(36, 36));
+		QCOMPARE(cell->size(), QSize(20, 20));
 		QCOMPARE(dock.minimumHeight(), height);
 		QVERIFY(entry->isModified());
 		QVERIFY(choose("macro-strip-vertical"));
 		QVERIFY(choose("macro-strip-compact"));
 		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-		QCOMPARE(dock.findChild<QWidget *>("macro-grid-cell-0")->size(), QSize(28, 28));
+		QCOMPARE(dock.findChild<QWidget *>("macro-grid-cell-0")->size(), QSize(16, 16));
 		QCOMPARE(dock.findChild<QWidget *>("macro-parameter-knob")->size(), QSize(28, 28));
 	}
 

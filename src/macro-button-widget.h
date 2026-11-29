@@ -43,8 +43,11 @@ public:
 
 	// Macro Strip hit targets are larger than timeline event bubbles.
 	static constexpr double kBubbleSize = 30.0;
-	static constexpr int kGridCellSize = 36;
-	static constexpr int kCompactGridCellSize = 28;
+	static constexpr int kKnobSize = 36;
+	static constexpr int kCompactKnobSize = 28;
+	// The entire 2x2 cluster fits one ordinary control band.
+	static constexpr int kGridCellSize = 20;
+	static constexpr int kCompactGridCellSize = 16;
 	static constexpr int kCompactControlHeight = 32;
 	static constexpr int kCompactLabelHeight = 16;
 	void setCompactMode(bool compact);
