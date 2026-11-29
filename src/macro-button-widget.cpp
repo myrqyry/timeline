@@ -8,6 +8,8 @@
 #include <QApplication>
 #include <QMouseEvent>
 #include <QFile>
+#include <algorithm>
+#include <cmath>
 
 static QString fallbackLabel(const MacroButton &b)
 {
@@ -18,6 +20,7 @@ static QString fallbackLabel(const MacroButton &b)
 
 MacroButtonWidget::MacroButtonWidget(const MacroButton &button, QWidget *parent) : QWidget(parent), m_button(button)
 {
+	setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 	setMouseTracking(true);
 	setAttribute(Qt::WA_Hover, true);
 	setCursor(Qt::PointingHandCursor);
@@ -43,8 +46,8 @@ void MacroButtonWidget::rebuildRenderer()
 		m_renderer->deleteLater();
 		m_renderer = nullptr;
 	}
-	const int brightness =
-		(m_button.color.red() * 299 + m_button.color.green() * 587 + m_button.color.blue() * 114) / 1000;
+	const auto color = effectiveColor();
+	const int brightness = (color.red() * 299 + color.green() * 587 + color.blue() * 114) / 1000;
 	const QString iconColor = (brightness > 128) ? QStringLiteral("black") : QStringLiteral("white");
 	if (!m_button.data.isEmpty() && QFile::exists(m_button.data)) {
 		m_renderer = new QSvgRenderer(m_button.data, this);
@@ -59,20 +62,48 @@ void MacroButtonWidget::setPressedAppearance(bool pressed)
 	refreshInteractionMotion();
 }
 
-void MacroButtonWidget::setGridCell(bool unassigned)
+QColor MacroButtonWidget::gridDefaultColor(const QPalette &palette, int index)
+{
+	const auto accent = palette.color(QPalette::Highlight).toHsl();
+	const auto surface = palette.color(QPalette::Window);
+	const double hue = accent.hslHueF() < 0 ? 0.58 : accent.hslHueF();
+	const double saturation = std::clamp(double(accent.hslSaturationF()), 0.42, 0.72);
+	const double lightness = surface.lightnessF() < 0.5 ? 0.65 : 0.40;
+	// Four related but readily distinguishable accents from the live theme.
+	return QColor::fromHslF(std::fmod(hue + (std::clamp(index, 0, 3) * 0.25), 1.0), saturation, lightness);
+}
+
+QColor MacroButtonWidget::effectiveColor() const
+{
+	return m_gridCell && (m_unassigned || m_button.themeGridColor) ? gridDefaultColor(palette(), m_gridIndex)
+								       : m_button.color;
+}
+
+void MacroButtonWidget::changeEvent(QEvent *event)
+{
+	QWidget::changeEvent(event);
+	if (m_gridCell && (event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange)) {
+		rebuildRenderer();
+		update();
+	}
+}
+
+void MacroButtonWidget::setGridCell(bool unassigned, int index)
 {
 	m_gridCell = true;
 	m_unassigned = unassigned;
+	m_gridIndex = index;
 	setAccessibleName(unassigned ? tr("Assign action") : fallbackLabel(m_button));
 	setToolTip(accessibleName());
-	setFixedSize(34, 34);
-	setRowHeights(0, 34, 0);
+	setFixedSize(kGridCellSize, kGridCellSize);
+	setRowHeights(0, kGridCellSize, 0);
+	rebuildRenderer();
 }
 
 QSize MacroButtonWidget::sizeHint() const
 {
 	if (m_gridCell)
-		return QSize(34, 34);
+		return QSize(kGridCellSize, kGridCellSize);
 	QFont labelFont = font();
 	labelFont.setPointSize(8);
 	labelFont.setBold(true);
@@ -156,31 +187,34 @@ void MacroButtonWidget::paintEvent(QPaintEvent *event)
 	painter.setRenderHint(QPainter::TextAntialiasing);
 
 	const double bubble = kBubbleSize;
+	const QColor fill = effectiveColor();
 	const double bubbleGrowth = motion.value().x();
 	const double radius = (bubble + bubbleGrowth) / 2.0;
 	const QPointF center(width() / 2.0, m_labelHeight + m_controlHeight / 2.0); // shared control row center
 
 	// Hover glow
 	if (motion.value().y() > 0) {
-		QColor glow = m_button.color.lighter(150);
+		QColor glow = fill.lighter(150);
 		glow.setAlpha(qRound(80 * motion.value().y()));
 		painter.setPen(Qt::NoPen);
 		painter.setBrush(QBrush(glow));
-		painter.drawEllipse(center, radius + 4.0, radius + 4.0);
+		const double halo = m_gridCell ? 1.0 : 3.0;
+		painter.drawEllipse(center, radius + halo, radius + halo);
 	}
 
 	// Bubble fill + border
-	painter.setBrush(QBrush(m_unassigned ? palette().color(QPalette::Button) : m_button.color));
+	painter.setBrush(QBrush(fill));
 	painter.setPen(QPen(m_borderColor.isValid() ? m_borderColor : palette().color(QPalette::Text), 1.5));
 	painter.drawEllipse(center, radius, radius);
 
 	// Icon (use compact padding = 4 px to mirror TimelineEventItem::paint compact path)
 	if (m_unassigned) {
-		painter.setPen(QPen(palette().color(QPalette::ButtonText), 1.5, Qt::SolidLine, Qt::RoundCap));
+		const int brightness = (fill.red() * 299 + fill.green() * 587 + fill.blue() * 114) / 1000;
+		painter.setPen(QPen(brightness > 128 ? Qt::black : Qt::white, 1.5, Qt::SolidLine, Qt::RoundCap));
 		painter.drawLine(center + QPointF(-4, 0), center + QPointF(4, 0));
 		painter.drawLine(center + QPointF(0, -4), center + QPointF(0, 4));
 	} else if (m_renderer && m_renderer->isValid()) {
-		const double pad = 4.0;
+		const double pad = 6.0;
 		const QRectF iconRect(center.x() - radius + pad, center.y() - radius + pad, (radius - pad) * 2.0,
 				      (radius - pad) * 2.0);
 		m_renderer->render(&painter, iconRect);

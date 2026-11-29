@@ -956,7 +956,8 @@ void EventEditor::onActionChanged(int index)
 	durationSpin->setEnabled(!instantaneous && durationCheck->isChecked());
 	updateEndingStateChoices();
 	updateRampControls();
-	selectedColor = ThemeIcons::getDefaultColor(selectedActionType());
+	if (!gridColorMode)
+		selectedColor = ThemeIcons::getDefaultColor(selectedActionType());
 	colorButton->setStyleSheet(
 		QString("background-color: %1; border: 1px solid palette(mid);").arg(selectedColor.name()));
 }
@@ -1073,11 +1074,23 @@ void EventEditor::updateDefinedParameterLabel()
 	}
 }
 
+void EventEditor::configureGridColor(const QColor &color, bool automatic)
+{
+	gridColorMode = true;
+	gridColorAutomatic = automatic;
+	gridDefault = color;
+	if (automatic)
+		selectedColor = color;
+	colorButton->setStyleSheet(
+		QString("background-color: %1; border: 1px solid palette(mid);").arg(selectedColor.name()));
+}
+
 void EventEditor::pickColor()
 {
 	QColor newColor = QColorDialog::getColor(selectedColor, this, "Select Event Color");
 	if (newColor.isValid()) {
 		selectedColor = newColor;
+		gridColorAutomatic = false;
 		colorButton->setStyleSheet(
 			QString("background-color: %1; border: 1px solid palette(mid);").arg(selectedColor.name()));
 	}

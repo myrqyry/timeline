@@ -10,7 +10,7 @@
 class TestTimelineMacroButtonAccessor;
 
 // MacroButtonWidget renders a circular event bubble that matches the timeline's
-// compact event style (22 px circle + label pill + theme-aware icon). It is a
+// compact event style (circle + label pill + theme-aware icon). It is a
 // custom QWidget (not QPushButton) so paint() can mirror TimelineEventItem's
 // bubble drawing. Clicking emits fireRequested.
 class MacroButtonWidget : public QWidget {
@@ -25,7 +25,9 @@ public:
 	MacroButton button() const { return m_button; }
 
 	void setPressedAppearance(bool pressed);
-	void setGridCell(bool unassigned);
+	void setGridCell(bool unassigned, int index);
+	static QColor gridDefaultColor(const QPalette &palette, int index);
+	QColor effectiveColor() const;
 
 	void setBorderColor(const QColor &color)
 	{
@@ -39,10 +41,11 @@ public:
 		update();
 	}
 
-	// Match the timeline's compact event bubble (22 px).
-	static constexpr double kBubbleSize = 22.0;
+	// Macro Strip hit targets are larger than timeline event bubbles.
+	static constexpr double kBubbleSize = 30.0;
+	static constexpr int kGridCellSize = 36;
 	static constexpr int kLabelHeight = 18;
-	static constexpr int kControlHeight = 34;
+	static constexpr int kControlHeight = 40;
 	static constexpr int kBottomHeight = 16;
 	static constexpr int kWidgetHeight = kLabelHeight + kControlHeight;
 	static constexpr int kControlCenterY = kLabelHeight + kControlHeight / 2;
@@ -58,6 +61,7 @@ protected:
 	void enterEvent(QEnterEvent *event) override;
 	void leaveEvent(QEvent *event) override;
 	void hideEvent(QHideEvent *event) override;
+	void changeEvent(QEvent *event) override;
 
 public:
 	QSize sizeHint() const override;
@@ -74,6 +78,7 @@ private:
 	QSvgRenderer *m_renderer = nullptr;
 
 	bool m_gridCell = false;
+	int m_gridIndex = 0;
 	bool m_unassigned = false;
 	bool m_isHovered = false;
 	bool m_isPressed = false;

@@ -105,7 +105,7 @@ parameter control.
 | Control | Example use |
 | --- | --- |
 | Action button | Switch scenes, run a hotkey or apply a parameter preset. |
-| 2 × 2 action buttons | Four individually assignable circular actions in a compact cluster. |
+| 2 × 2 action buttons | Four individually assignable circular actions in an aligned compact cluster, with four theme-derived default colors. Right-click a slot to restore its theme color; explicitly chosen colors are preserved. |
 | Slider | Adjust mixer volume, effect opacity or another numeric property. |
 | Knob | Adjust shader speed or intensity. |
 | Toggle | Turn a boolean on/off or switch between two defined numeric or text values. |

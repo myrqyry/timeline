@@ -17,6 +17,7 @@ struct MacroButton {
 	QString filterName;
 	QString data; // Serialized string; ObsExecutor reads via QVariant conversion when present
 	QColor color = QColor(0, 200, 255);
+	bool themeGridColor = false; // Assigned grid slots can follow their palette role.
 	MacroControlKind kind = MacroControlKind::Action;
 	MacroParameterBinding binding;
 	MacroParameterBinding bindingY;                           // XY controls only.

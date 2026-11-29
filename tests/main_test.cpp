@@ -5639,6 +5639,85 @@ private slots:
 		QCOMPARE(restored.toJson()["buttons"].toArray().size(), 1);
 	}
 
+	void testMacroStripGridVisualConsistency()
+	{
+		QTemporaryDir dir;
+		MacroStripDock dock(nullptr, dir.filePath("macro.json"));
+		MacroButton action;
+		action.label = "Scene";
+		MacroButton grid;
+		grid.kind = MacroControlKind::ButtonGrid;
+		grid.gridActions.resize(4);
+		for (auto &cell : grid.gridActions)
+			cell.id.clear();
+		MacroButton knob;
+		knob.kind = MacroControlKind::Knob;
+		knob.label = "Gain";
+		for (const auto &button : {action, knob, grid})
+			dock.buttonModel()->addButton(button);
+		dock.resize(1000, 200);
+		dock.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&dock));
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QCoreApplication::processEvents();
+		auto *cluster = dock.findChild<QWidget *>("macro-button-grid");
+		auto *single = dock.findChild<MacroButtonWidget *>();
+		QVERIFY(cluster && single);
+		QCOMPARE(cluster->height(), single->height());
+		QCOMPARE(single->width(), single->sizeHint().width());
+		QSet<QRgb> colors;
+		for (int i = 0; i < 4; ++i) {
+			auto *cell = cluster->findChild<MacroButtonWidget *>(QString("macro-grid-cell-%1").arg(i));
+			QVERIFY(cell);
+			QCOMPARE(cell->width(), cell->height());
+			auto image = cell->grab().toImage();
+			colors.insert(image.pixel(image.width() / 2 + 7, image.height() / 2 + 5));
+		}
+		QCOMPARE(colors.size(), 4);
+		auto *knobControl = dock.findChild<QWidget *>("macro-parameter-knob");
+		QVERIFY(knobControl);
+		QCOMPARE(knobControl->width(), MacroButtonWidget::kGridCellSize);
+		QCOMPARE(knobControl->height(), MacroButtonWidget::kGridCellSize);
+		auto *cell = cluster->findChild<MacroButtonWidget *>("macro-grid-cell-0");
+		QVERIFY(cell);
+		QColor oldColor = cell->effectiveColor();
+		auto oldGeometry = cell->geometry();
+		auto pal = dock.palette();
+		pal.setColor(QPalette::Window, Qt::white);
+		pal.setColor(QPalette::Highlight, QColor("#b234a0"));
+		dock.setPalette(pal);
+		QCoreApplication::processEvents();
+		QVERIFY(cell->effectiveColor() != oldColor);
+		QCOMPARE(cell->geometry(), oldGeometry);
+		const auto newImage = cell->grab().toImage();
+		QCOMPARE(newImage.pixel(newImage.width() / 2 + 7, newImage.height() / 2 + 5),
+			 cell->effectiveColor().rgba());
+		MacroButton themed;
+		themed.themeGridColor = true;
+		themed.color = QColor("#abcdef");
+		MacroButton custom;
+		custom.color = QColor("#332211");
+		grid.gridActions[0] = themed;
+		grid.gridActions[1] = custom;
+		MacroButtonModel model;
+		model.addButton(grid);
+		MacroButtonModel restored;
+		QVERIFY(MacroSerialization::fromJsonDocument(QJsonDocument(MacroSerialization::toJsonObject(model)),
+							     restored));
+		auto restoredGrid = restored.buttons().first();
+		QVERIFY(restoredGrid.gridActions[0].themeGridColor);
+		QVERIFY(!restoredGrid.gridActions[1].themeGridColor);
+		QCOMPARE(restoredGrid.gridActions[1].color, custom.color);
+		MacroButtonWidget themedWidget(restoredGrid.gridActions[0]);
+		themedWidget.setGridCell(false, 0);
+		MacroButtonWidget customWidget(restoredGrid.gridActions[1]);
+		customWidget.setGridCell(false, 1);
+		themedWidget.setPalette(pal);
+		customWidget.setPalette(pal);
+		QCOMPARE(themedWidget.effectiveColor(), MacroButtonWidget::gridDefaultColor(pal, 0));
+		QCOMPARE(customWidget.effectiveColor(), custom.color);
+	}
+
 	void testMacroStripShortCaptionsFitThemePadding()
 	{
 		QTemporaryDir dir;

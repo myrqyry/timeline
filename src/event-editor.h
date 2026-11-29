@@ -21,6 +21,8 @@ public:
 	explicit EventEditor(double timeMs, QWidget *parent = nullptr, bool allowFreeze = true);
 
 	void getUpdatedEvent(TimelineEvent &evt) const;
+	void configureGridColor(const QColor &color, bool automatic);
+	bool usesGridColor() const { return gridColorMode && gridColorAutomatic; }
 
 private:
 	void buildUi();
@@ -89,6 +91,9 @@ private:
 	QCheckBox *showLabelCheck = nullptr;
 
 	QColor selectedColor;
+	bool gridColorMode = false;
+	bool gridColorAutomatic = false;
+	QColor gridDefault;
 	double eventTimeMs = 0.0;
 	double initialDisplayedTimeSeconds = 0.0;
 	bool isNewMode = false;

@@ -96,6 +96,8 @@ QJsonObject MacroSerialization::toJsonObject(const MacroButtonModel &model)
 		if (!b.data.isEmpty())
 			obj["data"] = b.data;
 		obj["color"] = b.color.name();
+		if (b.themeGridColor)
+			obj["themeGridColor"] = true;
 		array.append(obj);
 	}
 	QJsonObject root;
@@ -167,6 +169,8 @@ bool MacroSerialization::fromJsonDocument(const QJsonDocument &doc, MacroButtonM
 					    decoded.count() != 1)
 						return false;
 					cell = decoded.buttons().first();
+					cell.themeGridColor =
+						action["themeGridColor"].toBool(!action.contains("color"));
 					if (seen.contains(cell.id))
 						cell.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
 					seen.insert(cell.id);

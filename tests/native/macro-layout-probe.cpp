@@ -16,6 +16,8 @@
 #include <QScrollArea>
 #include <QPointer>
 #include <QMouseEvent>
+#include <QSet>
+#include <QImage>
 
 OBS_DECLARE_MODULE()
 
@@ -128,6 +130,26 @@ static void probe()
 	auto *cell0 = grid ? grid->findChild<QWidget *>("macro-grid-cell-0") : nullptr;
 	auto *cell1 = grid ? grid->findChild<QWidget *>("macro-grid-cell-1") : nullptr;
 	check("native_grid", cell0 && cell1 && cell0->isVisible() && cell1->isVisible() && cell0->x() < cell1->x());
+	QWidget *standalone = nullptr;
+	for (auto *w : scenes->findChildren<QWidget *>())
+		if (w->property("macro-control-id").toString() == "other")
+			standalone = w;
+	check("uniform_grid_band", grid && standalone && grid->height() == standalone->height());
+	QSet<QRgb> fills;
+	bool square = true;
+	for (int i = 0; i < 4; ++i) {
+		auto *cell = grid ? grid->findChild<QWidget *>(QString("macro-grid-cell-%1").arg(i)) : nullptr;
+		if (!cell) {
+			square = false;
+			continue;
+		}
+		square &= cell->width() == cell->height();
+		const auto pixels = cell->grab().toImage();
+		if (!pixels.isNull())
+			fills.insert(pixels.pixel(pixels.width() / 2 + 7, pixels.height() / 2 + 5));
+	}
+	check("four_theme_slot_colors", square && fills.size() == 4);
+
 	auto *first = obs_scene_create("Macro probe first");
 	auto *second = obs_scene_create("Macro probe second");
 	auto *entry = obs_data_create();

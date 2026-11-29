@@ -500,7 +500,7 @@ void MacroStripDock::setupUi()
 
 	m_addButton = new QPushButton(this);
 	m_addButton->setText("+");
-	m_addButton->setFixedSize(28, 28);
+	m_addButton->setFixedSize(32, 32);
 	connect(m_addButton, &QPushButton::clicked, this, &MacroStripDock::addButtonAtEnd);
 	m_addButton->setObjectName("macro-strip-add");
 	m_stripLayout->addWidget(m_addButton, 0, Qt::AlignCenter);
@@ -676,6 +676,12 @@ void MacroStripDock::updateStripHeight()
 		}
 	for (int i = 0; i < m_buttonLayout->count(); ++i) {
 		if (auto *widget = m_buttonLayout->itemAt(i)->widget()) {
+			if (widget->objectName() == "macro-button-grid") {
+				auto *caption = widget->findChild<QLabel *>("macro-grid-caption");
+				if (caption)
+					labelHeight = std::max(labelHeight, caption->sizeHint().height());
+				controlHeight = std::max(controlHeight, 2 * MacroButtonWidget::kGridCellSize);
+			}
 			const QSize required = macroParameterRequiredRows(widget);
 			labelHeight = std::max(labelHeight, required.width());
 			controlHeight = std::max(controlHeight, required.height());
@@ -685,7 +691,14 @@ void MacroStripDock::updateStripHeight()
 		if (auto *widget = m_buttonLayout->itemAt(i)->widget()) {
 			if (auto *action = qobject_cast<MacroButtonWidget *>(widget))
 				action->setRowHeights(labelHeight, controlHeight, bottomHeight);
-			else
+			else if (widget->objectName() == "macro-button-grid") {
+				widget->findChild<QLabel *>("macro-grid-caption")->setFixedHeight(labelHeight);
+				widget->findChild<QWidget *>("macro-grid-control-row")->setFixedHeight(controlHeight);
+				auto *bottom = widget->findChild<QLabel *>("macro-grid-bottom-caption");
+				bottom->setFixedHeight(bottomHeight);
+				bottom->setVisible(bottomHeight > 0);
+				widget->setFixedHeight(labelHeight + controlHeight + bottomHeight);
+			} else
 				setMacroParameterRows(widget, labelHeight, controlHeight, bottomHeight);
 		}
 	}
@@ -957,15 +970,21 @@ QWidget *MacroStripDock::createGrid(const MacroButton &button)
 	auto *outer = new QVBoxLayout(widget);
 	outer->setContentsMargins(0, 0, 0, 0);
 	outer->setSpacing(0);
-	if (!button.label.isEmpty()) {
-		auto *label = new QLabel(button.label, widget);
-		label->setAlignment(Qt::AlignCenter);
-		QFont font = label->font();
-		font.setPointSize(8);
-		font.setBold(true);
-		label->setFont(font);
-		outer->addWidget(label);
-	}
+	auto *caption = new QLabel(button.label, widget);
+	caption->setObjectName("macro-grid-caption");
+	caption->setAlignment(Qt::AlignCenter);
+	caption->setTextFormat(Qt::PlainText);
+	QFont font = caption->font();
+	font.setPointSize(8);
+	font.setBold(true);
+	caption->setFont(font);
+	caption->setFixedHeight(MacroButtonWidget::kLabelHeight);
+	outer->addWidget(caption);
+	auto *controlRow = new QWidget(widget);
+	controlRow->setObjectName("macro-grid-control-row");
+	auto *rowLayout = new QVBoxLayout(controlRow);
+	rowLayout->setContentsMargins(0, 0, 0, 0);
+	rowLayout->setSpacing(0);
 	auto *grid = new QGridLayout;
 	grid->setSpacing(0);
 	for (int i = 0; i < 4; ++i) {
@@ -975,7 +994,7 @@ QWidget *MacroStripDock::createGrid(const MacroButton &button)
 			action = button.gridActions[i];
 		const bool empty = action.id.isEmpty();
 		auto *cell = new MacroButtonWidget(action, widget);
-		cell->setGridCell(empty);
+		cell->setGridCell(empty, i);
 		cell->setObjectName(QStringLiteral("macro-grid-cell-%1").arg(i));
 		grid->addWidget(cell, i / 2, i % 2);
 		connect(cell, &MacroButtonWidget::fireRequested, this,
@@ -999,6 +1018,8 @@ QWidget *MacroStripDock::createGrid(const MacroButton &button)
 				QMenu menu;
 				auto *edit = menu.addAction(tr("Assign / edit action…"));
 				auto *clear = menu.addAction(tr("Clear action"));
+				auto *themeColor = menu.addAction(tr("Use theme color"));
+				themeColor->setEnabled(!empty);
 				clear->setEnabled(!empty);
 				menu.addSeparator();
 				auto *appearance = menu.addAction(tr("Grid labels and appearance…"));
@@ -1006,7 +1027,15 @@ QWidget *MacroStripDock::createGrid(const MacroButton &button)
 				auto *picked = menu.exec(cell->mapToGlobal(pos));
 				if (picked == edit)
 					editGridCell(id, i);
-				else if (picked == appearance)
+				else if (picked == themeColor) {
+					auto current = m_model.findById(id);
+					if (current && current->kind == MacroControlKind::ButtonGrid &&
+					    size_t(i) < current->gridActions.size() &&
+					    !current->gridActions[i].id.isEmpty()) {
+						current->gridActions[i].themeGridColor = true;
+						m_model.replaceButtonById(id, *current);
+					}
+				} else if (picked == appearance)
 					editDisplay(id);
 				else if (picked == deleteGrid) {
 					if (QMessageBox::question(this, tr("Delete grid"),
@@ -1024,12 +1053,19 @@ QWidget *MacroStripDock::createGrid(const MacroButton &button)
 				}
 			});
 	}
-	outer->addLayout(grid);
-	if (!button.bottomLabel.isEmpty()) {
-		auto *label = new QLabel(button.bottomLabel, widget);
-		label->setAlignment(Qt::AlignCenter);
-		outer->addWidget(label);
-	}
+	rowLayout->addLayout(grid);
+	rowLayout->setAlignment(grid, Qt::AlignCenter);
+	controlRow->setFixedHeight(2 * MacroButtonWidget::kGridCellSize);
+	outer->addWidget(controlRow);
+	auto *bottom = new QLabel(button.bottomLabel, widget);
+	bottom->setObjectName("macro-grid-bottom-caption");
+	bottom->setAlignment(Qt::AlignCenter);
+	bottom->setTextFormat(Qt::PlainText);
+	font.setBold(false);
+	bottom->setFont(font);
+	bottom->setFixedHeight(button.hasBottomCaption() ? MacroButtonWidget::kBottomHeight : 0);
+	bottom->setVisible(button.hasBottomCaption());
+	outer->addWidget(bottom);
 	widget->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 	return widget;
 }
@@ -1059,6 +1095,8 @@ void MacroStripDock::editGridCell(const QString &id, int index)
 		editor = std::make_unique<EventEditor>(0.0, this, false);
 	else
 		editor = std::make_unique<EventEditor>(event, this, false);
+	editor->configureGridColor(MacroButtonWidget::gridDefaultColor(palette(), index),
+				   action.id.isEmpty() || action.themeGridColor);
 	if (editor->exec() != QDialog::Accepted || bank != m_strips[m_activeStrip].id || m_editLayout)
 		return;
 	editor->getUpdatedEvent(event);
@@ -1072,6 +1110,7 @@ void MacroStripDock::editGridCell(const QString &id, int index)
 	action.filterName = event.filterName;
 	action.data = event.data.toString();
 	action.color = event.color;
+	action.themeGridColor = editor->usesGridColor();
 	action.label = event.label.isEmpty() ? event.sourceName : event.label;
 	while (latest->gridActions.size() < 4) {
 		MacroButton empty;

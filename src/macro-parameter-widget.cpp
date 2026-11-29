@@ -720,6 +720,7 @@ public:
 			textEntry = new QLineEdit(this);
 			textEntry->setObjectName("macro-parameter-text");
 			textEntry->setFixedWidth(140);
+			textEntry->setMinimumHeight(int(MacroButtonWidget::kBubbleSize));
 			textEntry->setMaxLength(1000000);
 			textEntry->setAccessibleName(title);
 			textEntry->setToolTip(
@@ -728,6 +729,7 @@ public:
 			editText->setObjectName("macro-parameter-multiline");
 			editText->setAccessibleName(title);
 			editText->setFixedWidth(160);
+			editText->setMinimumHeight(int(MacroButtonWidget::kBubbleSize));
 			textRow = new QWidget(this);
 			auto *textLayout = new QHBoxLayout(textRow);
 			textLayout->setContentsMargins(0, 0, 0, 0);
@@ -735,6 +737,7 @@ public:
 			applyText = new QPushButton(tr("Apply"), textRow);
 			applyText->setObjectName("macro-parameter-text-apply");
 			applyText->setAutoDefault(false);
+			applyText->setMinimumHeight(int(MacroButtonWidget::kBubbleSize));
 			textLayout->addWidget(textEntry);
 			textLayout->addWidget(applyText);
 			controlLayout->addWidget(textRow, 0, Qt::AlignCenter);
@@ -795,7 +798,7 @@ public:
 				dial->setObjectName("macro-parameter-knob");
 				dial->setWrapping(false);
 				dial->setNotchesVisible(false);
-				dial->setFixedSize(32, 32);
+				dial->setFixedSize(MacroButtonWidget::kGridCellSize, MacroButtonWidget::kGridCellSize);
 				slider = dial;
 			} else {
 				auto *fader =
@@ -806,6 +809,7 @@ public:
 					fader->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 				} else {
 					fader->setFixedWidth(100);
+					fader->setMinimumHeight(int(MacroButtonWidget::kBubbleSize));
 				}
 				slider = fader;
 			}
