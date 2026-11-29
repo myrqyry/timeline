@@ -16,7 +16,7 @@ sequences, or build your own live control surface with Macro Strip.
 
 ![Timeline compact mode](docs/screenshots/synthwave84/timeline-compact.png)
 
-[Installation](#installation) · [Timeline](#timeline) · [Macro Strip](#macro-strip) ·
+[Getting started](#getting-started) · [Installation](#installation) · [Timeline](#timeline) · [Macro Strip](#macro-strip) ·
 [Saving and recovery](#compatibility-and-saved-state) · [Shortcuts](#keyboard-shortcuts) · [Documentation](#documentation)
 
 > [!NOTE]
@@ -24,6 +24,13 @@ sequences, or build your own live control surface with Macro Strip.
 > packages are available from successful workflow runs. These are not tagged
 > releases. Back up your OBS scene collections and plugin configuration before
 > trying a preview in a live production.
+
+## Getting started
+
+[Install](#installation) a package matching your OBS version or build from
+source. Enable **Timeline** and **Macro Strip** in the Docks menu.
+Use Timeline for scheduled cues and Macro Strip for immediate control;
+both share the same action executor.
 
 ## Timeline
 
@@ -128,9 +135,17 @@ orientation.
 | **Vertical strip** | Stack controls vertically instead of horizontally. |
 | **2 × 2 action buttons** | Add four compact circular action slots; assign each one independently. |
 
-![Independent Scenes dock with a circular action grid and a separate Back action](docs/screenshots/native/individual-scenes.png)
+| Rosé Pine | Rosé Pine Dawn |
+| :---: | :---: |
+| ![Aligned miniature 2 × 2 action grid and Back button](docs/screenshots/native/aligned-grid-dark.png) | ![The same controls in a light theme](docs/screenshots/native/aligned-grid-light.png) |
 
-*An individual Scenes strip captured in native OBS with synthetic test sources.*
+*Native OBS captures, cropped to the controls in a synthetic Scenes strip.*
+
+The miniature grid occupies a 40 × 40 logical-pixel control band in normal
+mode or 32 × 32 in compact mode (20px or 16px cells). Standalone knobs
+and buttons keep their own sizes. Captions share a baseline and controls
+share a centerline; compact mode preserves explicit XY sizes, custom colors,
+spacing and unsubmitted text.
 
 Closing an individual dock hides it without deleting its controls. Reopen it
 through OBS's Docks menu or **+ → Show individual dock** in the main strip.
@@ -169,7 +184,16 @@ With Timeline **paused or stopped**, move its playhead to the desired starting
 position and press **Record** in the Timeline toolbar. Adjust sliders, knobs,
 XY pads, or numeric toggles on Macro Strip. Press **Record** again to finish.
 The Record icon matches the playback buttons; disable **Show Record button**
-in Timeline settings to hide it when not recording.
+in Timeline settings to hide it when not recording. The icon uses the
+shared IconaMoon Bold rendering style and switches to a filled indicator
+while capturing; visibility is locked until recording finishes.
+
+| Record visible | Record hidden |
+| :---: | :---: |
+| ![Timeline toolbar with record icon](docs/screenshots/native/record-visible.png) | ![Timeline toolbar with record hidden](docs/screenshots/native/record-hidden.png) |
+
+*Actual native OBS toolbar crops, with the same settings and empty test timeline.*
+
 The recorded adjustments appear as editable parameter cues, with successive
 numeric movements converted into short linear ramps. **Undo** removes the
 entire recorded take in one operation.
@@ -231,7 +255,7 @@ are distinct from release installers.
 | --- | --- |
 | 31 | Linux, Windows and macOS builds (macOS 12+). |
 | 32 | Linux, Windows and macOS builds (macOS 13+). |
-| 33 | Linux x86_64, Windows x64 and macOS ARM64/Intel shared build/package jobs passed; historical Linux Flatpak smoke verified. Native runtime acceptance remains separate. See the [release checklist](docs/RELEASE_CHECKLIST.md). |
+| 33 | Windows x64 and macOS ARM64/Intel latest shared jobs passed. Linux x86_64 has a current test timeout; older successful OBS33 packages and historical Flatpak smoke are documented below. Native runtime acceptance remains separate. |
 
 Choose a successful run and download its matching artifact; an unsuccessful
 job is not a qualified package. Windows and macOS runtime installation and
@@ -306,27 +330,21 @@ Only play timeline files you trust; they can change your OBS state.
 
 ## Development status
 
-- **137/137 strict Qt/libobs checks passed** with zero failures or skips at
-  source checkpoint `cd17fec`, including recovery import/restart, actual Macro
-  Strip widget ordering, shared executor and individual dock persistence.
-- Native OBS 32.2.0 testing on Linux verified 20 individual-dock checks
-  across two launches at checkpoint `50b23e0`, including layout restoration.
-  The new individual-strip screenshots show that isolated test workspace.
-- Earlier native Linux probes verified a recorded source-property ramp and
-  conditional scene cues driven by Data Source snapshots. Historical OBS33
-  Flatpak smoke testing verified dock loading and basic scene actions.
-- All eight platform/SDK jobs passed at source checkpoint `9d657eb` in the [verified Actions run](https://github.com/myrqyry/timeline/actions/runs/46099089314) (OBS 32.2.0 and 33.0.3; Linux x86_64, Windows x64, macOS Intel and Apple Silicon). The run produced eight downloadable test packages. Choose the package matching your installed OBS and architecture; CI artifacts are not tagged releases and may expire.
-  Hosted compilation and packaging do not establish native runtime behavior;
-  Windows/macOS runtime, interactive acceptance, frame-time profiling and
-  clean-upgrade/release gates remain open.
+| Evidence | Result |
+| --- | --- |
+| Local Linux OBS32, checkpoint `380d9ed` | 141/141 strict Qt/libobs checks, no failures or skips; 41/41 native OBS checks including Record visibility, real menu clicks and restart. |
+| Macro Strip layout, checkpoint `00c0547` | 34/34 native checks each in dark and light Colorway styles, including aligned captions, miniature grids, normal/compact modes and restart. |
+| [Latest shared workflow](https://github.com/myrqyry/timeline/actions/runs/46234742457), `93e7698` | Seven of eight platform/SDK jobs passed. Linux OBS33 failed; the [Linux workflow](https://github.com/myrqyry/timeline/actions/runs/46234741981) timed out in the blank-area Add-menu test. |
+| [Earlier successful package run](https://github.com/myrqyry/timeline/actions/runs/46099089314), `9d657eb` | All eight OBS32/33 platform/SDK jobs passed. These packages predate the latest Macro Strip and toolbar changes. |
 
-The Synthwave 84 screenshots above use production Qt widgets with synthetic
-sources and theme settings resolved by native OBS; the individual-strip
-captures come from an isolated native OBS workspace. See
-[capture provenance](docs/screenshots/README.md).
+Windows/macOS compilation and packaging do not establish interactive runtime
+support. Native runtime acceptance, frame-time profiling and clean-upgrade
+gates remain open. The OBS33 Linux timeout is not yet resolved.
 
-See the [release checklist](docs/RELEASE_CHECKLIST.md) for qualification
-details and remaining work.
+The Synthwave 84 examples are earlier production-widget captures using
+synthetic sources; the latest Scenes and Record crops come from isolated
+native OBS. See [capture provenance](docs/screenshots/README.md) and the
+[release checklist](docs/RELEASE_CHECKLIST.md).
 
 ## Documentation
 
