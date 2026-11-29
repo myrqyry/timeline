@@ -5426,6 +5426,65 @@ private slots:
 		QVERIFY(g_mockMacroDocks.isEmpty());
 	}
 
+	void testMacroStripBlankAreaAddMenu()
+	{
+		QTemporaryDir dir;
+		MacroStripDock dock(nullptr, dir.filePath("macro.json"));
+		dock.resize(700, 200);
+		dock.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&dock));
+		auto *scroll = dock.findChild<QScrollArea *>();
+		QVERIFY(scroll && scroll->widget());
+		auto *area = scroll->widget();
+		auto openBlank = [&](bool addGrid) {
+			bool found = false;
+			QTimer::singleShot(0, &dock, [&] {
+				auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+				if (!menu)
+					return;
+				auto *add = menu->findChild<QMenu *>("macro-context-add");
+				found = add && add->actions().size() == 4 &&
+					menu->findChild<QAction *>("macro-strip-compact");
+				if (found && addGrid) {
+					menu->setActiveAction(add->menuAction());
+					QTest::keyClick(menu, Qt::Key_Right);
+					QTimer::singleShot(0, menu, [add, menu] {
+						auto *grid = add->findChild<QAction *>("macro-add-grid");
+						if (grid && add->isVisible())
+							QTest::mouseClick(add, Qt::LeftButton, Qt::NoModifier,
+									  add->actionGeometry(grid).center());
+						else
+							menu->close();
+					});
+				} else
+					menu->close();
+			});
+			const QPoint pos(area->width() - 8, area->height() / 2);
+			QContextMenuEvent event(QContextMenuEvent::Mouse, pos, area->mapToGlobal(pos));
+			QApplication::sendEvent(area, &event);
+			QCoreApplication::processEvents();
+			return found;
+		};
+		QVERIFY(openBlank(true));
+		QCOMPARE(dock.buttonModel()->count(), 1);
+		QCOMPARE(dock.buttonModel()->buttons().first().kind, MacroControlKind::ButtonGrid);
+		QVERIFY(openBlank(false));
+		QCOMPARE(dock.buttonModel()->count(), 1);
+		auto *cell = dock.findChild<QWidget *>("macro-grid-cell-0");
+		QVERIFY(cell);
+		bool ownMenu = false;
+		QTimer::singleShot(0, &dock, [&] {
+			if (auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
+				ownMenu = !menu->findChild<QMenu *>("macro-context-add") && !menu->actions().isEmpty();
+				menu->close();
+			}
+		});
+		QContextMenuEvent event(QContextMenuEvent::Mouse, cell->rect().center(),
+					cell->mapToGlobal(cell->rect().center()));
+		QApplication::sendEvent(cell, &event);
+		QVERIFY(ownMenu);
+	}
+
 	void testMacroStripEditModeDragsSpacingAndOrderWithoutFiring()
 	{
 		QTemporaryDir dir;

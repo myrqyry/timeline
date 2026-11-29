@@ -26,6 +26,7 @@
 #include <QMessageBox>
 #include <QSignalBlocker>
 #include <QMouseEvent>
+#include <QContextMenuEvent>
 #include <QKeyEvent>
 #include <QPainter>
 #include <QScopedValueRollback>
@@ -521,6 +522,8 @@ void MacroStripDock::setupUi()
 
 	m_scrollArea->setWidget(m_buttonContainer);
 	m_scrollArea->viewport()->installEventFilter(this);
+	m_buttonContainer->installEventFilter(this);
+	strip->installEventFilter(this);
 	m_stripLayout->addWidget(m_scrollArea, 1);
 	refreshStripTabs();
 }
@@ -881,6 +884,20 @@ bool MacroStripDock::eventFilter(QObject *object, QEvent *event)
 {
 	if (m_scrollArea && object == m_scrollArea->viewport() && event->type() == QEvent::Resize)
 		stopLayoutAnimation();
+	if (m_scrollArea && event->type() == QEvent::ContextMenu &&
+	    (object == m_buttonContainer || object == m_scrollArea->viewport() ||
+	     object == m_addButton->parentWidget())) {
+		auto *area = static_cast<QWidget *>(object);
+		auto *context = static_cast<QContextMenuEvent *>(event);
+		// A propagated event from a live control must not become a strip menu.
+		for (auto *child = area->childAt(context->pos()); child && child != area; child = child->parentWidget())
+			if (child->property("macro-control-id").isValid() || child == m_addButton ||
+			    (m_editLayout && child->objectName().startsWith("macro-layout-grip-")))
+				return QWidget::eventFilter(object, event);
+		context->accept();
+		showStripMenu(context->globalPos(), true);
+		return true;
+	}
 	return QWidget::eventFilter(object, event);
 }
 
@@ -1192,11 +1209,19 @@ void MacroStripDock::onButtonFired(const MacroButton &button)
 
 void MacroStripDock::addButtonAtEnd()
 {
+	showStripMenu(m_addButton->mapToGlobal(QPoint(0, m_addButton->height())), false);
+}
+
+void MacroStripDock::showStripMenu(const QPoint &globalPosition, bool contextMenu)
+{
 	QMenu menu(this);
-	auto *action = menu.addAction(tr("Action button"));
-	auto *parameter = menu.addAction(tr("Parameter control…"));
-	auto *xy = menu.addAction(tr("XY controller…"));
-	auto *grid = menu.addAction(tr("2 × 2 action buttons"));
+	auto *add = contextMenu ? menu.addMenu(tr("Add")) : &menu;
+	if (contextMenu)
+		add->setObjectName("macro-context-add");
+	auto *action = add->addAction(tr("Action button"));
+	auto *parameter = add->addAction(tr("Parameter control…"));
+	auto *xy = add->addAction(tr("XY controller…"));
+	auto *grid = add->addAction(tr("2 × 2 action buttons"));
 	grid->setObjectName("macro-add-grid");
 	menu.addSeparator();
 	auto *editLayout = menu.addAction(m_editLayout ? tr("Finish editing layout") : tr("Edit layout"));
@@ -1243,7 +1268,7 @@ void MacroStripDock::addButtonAtEnd()
 	compact->setChecked(m_strips[m_activeStrip].compact);
 	auto *remove = menu.addAction(tr("Remove strip…"));
 	remove->setEnabled(m_workspaceOwner || m_strips.size() > 1);
-	auto *chosen = menu.exec(m_addButton->mapToGlobal(QPoint(0, m_addButton->height())));
+	auto *chosen = menu.exec(globalPosition);
 	if (chosen == action)
 		showAddEditor();
 	else if (chosen == grid) {

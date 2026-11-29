@@ -96,7 +96,7 @@ continues running. See [clock holds](docs/USAGE.md#freeze-time).
 
 Build a small control surface for your OBS setup. Open
 **View → Docks → Macro Strip** and use **+** to add an action button or a
-parameter control.
+parameter control. Right-click empty strip space and choose **Add** for the same control types, or access strip settings directly from that context menu.
 
 ![Compact Macro Strip with action, slider, knob, XY, toggle and text controls](docs/screenshots/synthwave84/macro-strip.png)
 

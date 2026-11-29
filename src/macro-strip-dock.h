@@ -120,6 +120,7 @@ private:
 	void refreshTheme();
 	void connectModel();
 	void showAddEditor();
+	void showStripMenu(const QPoint &globalPosition, bool contextMenu);
 	void refreshStripTabs();
 	void setEditLayout(bool editing);
 	void commitLayoutDrag(const QString &id, int destination, int gap);

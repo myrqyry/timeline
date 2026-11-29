@@ -16,6 +16,7 @@
 #include <QScrollArea>
 #include <QPointer>
 #include <QMouseEvent>
+#include <QContextMenuEvent>
 #include <QSet>
 #include <QImage>
 
@@ -155,6 +156,25 @@ static void probe()
 		       qAbs(y(standalone, caption->height() + band->height() / 2) - center) <= 1;
 	};
 	check("normal_center_alignment", aligned());
+	auto *scroll = scenes->findChild<QScrollArea *>();
+	auto *area = scroll ? scroll->widget() : nullptr;
+	bool blankMenu = false;
+	if (area) {
+		QTimer::singleShot(0, area, [&] {
+			if (auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
+				auto *add = menu->findChild<QMenu *>("macro-context-add");
+				blankMenu = add && add->actions().size() == 4 &&
+					    add->findChild<QAction *>("macro-add-grid") &&
+					    menu->findChild<QAction *>("macro-strip-compact");
+				menu->close();
+			}
+		});
+		const QPoint pos(area->width() - 10, area->height() / 2);
+		QContextMenuEvent event(QContextMenuEvent::Mouse, pos, area->mapToGlobal(pos));
+		QApplication::sendEvent(area, &event);
+		QCoreApplication::processEvents();
+	}
+	check("blank_context_add", blankMenu);
 	QSet<QRgb> fills;
 	bool square = true;
 	for (int i = 0; i < 4; ++i) {
