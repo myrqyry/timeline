@@ -1,6 +1,7 @@
 #include "macro-strip-dock.h"
 
 #include "macro-button-widget.h"
+#include "macro-caption.h"
 #include "macro-parameter-widget.h"
 #include "macro-serialization.h"
 #include "obs-executor.h"
@@ -688,9 +689,16 @@ void MacroStripDock::updateStripHeight()
 		else if (widget->objectName() == "macro-button-grid") {
 			for (auto *cell : widget->findChildren<MacroButtonWidget *>())
 				cell->setCompactMode(compact);
-			auto *caption = widget->findChild<QLabel *>("macro-grid-caption");
-			caption->ensurePolished();
-			label = std::max(label, caption->sizeHint().height());
+			auto *caption = static_cast<StableCaption *>(widget->findChild<QLabel *>("macro-grid-caption"));
+			auto *bottomCaption =
+				static_cast<StableCaption *>(widget->findChild<QLabel *>("macro-grid-bottom-caption"));
+			label = std::max(label, QFontMetrics(macroCaptionFont(widget)).height() + 2);
+			widget->setFixedWidth(std::max(
+				{2 * cellExtent,
+				 caption->text().isEmpty() ? 0 : std::min(220, caption->requiredWidth(caption->text())),
+				 bottomCaption->text().isEmpty()
+					 ? 0
+					 : std::min(220, bottomCaption->requiredWidth(bottomCaption->text()))}));
 			control = std::max(control, 2 * cellExtent);
 		} else {
 			setMacroParameterCompact(widget, compact);
@@ -1000,7 +1008,8 @@ QWidget *MacroStripDock::createGrid(const MacroButton &button)
 	auto *outer = new QVBoxLayout(widget);
 	outer->setContentsMargins(0, 0, 0, 0);
 	outer->setSpacing(0);
-	auto *caption = new QLabel(button.label, widget);
+	auto *caption = new StableCaption(widget);
+	caption->setText(button.label);
 	caption->setObjectName("macro-grid-caption");
 	caption->setAlignment(Qt::AlignCenter);
 	caption->setTextFormat(Qt::PlainText);
@@ -1087,7 +1096,8 @@ QWidget *MacroStripDock::createGrid(const MacroButton &button)
 	rowLayout->setAlignment(grid, Qt::AlignCenter);
 	controlRow->setFixedHeight(2 * MacroButtonWidget::kGridCellSize);
 	outer->addWidget(controlRow);
-	auto *bottom = new QLabel(button.bottomLabel, widget);
+	auto *bottom = new StableCaption(widget, true);
+	bottom->setText(button.bottomLabel);
 	bottom->setObjectName("macro-grid-bottom-caption");
 	bottom->setAlignment(Qt::AlignCenter);
 	bottom->setTextFormat(Qt::PlainText);

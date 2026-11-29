@@ -6406,8 +6406,16 @@ private slots:
 				"untouched",
 				MacroParameterType::Text};
 		text.gapBefore = 25;
+		text.label = "Level";
+		text.bottomLabel = "Level";
+		dock.setStyleSheet("QLabel { padding-top: 6px; padding-bottom: 0px; color: #ff00ff; }");
+		auto palette = dock.palette();
+		palette.setColor(QPalette::Text, QColor("#ff00ff"));
+		dock.setPalette(palette);
 		MacroButton grid;
 		grid.kind = MacroControlKind::ButtonGrid;
+		grid.label = "Level";
+		grid.bottomLabel = "Level";
 		grid.gridActions.resize(4);
 		for (auto &slot : grid.gridActions)
 			slot.id.clear();
@@ -6421,7 +6429,10 @@ private slots:
 		xy.label = "XY";
 		xy.binding = knob.binding;
 		xy.bindingY = {text.binding.sourceUuid, {}, "count", MacroParameterType::Integer};
-		for (const auto &button : {text, grid, knob, xy})
+		MacroButton action;
+		action.label = "Level";
+		action.bottomLabel = "Level";
+		for (const auto &button : {action, text, grid, knob, xy})
 			dock.buttonModel()->addButton(button);
 		dock.resize(800, 200);
 		dock.show();
@@ -6433,6 +6444,53 @@ private slots:
 		QPointer<QWidget> pad = dock.findChild<QWidget *>("macro-parameter-xy");
 		auto *add = dock.findChild<QPushButton *>("macro-strip-add");
 		QVERIFY(entry && cell && dial && pad && add);
+		auto checkAlignment = [&] {
+			auto *gridWidget = dock.findChild<QWidget *>("macro-button-grid");
+			auto *gridCaption = gridWidget->findChild<QLabel *>("macro-grid-caption");
+			auto *band = gridWidget->findChild<QWidget *>("macro-grid-control-row");
+			auto *single = dock.findChild<MacroButtonWidget *>();
+			auto *textCaption = entry->parentWidget()->parentWidget()->parentWidget()->findChild<QLabel *>(
+				"macro-parameter-caption");
+			QVERIFY(gridCaption && band && single && textCaption);
+			const auto y = [&](QWidget *w) {
+				return w->mapTo(&dock, QPoint(0, w->height() / 2)).y();
+			};
+			QCOMPARE(y(gridCaption), y(textCaption));
+			const int center = y(band);
+			for (auto *w : {static_cast<QWidget *>(entry), dial.data(), pad.data()})
+				QVERIFY(qAbs(y(w) - center) <= 1);
+			auto *last = gridWidget->findChild<QWidget *>("macro-grid-cell-3");
+			QVERIFY(last);
+			QVERIFY(qAbs((y(cell) + y(last)) / 2 - center) <= 1);
+			auto inkBounds = [](const QImage &image) {
+				int first = image.height(), last = -1;
+				for (int yy = 0; yy < image.height(); ++yy)
+					for (int xx = 0; xx < image.width(); ++xx) {
+						auto c = image.pixelColor(xx, yy);
+						if (c.red() > 200 && c.blue() > 200 && c.green() < 80) {
+							first = std::min(first, yy);
+							last = std::max(last, yy);
+						}
+					}
+				return qMakePair(first, last);
+			};
+			for (auto *w : {gridWidget, textCaption->parentWidget(), static_cast<QWidget *>(single)}) {
+				auto pal = w->palette();
+				pal.setColor(QPalette::Text, QColor("#ff00ff"));
+				w->setPalette(pal);
+			}
+			QCoreApplication::processEvents();
+			const auto gridInk = inkBounds(gridCaption->grab().toImage());
+			const auto textInk = inkBounds(textCaption->grab().toImage());
+			const auto actionInk =
+				inkBounds(single->grab(QRect(0, 0, single->width(), gridCaption->height())).toImage());
+			qDebug() << "caption ink" << gridInk << textInk << actionInk << single->button().label
+				 << gridCaption->text() << textCaption->text();
+			QVERIFY(gridInk.second >= 0 && textInk.second >= 0 && actionInk.second >= 0);
+			QCOMPARE(gridInk, textInk);
+			QCOMPARE(actionInk, textInk);
+		};
+		checkAlignment();
 		entry->setText("unsubmitted draft");
 		entry->setModified(true);
 		const auto normal = dock.toJson();
@@ -6459,6 +6517,7 @@ private slots:
 		};
 		QVERIFY(choose("macro-strip-compact"));
 		QVERIFY(entry && cell && dial && pad);
+		checkAlignment();
 		QCOMPARE(entry->text(), QString("unsubmitted draft"));
 		QVERIFY(entry->isModified());
 		QCOMPARE(MacroParameter::readText(text.binding).value(), QString("keep"));

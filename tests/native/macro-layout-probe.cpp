@@ -141,6 +141,20 @@ static void probe()
 	check("uniform_grid_band", grid && standalone && grid->height() == standalone->height());
 	auto *band = grid ? grid->findChild<QWidget *>("macro-grid-control-row") : nullptr;
 	check("normal_grid_footprint", cell0 && cell0->size() == QSize(20, 20) && band && band->height() == 40);
+	auto aligned = [&] {
+		auto *caption = grid ? grid->findChild<QWidget *>("macro-grid-caption") : nullptr;
+		auto *last = grid ? grid->findChild<QWidget *>("macro-grid-cell-3") : nullptr;
+		if (!caption || !band || !cell0 || !last || !standalone)
+			return false;
+		auto y = [&](QWidget *w, int offset) {
+			return w->mapTo(scenes, QPoint(0, offset)).y();
+		};
+		const int center = y(band, band->height() / 2);
+		return y(caption, 0) == y(standalone, 0) &&
+		       qAbs((y(cell0, cell0->height() / 2) + y(last, last->height() / 2)) / 2 - center) <= 1 &&
+		       qAbs(y(standalone, caption->height() + band->height() / 2) - center) <= 1;
+	};
+	check("normal_center_alignment", aligned());
 	QSet<QRgb> fills;
 	bool square = true;
 	for (int i = 0; i < 4; ++i) {
@@ -197,6 +211,7 @@ static void probe()
 	QTest::qWait(200);
 	check("compact_geometry",
 	      cell0 && cell0->size() == QSize(16, 16) && scenes->widget()->minimumHeight() < originalHeight);
+	check("compact_center_alignment", aligned());
 	check("compact_independent_density", slider && slider->height() == 100);
 	obs_frontend_set_current_scene(obs_scene_get_source(first));
 	if (cell0)

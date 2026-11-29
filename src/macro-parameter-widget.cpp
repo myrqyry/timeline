@@ -1,5 +1,6 @@
 #include "macro-parameter-widget.h"
 #include "macro-button-widget.h"
+#include "macro-caption.h"
 #include "interaction-motion.h"
 #include <QDoubleSpinBox>
 #include <QFontMetrics>
@@ -323,58 +324,6 @@ private:
 	int wheelRemainder = 0;
 };
 
-// Live text must not determine layout geometry. Keep the full QLabel text
-// for accessibility/tooltips and elide only its painted representation.
-class StableCaption final : public QLabel {
-public:
-	explicit StableCaption(QWidget *parent, bool secondary = false) : QLabel(parent), secondary(secondary)
-	{
-		setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-	}
-
-	int requiredWidth(const QString &sample)
-	{
-		ensurePolished();
-		const auto margins = contentsMargins();
-		return qCeil(QFontMetricsF(font(), this).horizontalAdvance(sample)) + margins.left() + margins.right() +
-		       14;
-	}
-
-protected:
-	void paintEvent(QPaintEvent *) override
-	{
-		QPainter painter(this);
-		painter.setRenderHint(QPainter::Antialiasing);
-		painter.setFont(font());
-		const auto area = contentsRect().adjusted(2, 0, -2, 0);
-		const auto metrics = painter.fontMetrics();
-		const int budget = std::max(0, area.width() - 8);
-		const QString visible = metrics.horizontalAdvance(text()) <= budget
-						? text()
-						: metrics.elidedText(text(), Qt::ElideRight, budget);
-		if (visible.isEmpty())
-			return;
-		const auto group = !isEnabled() ? QPalette::Disabled
-						: (isActiveWindow() ? QPalette::Active : QPalette::Inactive);
-		QColor ink = palette().color(group, QPalette::Text);
-		if (secondary)
-			ink.setAlpha(190);
-		else {
-			QColor bg = palette().color(group, QPalette::Base);
-			bg.setAlpha(200);
-			const int w = std::min(area.width(), fontMetrics().horizontalAdvance(visible) + 8);
-			painter.setPen(Qt::NoPen);
-			painter.setBrush(bg);
-			painter.drawRoundedRect(QRectF((width() - w) / 2.0, 0, w, height()), 3, 3);
-		}
-		painter.setPen(ink);
-		painter.drawText(area, Qt::AlignCenter | Qt::TextSingleLine, visible);
-	}
-
-private:
-	bool secondary;
-};
-
 StableCaption *makeBottomCaption(QWidget *parent, const QString &text)
 {
 	auto *label = new StableCaption(parent, true);
@@ -597,7 +546,7 @@ public:
 	}
 	QSize requiredRows() const
 	{
-		return {std::max(MacroButtonWidget::kLabelHeight, QFontMetrics(caption->font()).height() + 2),
+		return {std::max(MacroButtonWidget::kLabelHeight, QFontMetrics(macroCaptionFont(this)).height() + 2),
 			pad->height()};
 	}
 	void setRowHeights(int captionHeight, int controlHeight, int bottomHeight)
@@ -882,7 +831,7 @@ public:
 	QSize requiredRows() const
 	{
 		const int labelHeight =
-			std::max(MacroButtonWidget::kLabelHeight, QFontMetrics(label->font()).height() + 2);
+			std::max(MacroButtonWidget::kLabelHeight, QFontMetrics(macroCaptionFont(this)).height() + 2);
 		if (textEntry) {
 			textEntry->ensurePolished();
 			editText->ensurePolished();

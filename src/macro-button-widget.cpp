@@ -1,4 +1,5 @@
 #include "macro-button-widget.h"
+#include "macro-caption.h"
 #include "theme-helpers.h"
 
 #include <QPainter>
@@ -239,46 +240,11 @@ void MacroButtonWidget::paintEvent(QPaintEvent *event)
 		m_renderer->render(&painter, iconRect);
 	}
 
-	// Label pill uses the same caption row and font as live controls.
-	const QString label = fallbackLabel(m_button);
-	if (!m_gridCell && !label.isEmpty()) {
-		const int padX = 4;
-		QFont font = this->font();
-		font.setPointSize(8);
-		font.setBold(true);
-		painter.setFont(font);
-		const auto fm = painter.fontMetrics();
-		const int textW = qCeil(QFontMetricsF(font, this).horizontalAdvance(label));
-		const int boxW = qMin(textW + padX * 2 + 2, width());
-		const int boxH = m_labelHeight;
-		const int boxX = (width() - boxW) / 2;
-		const int boxY = 0;
-
-		QColor textColor = m_labelTextColor.isValid() ? m_labelTextColor : palette().color(QPalette::Text);
-		QColor bgColor = m_labelBgColor.isValid() ? m_labelBgColor : palette().color(QPalette::Base);
-
-		QRectF box(boxX, boxY, boxW, boxH);
-		QColor pillBg = bgColor;
-		pillBg.setAlpha(200);
-		painter.setPen(Qt::NoPen);
-		painter.setBrush(QBrush(pillBg));
-		painter.drawRoundedRect(box, 3.0, 3.0);
-
-		painter.setPen(textColor);
-		const int budget = boxW - padX * 2;
-		painter.drawText(box, Qt::AlignCenter,
-				 textW <= budget ? label : fm.elidedText(label, Qt::ElideRight, budget));
-	}
-	if (m_bottomHeight > 0 && !m_button.bottomLabel.isEmpty()) {
-		QFont font = painter.font();
-		font.setPointSize(8);
-		font.setBold(false);
-		painter.setFont(font);
-		QColor ink = palette().color(QPalette::Text);
-		ink.setAlpha(190);
-		painter.setPen(ink);
-		painter.drawText(QRect(2, m_labelHeight + m_controlHeight, width() - 4, m_bottomHeight),
-				 Qt::AlignCenter | Qt::TextSingleLine,
-				 QFontMetrics(font).elidedText(m_button.bottomLabel, Qt::ElideRight, width() - 4));
-	}
+	// Same caption painter and baseline as every other macro control.
+	if (!m_gridCell)
+		paintMacroCaption(painter, this, QRectF(0, 0, width(), m_labelHeight), fallbackLabel(m_button), false,
+				  m_labelTextColor, m_labelBgColor);
+	if (m_bottomHeight > 0)
+		paintMacroCaption(painter, this, QRectF(0, m_labelHeight + m_controlHeight, width(), m_bottomHeight),
+				  m_button.bottomLabel, true);
 }
