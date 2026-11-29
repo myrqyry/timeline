@@ -231,7 +231,7 @@ are distinct from release installers.
 | --- | --- |
 | 31 | Linux, Windows and macOS builds (macOS 12+). |
 | 32 | Linux, Windows and macOS builds (macOS 13+). |
-| 33 | Historical Linux x86_64 Flatpak smoke verified; Windows x64 configured in the legacy package matrix. Shared CI also configures macOS ARM64/Intel test binaries; none of these new candidate artifacts are release-qualified. See the [release checklist](docs/RELEASE_CHECKLIST.md). |
+| 33 | Linux x86_64, Windows x64 and macOS ARM64/Intel shared build/package jobs passed; historical Linux Flatpak smoke verified. Native runtime acceptance remains separate. See the [release checklist](docs/RELEASE_CHECKLIST.md). |
 
 Choose a successful run and download its matching artifact; an unsuccessful
 job is not a qualified package. Windows and macOS runtime installation and
@@ -315,8 +315,7 @@ Only play timeline files you trust; they can change your OBS state.
 - Earlier native Linux probes verified a recorded source-property ramp and
   conditional scene cues driven by Data Source snapshots. Historical OBS33
   Flatpak smoke testing verified dock loading and basic scene actions.
-- Current candidate cross-platform build status is tracked in
-  [GitHub Actions](https://github.com/myrqyry/timeline/actions).
+- All eight platform/SDK jobs passed at source checkpoint `9d657eb` in the [verified Actions run](https://github.com/myrqyry/timeline/actions/runs/46099089314) (OBS 32.2.0 and 33.0.3; Linux x86_64, Windows x64, macOS Intel and Apple Silicon). The run produced eight downloadable test packages. Choose the package matching your installed OBS and architecture; CI artifacts are not tagged releases and may expire.
   Hosted compilation and packaging do not establish native runtime behavior;
   Windows/macOS runtime, interactive acceptance, frame-time profiling and
   clean-upgrade/release gates remain open.
