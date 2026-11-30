@@ -66,3 +66,5 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   /tmp/lobster-transform-suite.log and build_x86_64/Testing/Temporary/LastTest.log.
   No production installation, push or hosted matrix; actual interactive OBS
   transform control behavior remains a separate qualification gate.
+
+- Attached filter native actions (2026-11-30): public parent inventory, private attached filter UUID + parent UUID scoped lookup, bounded discovery outside filter-list lock, legacy input bindings unchanged. Rename works; detachment/reparent refuses old cue. RED missing filter discovery, GREEN strict Qt/libobs suite 146 passes, zero failures/skips. Actual HyperDSP provider with production Timeline consumer and Aftermarket catalog verified captured RMS endpoints and serialized source/filter recreation; optional HyperDSP interop test. No new hosted CI or full desktop action scheduling probe in this pass.

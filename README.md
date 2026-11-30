@@ -106,7 +106,7 @@ continues running. See [clock holds](docs/USAGE.md#freeze-time).
 
 ## Macro Strip
 
-Native Source Action is also available for action buttons and grid cells. Select an advertised action in the editor; saved bindings use the source UUID, type, action ID and label, never a fallback name. A missing or changed action is refused. Execution is a one-shot request; provider acceptance is not proof of completion. No additional network or shell interface is provided.
+Native Source Action is also available for action buttons and grid cells. Select an advertised action in the editor; saved bindings use the source UUID, type, action ID and label, never a fallback name. Attached filter actions are listed as parent / filter and additionally bind the parent UUID, so moving or detaching a filter refuses an old binding. HyperDSP Graph can advertise Recall preset A and Recall preset B. A missing or changed action is refused. Execution is a one-shot request; provider acceptance is not proof of completion. No additional network or shell interface is provided.
 
 Build a small control surface for your OBS setup. Open
 **View → Docks → Macro Strip** and use **+** to add an action button or a

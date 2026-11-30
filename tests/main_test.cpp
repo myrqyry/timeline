@@ -819,6 +819,56 @@ private slots:
 		QCOMPARE(state.calls, 2);
 	}
 
+	void testNativeFilterAction()
+	{
+		using namespace NativeSourceAction;
+		Source owner(obs_source_create("timeline_media_probe", "Action owner", nullptr, nullptr),
+			     obs_source_release);
+		Source other(obs_source_create("timeline_media_probe", "Other owner", nullptr, nullptr),
+			     obs_source_release);
+		Source filter(obs_source_create("test_filter", "Action filter", nullptr, nullptr), obs_source_release);
+		QVERIFY(owner && other && filter);
+		int calls = 0;
+		auto *handler = obs_source_get_proc_handler(filter.get());
+		proc_handler_add(
+			handler, "void mqr_source_actions_v1(out string json)",
+			[](void *, calldata_t *c) {
+				calldata_set_string(c, "json", R"([{"id":"recall_a","label":"Recall A"}])");
+			},
+			nullptr);
+		proc_handler_add(
+			handler, "void mqr_source_action_v1(string id, out bool accepted)",
+			[](void *p, calldata_t *c) {
+				bool accepted = QString::fromUtf8(calldata_string(c, "id")) == "recall_a";
+				if (accepted)
+					++*static_cast<int *>(p);
+				calldata_set_bool(c, "accepted", accepted);
+			},
+			&calls);
+		obs_source_filter_add(owner.get(), filter.get());
+		const auto cleanup = qScopeGuard([&] {
+			obs_source_filter_remove(owner.get(), filter.get());
+			obs_source_filter_remove(other.get(), filter.get());
+		});
+		const auto availableChoices = choices();
+		auto found = std::find_if(availableChoices.cbegin(), availableChoices.cend(), [](const Choice &c) {
+			return c.name.contains("Action owner") && c.name.contains("Action filter") &&
+			       c.binding.id == "recall_a";
+		});
+		QVERIFY(found != availableChoices.cend());
+		const auto binding = decode(encode(found->binding));
+		QVERIFY(binding && dispatch(*binding));
+		QCOMPARE(calls, 1);
+		obs_source_set_name(filter.get(), "Renamed action filter");
+		QVERIFY(dispatch(*binding));
+		QCOMPARE(calls, 2);
+		obs_source_filter_remove(owner.get(), filter.get());
+		QVERIFY(!dispatch(*binding));
+		obs_source_filter_add(other.get(), filter.get());
+		QVERIFY(!dispatch(*binding));
+		QCOMPARE(calls, 2);
+	}
+
 	void testDataConditionalScene()
 	{
 		using namespace DataCondition;
