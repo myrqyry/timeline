@@ -34,6 +34,9 @@
 #include "data-condition.h"
 #include "source-action.h"
 #include "media-target.h"
+#include "scene-item-target.h"
+#include <obs.hpp>
+#include <stdexcept>
 #include "theme-helpers.h"
 #include "timeline-hit-testing.h"
 #include "timeline-event-item.h"
@@ -1463,6 +1466,30 @@ private slots:
 
 		// Just verify it doesn't crash
 		executor.executeEventStart(evt);
+	}
+
+	void testExactSceneItemCallbackReleasesOwnerOnException()
+	{
+		auto *scene = obs_scene_create("Scoped item exception");
+		QVERIFY(scene && source_item);
+		auto *owner = obs_scene_get_source(scene);
+		OBSWeakSourceAutoRelease weak(obs_source_get_weak_source(owner));
+		auto *item = obs_scene_add(scene, source_item);
+		QVERIFY(item);
+		const auto target = SceneItemTarget::key(scene, item);
+		bool threw = false;
+		try {
+			SceneItemTarget::withExact(target, [](obs_sceneitem_t *) {
+				throw std::runtime_error("fixture");
+			});
+		} catch (const std::runtime_error &) {
+			threw = true;
+		}
+		obs_source_remove(owner);
+		obs_scene_release(scene);
+		obs_wait_for_destroy_queue();
+		QVERIFY(threw);
+		QVERIFY2(obs_weak_source_expired(weak), "Callback failure leaked the owning scene reference");
 	}
 
 	void testNestedVisibilityEditorTargetsExactSceneItem()
