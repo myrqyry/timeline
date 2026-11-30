@@ -2012,6 +2012,38 @@ private slots:
 		QVERIFY(document.centerControls);
 	}
 
+	void testTimelineToolbarRoundedCaps()
+	{
+		const auto old=qApp->styleSheet();
+		auto restore=qScopeGuard([&]{qApp->setStyleSheet(old);});
+		// Match the oversized inherited cap and one-pixel margin used by
+		// Colorway at compact density. Test the actual toolbar, not a mock.
+		qApp->setStyleSheet("QPushButton { background:#c05090; border:2px solid #c05090; border-radius:12px; margin:1px; }");
+		QTemporaryDir dir;
+		TimelineDock dock(nullptr,dir.filePath("timeline.json"));
+		dock.resize(1200,220);dock.show();QCoreApplication::processEvents();
+		auto verify=[&](const char *name,bool left,bool right){
+			auto *b=dock.findChild<QPushButton*>(name);
+			QVERIFY(b);
+			QImage im(b->size(),QImage::Format_ARGB32);im.fill(Qt::transparent);
+			b->render(&im,QPoint(),QRegion(),QWidget::DrawChildren);
+			auto face=[](QColor c){return c.red()>160&&c.green()<120&&c.blue()>90&&c.alpha()>200;};
+			QVERIFY(face(im.pixelColor(b->width()/2,3)));
+			if(left)QVERIFY(!face(im.pixelColor(2,2)));
+			if(right)QVERIFY(!face(im.pixelColor(b->width()-3,2)));
+			if(!left)QVERIFY(face(im.pixelColor(1,3)));
+			if(!right)QVERIFY(face(im.pixelColor(b->width()-2,3)));
+		};
+		verify("timeline-add-event-btn",true,true);
+		verify("timeline-zoom-out-btn",true,false);
+		verify("timeline-zoom-in-btn",false,true);
+		auto *compact=dock.findChild<QCheckBox*>("timeline-compact-mode");
+		QVERIFY(compact);compact->setChecked(true);QCoreApplication::processEvents();
+		verify("timeline-add-event-btn",true,true);
+		verify("timeline-zoom-out-btn",true,false);
+		verify("timeline-zoom-in-btn",false,true);
+	}
+
 	void testTimelineCompactModeRefreshesLayoutAndFitsMarkers()
 	{
 		QTemporaryDir dir;

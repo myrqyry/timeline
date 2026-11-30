@@ -3056,6 +3056,28 @@ void TimelineDock::updateMoonButtonIcon(QAbstractButton *btn, const char *inner,
 	}
 
 	btn->setText(label);
+	// A fixed-height toolbar control may be smaller than the theme's
+	// ordinary pushbutton. Qt drops oversized radii instead of clamping
+	// them. Keep the cap inside the actual painted rectangle, including
+	// the theme's margins, and flatten only the internal group seam.
+	const int radius = qMax(2, size / 2 - 3);
+	const auto name = btn->objectName();
+	const bool left = name == "timeline-zoom-out-btn" || name == "timeline-time-mode-btn";
+	const bool right = name == "timeline-zoom-in-btn" || name == "timeline-bpm-mode-btn";
+	QString rules = QString("QPushButton { border-radius: %1px;").arg(radius);
+	if (left)
+		rules += " border-top-right-radius: 0px; border-bottom-right-radius: 0px; margin-right: 0px; border-right: none;";
+	if (right)
+		rules += " border-top-left-radius: 0px; border-bottom-left-radius: 0px; margin-left: 0px; border-left: none;";
+	if (name == "timeline-zoom-out-btn" || name == "timeline-zoom-in-btn")
+		rules += " padding: 1px;";
+	else if (left || right || name == "timeline-snap-toggle" || name == "timeline-loop-toggle")
+		rules += " padding: 4px;";
+	rules += " }";
+	if (btn->isCheckable())
+		rules += " QPushButton:checked { background-color: palette(highlight); color: palette(highlighted-text); }";
+	if (btn->styleSheet() != rules)
+		btn->setStyleSheet(rules);
 	if (label.isEmpty()) {
 		btn->setFixedSize(size, size);
 	} else {
