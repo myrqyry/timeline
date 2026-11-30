@@ -9,11 +9,11 @@ enum class MacroControlKind { Action, Slider, Knob, Toggle, Text, XY, ButtonGrid
 enum class MacroParameterType { Integer, Float, Boolean, Text };
 
 struct MacroParameterBinding {
-	QString sourceUuid;
+	QString sourceUuid; // Source UUID, or exact scene-item key for transform controls.
 	QString filterUuid;
 	QString key;
 	MacroParameterType type = MacroParameterType::Float;
-	QString domain; // Empty: OBS setting; mixer: native audio control.
+	QString domain; // Empty: OBS setting; mixer: native audio control; transform: exact scene item.
 };
 
 namespace MacroParameter {

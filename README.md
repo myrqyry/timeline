@@ -80,7 +80,11 @@ See [action behavior](docs/USAGE.md#action-behavior) for the details.
 ### Set a parameter at a specific time
 
 Choose **Set Parameter Value → Choose parameter and value**, then select
-a source or filter, its property, and the desired value.
+a source or filter, its property, and the desired value. For scene placement
+automation, choose the scene item's **Transform (#item ID)** target instead:
+position X/Y, rotation and scale X/Y are available to cues, numeric ramps and
+Macro Strip controls. A paired XY write to the same placement preserves the
+remaining transform fields. Placements of the same source remain independent.
 
 For example, three cues could control a HyperShaderFX filter's effect opacity:
 

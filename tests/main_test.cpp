@@ -1479,9 +1479,8 @@ private slots:
 		const auto target = SceneItemTarget::key(scene, item);
 		bool threw = false;
 		try {
-			SceneItemTarget::withExact(target, [](obs_sceneitem_t *) {
-				throw std::runtime_error("fixture");
-			});
+			SceneItemTarget::withExact(target,
+						   [](obs_sceneitem_t *) { throw std::runtime_error("fixture"); });
 		} catch (const std::runtime_error &) {
 			threw = true;
 		}
@@ -4897,6 +4896,82 @@ private slots:
 		probe->propertyReads = 0;
 		QTest::qWait(550);
 		QCOMPARE(probe->propertyReads.load(), 0);
+	}
+
+	void testSceneItemTransformParameters()
+	{
+		auto *scene = obs_scene_create("Transform controls scene");
+		QVERIFY(scene && source_item);
+		auto cleanup = qScopeGuard([&] {
+			obs_source_remove(obs_scene_get_source(scene));
+			obs_scene_release(scene);
+			obs_wait_for_destroy_queue();
+		});
+		auto *item = obs_scene_add(scene, source_item);
+		auto *other = obs_scene_add(scene, source_item);
+		QVERIFY(item && other);
+		auto removeItems = qScopeGuard([&] {
+			if (item) obs_sceneitem_remove(item);
+			obs_sceneitem_remove(other);
+			obs_wait_for_destroy_queue();
+		});
+		const auto key = SceneItemTarget::key(scene, item);
+		MacroParameterBinding x{key, {}, "position-x", MacroParameterType::Float, "transform"};
+		auto y = x;
+		y.key = "position-y";
+		auto rotation = x;
+		rotation.key = "rotation";
+		const auto targets = MacroParameter::targets();
+		QVERIFY(std::any_of(targets.cbegin(), targets.cend(),
+				    [&](const auto &t) { return t.sourceUuid == key && t.filterUuid.isEmpty(); }));
+		QVERIFY(MacroParameter::describe(x));
+		QVERIFY(MacroParameter::describe(rotation));
+		QVERIFY(MacroParameter::write(rotation, 42.0));
+		QVERIFY(MacroParameter::writePair(x, 125.5, y, 84.5));
+		obs_transform_info info{};
+		obs_sceneitem_get_info2(item, &info);
+		QVERIFY(qAbs(info.pos.x - 125.5) < 0.01);
+		QVERIFY(qAbs(info.pos.y - 84.5) < 0.01);
+		QVERIFY(qAbs(info.rot - 42.0) < 0.01);
+		QVERIFY(qAbs(MacroParameter::read(x).value() - 125.5) < 0.01);
+		obs_transform_info untouched{};
+		obs_sceneitem_get_info2(other, &untouched);
+		QCOMPARE(untouched.pos.x, 0.0f);
+		auto invalid = y;
+		invalid.key = "unknown";
+		QVERIFY(!MacroParameter::writePair(x, 200, invalid, 500));
+		QVERIFY(qAbs(MacroParameter::read(x).value() - 125.5) < 0.01);
+		const auto encoded = MacroParameter::encodeRamp({{x, 100.0}, 200, "ease-in-out"});
+		const auto decoded = MacroParameter::decodeRamp(encoded);
+		QVERIFY(decoded);
+		QCOMPARE(decoded->start.binding.sourceUuid, key);
+		QCOMPARE(decoded->start.binding.domain, QString("transform"));
+		TimelineEvent ramp;
+		ramp.type = TimelineEventType::SetParameterValue;
+		ramp.hasDuration = true;
+		ramp.durationMs = 1000;
+		ramp.data = encoded;
+		ObsExecutor executor;
+		executor.executeParameterProgress(ramp, 0.5);
+		QVERIFY(qAbs(MacroParameter::read(x).value() - 150.0) < 0.01);
+		executor.executeParameterProgress(ramp, 1.0);
+		QVERIFY(qAbs(MacroParameter::read(x).value() - 200.0) < 0.01);
+		MacroButton control;
+		control.kind = MacroControlKind::XY;
+		control.binding = x;
+		control.bindingY = y;
+		MacroButtonModel model, restored;
+		model.addButton(control);
+		QVERIFY(MacroSerialization::fromJsonDocument(QJsonDocument(MacroSerialization::toJsonObject(model)),
+							     restored));
+		QCOMPARE(restored.buttons().size(), 1);
+		QCOMPARE(restored.buttons().front().binding.domain, QString("transform"));
+		obs_sceneitem_remove(item);
+		item = nullptr;
+		QVERIFY(!MacroParameter::write(x, 500));
+		QVERIFY(!MacroParameter::read(x));
+		obs_sceneitem_get_info2(other, &untouched);
+		QCOMPARE(untouched.pos.x, 0.0f);
 	}
 
 	void testMacroParameterBindingsAndDock()

@@ -26,11 +26,19 @@ std::optional<MacroParameterBinding> decodeBinding(const QJsonValue &value)
 	const auto b = value.toObject();
 	const QString domain = b["domain"].toString();
 	const QString type = b["type"].toString();
-	if ((b.contains("domain") && (!b["domain"].isString() || (!domain.isEmpty() && domain != "mixer"))) ||
+	if ((b.contains("domain") &&
+	     (!b["domain"].isString() || (!domain.isEmpty() && domain != "mixer" && domain != "transform"))) ||
 	    (b.contains("filterUuid") && !b["filterUuid"].isString()) || b["sourceUuid"].toString().isEmpty() ||
 	    b["key"].toString().isEmpty() || (type != "int" && type != "float" && type != "bool" && type != "text") ||
 	    (type == "text" && !domain.isEmpty()))
 		return std::nullopt;
+	if (domain == "transform") {
+		auto cue = b;
+		cue["version"] = 1;
+		cue["value"] = 0.0;
+		if (!MacroParameter::decodeValue(QString::fromUtf8(QJsonDocument(cue).toJson(QJsonDocument::Compact))))
+			return std::nullopt;
+	}
 	return MacroParameterBinding{b["sourceUuid"].toString(), b["filterUuid"].toString(), b["key"].toString(),
 				     type == "int"     ? MacroParameterType::Integer
 				     : type == "float" ? MacroParameterType::Float

@@ -52,3 +52,17 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
 - Timeline Record toolbar: same 32px/28px button and icon sizing as Play/Stop, Colorway's existing record glyph adapted to the shared IconaMoon Bold SVG wrapper (not claimed as upstream IconaMoon asset), palette-aware outline/filled active state, accessible labels and tooltip. Show Record button preference defaults true for existing documents, serializes with timeline settings, disabled during active capture to keep Finish accessible. RED text-only toolbar regression; GREEN 141/141 Qt/libobs checks including recording, hide/restore and compact geometry. Native OBS 41/41 checks in Rose Pine Love, including actual menu checkbox click and restart persistence; first native probe clicked outside checkbox indicator, corrected click location. Exact staged binary and locale atomically installed individually, backup /home/myrqyry/loam/timeline/build_x86_64/record-toolbar-backup.GQxlSa. Captures /home/myrqyry/Pictures/OBS-Colorway-20261128-191025/images/timeline-record-{visible,hidden}.png. No production restart or push; other platforms not verified.
 
 - Native source actions (2026-11-30): optional bounded source procedure discovery, persistent UUID/type/action ID/label binding, one-shot dispatch with current manifest validation and no name fallback, target health, timeline cue and Macro Strip serialization/editor support. Existing enum IDs preserved. RED missing source-action API. GREEN strict Qt/libobs 142 passes, zero failures/skips; adjusted existing action-category count for the new category. Exact staged native Timeline and URLSource modules passed 6/6 isolated OBS checks (real scheduled HTTP refresh across source rename, changed descriptor refused, removal refused), /tmp/timeline-source-native.QoGMFN/obs.log. Macro Strip serialization/editor covered by unit suite; live native Macro Strip action not separately qualified. No production install, restart or push. Provider acceptance is not completion. Other platforms and typed action arguments remain open.
+
+
+- Lobster-inspired native scene automation (2026-11-30): exceptional scoped
+  visitor ownership regression fixed at 28387a6. Transform parameters target
+  exact scene/item/source identity, with disambiguating item IDs in display
+  labels. Position X/Y (half-pixel steps matching OBS 32.2), rotation and scale
+  X/Y reuse typed cue ramps and Macro Strip controls; same-placement paired
+  writes preserve other fields and reject invalid inputs before mutation.
+  Regression exercises actual libobs duplicate placements, missing target,
+  readback, serialization and executor ramp progress. Full strict Linux
+  Qt/libobs CTest passed in 40.95s; see
+  /tmp/lobster-transform-suite.log and build_x86_64/Testing/Temporary/LastTest.log.
+  No production installation, push or hosted matrix; actual interactive OBS
+  transform control behavior remains a separate qualification gate.
