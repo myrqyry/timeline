@@ -32,6 +32,7 @@
 #include <util/bmem.h>
 #include "obs-executor.h"
 #include "data-condition.h"
+#include "source-action.h"
 #include "media-target.h"
 #include "theme-helpers.h"
 #include "timeline-hit-testing.h"
@@ -719,6 +720,102 @@ private slots:
 		QCOMPARE(parsed.getEvents().front().data.toString(), QString("Vertical"));
 	}
 
+	void testNativeSourceAction()
+	{
+		auto *source = obs_source_create("timeline_media_probe", "Native Action Fixture", nullptr, nullptr);
+		QVERIFY(source);
+		const auto cleanup = qScopeGuard([&] {
+			obs_source_remove(source);
+			obs_source_release(source);
+		});
+		struct State {
+			int calls = 0;
+			bool advertised = true;
+			bool accepted = true;
+		} state;
+		auto *handler = obs_source_get_proc_handler(source);
+		proc_handler_add(
+			handler, "void mqr_source_actions_v1(out string json)",
+			[](void *p, calldata_t *c) {
+				auto *s = static_cast<State *>(p);
+				calldata_set_string(c, "json",
+						    s->advertised ? R"([{"id":"refresh","label":"Refresh data now"}])"
+								  : "[]");
+			},
+			&state);
+		proc_handler_add(
+			handler, "void mqr_source_action_v1(string id, out bool accepted)",
+			[](void *p, calldata_t *c) {
+				auto *s = static_cast<State *>(p);
+				const bool accepted = s->accepted &&
+						      QString::fromUtf8(calldata_string(c, "id")) == "refresh";
+				if (accepted)
+					++s->calls;
+				calldata_set_bool(c, "accepted", accepted);
+			},
+			&state);
+		NativeSourceAction::Binding binding{QString::fromUtf8(obs_source_get_uuid(source)),
+						    "timeline_media_probe", "refresh", "Refresh data now"};
+		const auto encoded = NativeSourceAction::encode(binding);
+		QVERIFY(NativeSourceAction::decode(encoded));
+		QVERIFY(!NativeSourceAction::decode("{}"));
+		QVERIFY(NativeSourceAction::available(binding));
+		TimelineEvent evt;
+		evt.type = TimelineEventType::SourceAction;
+		evt.sourceName = "Native Action Fixture";
+		evt.data = encoded;
+		evt.hasDuration = true;
+		evt.durationMs = 500;
+		TimelineModel model, restored;
+		model.addEvent(evt);
+		restored.fromJson(model.toJson());
+		QCOMPARE(restored.getEvents().size(), size_t(1));
+		const auto saved = restored.getEvents().front();
+		QCOMPARE(saved.type, evt.type);
+		QVERIFY(!saved.hasDuration);
+		ObsExecutor executor;
+		executor.executeEventStart(saved);
+		QCOMPARE(state.calls, 1);
+		executor.executeEventEnd(saved);
+		QCOMPARE(state.calls, 1);
+		obs_source_set_name(source, "Renamed Native Action");
+		EventEditor editor(saved, nullptr, false);
+		TimelineEvent edited;
+		editor.getUpdatedEvent(edited);
+		QCOMPARE(edited.type, saved.type);
+		QCOMPARE(edited.data.toString(), encoded);
+		QCOMPARE(edited.sourceName, QString("Renamed Native Action"));
+		QVERIFY(!edited.hasDuration);
+		MacroButton button;
+		button.type = edited.type;
+		button.sourceName = edited.sourceName;
+		button.data = encoded;
+		MacroButtonModel macros, loaded;
+		macros.setButtons({button});
+		QVERIFY(MacroSerialization::fromJsonDocument(QJsonDocument(MacroSerialization::toJsonObject(macros)),
+							     loaded));
+		QCOMPARE(loaded.count(), 1);
+		QCOMPARE(loaded.buttons().first().type, evt.type);
+		QCOMPARE(loaded.buttons().first().data, encoded);
+		executor.executeEventStart(edited);
+		QCOMPARE(state.calls, 2);
+		state.advertised = false;
+		QVERIFY(!NativeSourceAction::available(binding));
+		executor.executeEventStart(edited);
+		QCOMPARE(state.calls, 2);
+		EventEditor unavailable(edited);
+		TimelineEvent preserved;
+		unavailable.getUpdatedEvent(preserved);
+		QCOMPARE(preserved.data.toString(), encoded);
+		state.advertised = true;
+		state.accepted = false;
+		QVERIFY(!NativeSourceAction::dispatch(binding));
+		state.accepted = true;
+		obs_source_remove(source);
+		QVERIFY(!NativeSourceAction::dispatch(binding));
+		QCOMPARE(state.calls, 2);
+	}
+
 	void testDataConditionalScene()
 	{
 		using namespace DataCondition;
@@ -871,10 +968,11 @@ private slots:
 		QCOMPARE(types->findData(static_cast<int>(TimelineEventType::SourceHide)), -1);
 		QCOMPARE(types->findData(static_cast<int>(TimelineEventType::MediaStop)), -1);
 		QCOMPARE(types->findData(static_cast<int>(TimelineEventType::FilterDisable)), -1);
+		QVERIFY(types->findData(static_cast<int>(TimelineEventType::SourceAction)) >= 0);
 		QCOMPARE(types->count(),
-			 9 + (PluginIntegrations::instance().actionAvailable(TimelineEventType::DownstreamKeyerScene)
-				      ? 1
-				      : 0));
+			 10 + (PluginIntegrations::instance().actionAvailable(TimelineEventType::DownstreamKeyerScene)
+				       ? 1
+				       : 0));
 		struct Case {
 			TimelineEventType category;
 			TimelineEventType other;

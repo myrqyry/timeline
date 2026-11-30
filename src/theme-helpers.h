@@ -262,6 +262,8 @@ inline QByteArray getMoonNumberSvg(int digit, const QString &color)
 inline QByteArray getIconSvg(TimelineEventType type, const QString &color = "white")
 {
 	switch (type) {
+	case TimelineEventType::SourceAction:
+		return wrapIconMoon(MOON_LIGHTNING, color);
 	case TimelineEventType::DataConditionalScene:
 		return wrapIconMoon(MOON_FUNNEL, color);
 	case TimelineEventType::SceneSwitch:
@@ -302,6 +304,8 @@ inline QByteArray getIconSvg(TimelineEventType type, const QString &color = "whi
 inline QColor getDefaultColor(TimelineEventType type)
 {
 	switch (type) {
+	case TimelineEventType::SourceAction:
+		return QColor("#B178E0");
 	case TimelineEventType::DataConditionalScene:
 		return QColor("#36B8A5");
 	case TimelineEventType::SceneSwitch:
@@ -342,6 +346,8 @@ inline QColor getDefaultColor(TimelineEventType type)
 inline QString typeDisplayName(TimelineEventType type)
 {
 	switch (type) {
+	case TimelineEventType::SourceAction:
+		return QStringLiteral("Native Source Action");
 	case TimelineEventType::DataConditionalScene:
 		return QStringLiteral("Conditional Scene Switch");
 	case TimelineEventType::SceneSwitch:

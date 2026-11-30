@@ -275,7 +275,7 @@ void TimelineModel::fromJson(const QJsonArray &json)
 		evt.timeMs = obj["time"].toDouble();
 		evt.muted = obj["muted"].toBool(false);
 		int typeInt = obj["type"].toInt(-1);
-		constexpr int maxTypeValue = static_cast<int>(TimelineEventType::DataConditionalScene);
+		constexpr int maxTypeValue = static_cast<int>(TimelineEventType::SourceAction);
 		if (typeInt < 0 || typeInt > maxTypeValue) {
 			blog(LOG_WARNING, "[Timeline] ┌─ Unknown event type skipped");
 			blog(LOG_WARNING, "[Timeline] └─ Type : %d", typeInt);
@@ -318,6 +318,7 @@ void TimelineModel::fromJson(const QJsonArray &json)
 		evt.showLabel = obj["showLabel"].toBool(false);
 
 		if (evt.type != TimelineEventType::FreezeTime && evt.type != TimelineEventType::DataConditionalScene &&
+		    evt.type != TimelineEventType::SourceAction &&
 		    (evt.type != TimelineEventType::SetParameterValue ||
 		     MacroParameter::decodeRamp(obj["data"].toString())) &&
 		    obj.contains("hasDuration")) {

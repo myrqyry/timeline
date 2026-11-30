@@ -53,6 +53,7 @@ Build reusable sequences without leaving OBS.
 | --- | --- |
 | Scene Switch | Switch scenes, optionally with a named transition. |
 | Conditional Scene Switch | Switch at a scheduled time only when a fresh shared Data Source value passes a condition (optional integration). |
+| Native Source Action | Schedule a compatible source’s advertised action, such as playlist advancement or an opt-in data refresh. |
 | Source Visibility | Show or hide a scene item, including nested sources and groups. |
 | Media Playback | Restart, stop, pause, resume or seek a media source. |
 | Filter Visibility | Enable or disable a source filter. |
@@ -100,6 +101,8 @@ the ruler. All later cues follow the held timeline clock; OBS itself
 continues running. See [clock holds](docs/USAGE.md#freeze-time).
 
 ## Macro Strip
+
+Native Source Action is also available for action buttons and grid cells. Select an advertised action in the editor; saved bindings use the source UUID, type, action ID and label, never a fallback name. A missing or changed action is refused. Execution is a one-shot request; provider acceptance is not proof of completion. No additional network or shell interface is provided.
 
 Build a small control surface for your OBS setup. Open
 **View → Docks → Macro Strip** and use **+** to add an action button or a

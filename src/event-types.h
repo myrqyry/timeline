@@ -23,7 +23,8 @@ enum class TimelineEventType {
 	MediaSeekTo,
 	SetParameterValue,
 	FreezeTime, // Append only: persisted enum IDs must not shift
-	DataConditionalScene
+	DataConditionalScene,
+	SourceAction
 };
 
 struct TimelineEvent {

@@ -122,7 +122,10 @@ bool MacroSerialization::fromJsonDocument(const QJsonDocument &doc, MacroButtonM
 	const QJsonArray array = root["buttons"].toArray();
 	QSet<QString> seen;
 	QList<MacroButton> buttons;
-	constexpr int maxTypeValue = static_cast<int>(TimelineEventType::SetParameterValue);
+	const auto validType = [](int type) {
+		return (type >= 0 && type <= static_cast<int>(TimelineEventType::SetParameterValue)) ||
+		       type == static_cast<int>(TimelineEventType::SourceAction);
+	};
 	for (const auto val : array) {
 		const QJsonObject obj = val.toObject();
 		MacroButton b;
@@ -156,8 +159,7 @@ bool MacroSerialization::fromJsonDocument(const QJsonDocument &doc, MacroButtonM
 				} else {
 					const auto action = value.toObject();
 					const int type = action["type"].toInt(-1);
-					if (!value.isObject() || action.contains("control") || type < 0 ||
-					    type > maxTypeValue) {
+					if (!value.isObject() || action.contains("control") || !validType(type)) {
 						if (errorMessage)
 							*errorMessage = "Invalid action in button grid";
 						return false;
@@ -206,7 +208,7 @@ bool MacroSerialization::fromJsonDocument(const QJsonDocument &doc, MacroButtonM
 			if (y)
 				b.bindingY = *y;
 		} else {
-			if (typeInt < 0 || typeInt > maxTypeValue)
+			if (!validType(typeInt))
 				continue;
 			b.type = static_cast<TimelineEventType>(typeInt);
 		}
