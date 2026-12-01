@@ -1116,3 +1116,19 @@ provide procedures and local conventions:
 - `src/AGENTS.md` — UI, OBS ownership, and callback rules.
 - `tests/AGENTS.md` — test target structure and test-double limitations.
 - `data/AGENTS.md` — localization and asset rules.
+
+## Optional musical transport ABI v1
+
+The canonical wire header is src/musical-transport-v1.h (GPL-2.0-or-later).
+A GUI-thread 16 ms heartbeat copies the main dock scheduler position,
+playing/hold state, end limit and BPM into a caller-owned fixed-size
+snapshot. The module exports timeline_musical_transport_v1, returning false
+on a mismatched size, no snapshot or mutex contention. A reader resolves
+the function through the loaded OBS module (not a new library dependency).
+Read on worker/control paths only, with no GUI calls. Validate finite and
+bounded values and the original libobs monotonic timestamp; do not extend
+freshness merely because a cached snapshot was polled again. Extrapolate
+only for playing, non-frozen state, within the 100 ms validity window and
+known end marker. Paused and hold states preserve phase. Four beats/bar
+in v1; no absolute tempo map, sample-clock synchronization, external MIDI
+Clock, or sample-accurate cue guarantee.

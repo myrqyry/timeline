@@ -518,6 +518,57 @@ private slots:
 		}
 	}
 
+	void testMusicalTransportSnapshot()
+	{
+		QTemporaryDir dir;
+		TimelineDock dock(nullptr, dir.filePath("transport.json"));
+		auto *scheduler = dock.findChild<TimelineScheduler *>();
+		QVERIFY(scheduler);
+		scheduler->seek(750);
+		auto state = dock.musicalTransportSnapshot();
+		QCOMPARE(state.bpm, 120.0);
+		QCOMPARE(state.position_ms, 750.0);
+		QCOMPARE(state.playing, uint32_t(0));
+		QVERIFY(QMetaObject::invokeMethod(&dock, "onBpmChanged", Qt::DirectConnection, Q_ARG(double, 90)));
+		QCOMPARE(dock.musicalTransportSnapshot().bpm, 90.0);
+		scheduler->setEndTime(10000);
+		scheduler->start();
+		QTest::qWait(35);
+		state = dock.musicalTransportSnapshot();
+		QCOMPARE(state.playing, uint32_t(1));
+		QVERIFY(state.position_ms >= 750 && state.position_ms < 10000);
+		QCOMPARE(state.end_ms, 10000.0);
+		scheduler->pause();
+		state = dock.musicalTransportSnapshot();
+		QCOMPARE(state.playing, uint32_t(0));
+		QTest::qWait(25);
+		QCOMPARE(dock.musicalTransportSnapshot().position_ms, state.position_ms);
+		scheduler->seek(1500);
+		QCOMPARE(dock.musicalTransportSnapshot().position_ms, 1500.0);
+		scheduler->restart();
+		QCOMPARE(dock.musicalTransportSnapshot().position_ms, 0.0);
+
+		auto *model = dock.findChild<TimelineModel *>();
+		QVERIFY(model);
+		TimelineEvent hold;
+		hold.type = TimelineEventType::FreezeTime;
+		hold.timeMs = 0;
+		hold.data = 250.0;
+		model->addEvent(hold);
+		scheduler->start();
+		QVERIFY(QMetaObject::invokeMethod(scheduler, "onTimerTick", Qt::DirectConnection));
+		state = dock.musicalTransportSnapshot();
+		QCOMPARE(state.playing, uint32_t(1));
+		QCOMPARE(state.frozen, uint32_t(1));
+		QCOMPARE(state.position_ms, 0.0);
+		double beat = -1, bar = -1;
+		QVERIFY(mqr_transport_phases(&state, state.timestamp_ns + 20000000, &beat, &bar));
+		QCOMPARE(beat, 0.0);
+		QCOMPARE(bar, 0.0);
+		QVERIFY(!mqr_transport_phases(&state, state.timestamp_ns + MQR_TRANSPORT_MAX_AGE_NS, &beat, &bar));
+		scheduler->restart();
+	}
+
 	void testPluginIntegrationsDetectSupportedAndUnsupportedModules()
 	{
 		auto &integrations = PluginIntegrations::instance();

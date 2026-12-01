@@ -6,6 +6,8 @@
 #include <QDockWidget>
 #include <QAction>
 #include <QPointer>
+#include <QTimer>
+#include <mutex>
 #include "timeline-dock.h"
 #include "macro-strip-dock.h"
 #include "plugin-integrations.h"
@@ -16,6 +18,27 @@
 static QPointer<TimelineDock> g_timelineDock;
 static QPointer<MacroStripDock> g_macroStripDock;
 static obs_frontend_event_cb g_macroStripEventCb = nullptr;
+static QPointer<QTimer> g_transportTimer;
+static std::mutex g_transportMutex;
+static mqr_musical_transport_v1 g_transport{};
+
+static void publishTransport()
+{
+	const auto snapshot = g_timelineDock ? g_timelineDock->musicalTransportSnapshot() : mqr_musical_transport_v1{};
+	std::lock_guard<std::mutex> lock(g_transportMutex);
+	g_transport = snapshot;
+}
+
+MODULE_EXPORT bool timeline_musical_transport_v1(mqr_musical_transport_v1 *out, uint32_t size)
+{
+	if (!out || size != sizeof(*out))
+		return false;
+	std::unique_lock<std::mutex> lock(g_transportMutex, std::try_to_lock);
+	if (!lock || !g_transport.timestamp_ns)
+		return false;
+	*out = g_transport;
+	return true;
+}
 
 OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE("timeline", "en-US")
@@ -57,6 +80,13 @@ bool obs_module_load(void)
 	PluginIntegrations::instance().refreshLoadedModules();
 	g_timelineDock = new TimelineDock();
 	obs_frontend_add_dock_by_id("timeline_dock", "Timeline", g_timelineDock);
+	// Heartbeat includes stopped/paused states; consumers expire a stalled UI.
+	g_transportTimer = new QTimer(g_timelineDock);
+	g_transportTimer->setTimerType(Qt::PreciseTimer);
+	g_transportTimer->setInterval(16);
+	QObject::connect(g_transportTimer, &QTimer::timeout, g_timelineDock, publishTransport);
+	publishTransport();
+	g_transportTimer->start();
 
 	// Store editable macro state in OBS's per-plugin config directory, never
 	// in installed plugin data (read-only on some platforms).
@@ -91,6 +121,14 @@ bool obs_module_load(void)
 
 void obs_module_unload(void)
 {
+	if (g_transportTimer) {
+		g_transportTimer->stop();
+		delete g_transportTimer.data();
+	}
+	{
+		std::lock_guard<std::mutex> lock(g_transportMutex);
+		g_transport = {};
+	}
 	if (g_macroStripEventCb) {
 		obs_frontend_remove_event_callback(g_macroStripEventCb, nullptr);
 		g_macroStripEventCb = nullptr;

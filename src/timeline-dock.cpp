@@ -1,3 +1,4 @@
+#include <util/platform.h>
 #include "macro-parameter.h"
 #include "timeline-dock.h"
 #include "media-target.h"
@@ -1100,6 +1101,13 @@ void TimelineDock::onGridModeChanged(int index)
 		bpmModeBtn->blockSignals(false);
 	}
 	debounceSaveTimer->start();
+}
+
+mqr_musical_transport_v1 TimelineDock::musicalTransportSnapshot() const
+{
+	return {os_gettime_ns(), std::max(0.0, scheduler->getCurrentTime()),
+		std::max(0.0, scheduler->getEndTime()), bpm, uint32_t(scheduler->isPlaying()),
+		uint32_t(scheduler->isFrozen()), 4, 0};
 }
 
 void TimelineDock::onBpmChanged(double value)
