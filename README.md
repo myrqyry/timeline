@@ -62,12 +62,23 @@ Build reusable sequences without leaving OBS.
 | Trigger Timeline | Play another saved timeline. |
 | Freeze Time | Hold the timeline clock without adding empty ruler space. |
 | Downstream Keyer Scene | Select or hide an overlay scene in a named keyer (optional integration). |
+| Aitum production actions | Explicit output and group stream/record operations, replay, workspace and additional canvas scene selection through the optional in-process vendor API. |
 
 Visibility, filter, compatible media and Downstream Keyer actions can have a duration, with
 an explicit ending state or the original inverse at the end. Numeric
 parameter cues can also interpolate over a duration; seek, boolean and text
 parameter cues remain instantaneous.
 See [action behavior](docs/USAGE.md#action-behavior) for the details.
+
+Aitum actions are optional and validate their target against the current
+vendor catalog; they never activate outputs automatically. The 148-test
+native suite exercised the request boundary with a controlled test double.
+Real installed Aitum interoperability is not yet qualified.
+
+**Shared musical clock:** compatible local plugins (HyperDSP and hypershader)
+can opt in to the main Timeline dock's BPM and playhead phase, including pause,
+seek, loop and Freeze Time. This is not a sample-accurate or MIDI clock.
+[Setup and limitations](docs/USAGE.md#shared-musical-clock).
 
 ### Create your first sequence
 

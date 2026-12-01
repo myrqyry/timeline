@@ -214,7 +214,7 @@ Missing vendors, invalid names and unavailable APIs are logged.
 ## Shared musical clock
 
 Timeline publishes its main dock's BPM and playhead to compatible local OBS
-plugins. In HyperShaderFX, enable **Follow Timeline musical clock** for a
+plugins. In hypershader, enable **Follow Timeline musical clock** for a
 shader with musical uniforms. In HyperDSP Time (Echo or Ping-pong), select a
 Timeline note value under **Delay timing**. No extra server, MIDI device,
 or plugin is required to use Timeline by itself; consumers opt in.
