@@ -70,7 +70,8 @@ bool PluginIntegrations::isSupported(const QString &id) const
 {
 	// Supported adapters must be explicitly implemented and validated.
 #if OBS_TIMELINE_HAS_WEBSOCKET
-	return id.compare(QStringLiteral("downstream-keyer"), Qt::CaseInsensitive) == 0;
+	return id.compare(QStringLiteral("downstream-keyer"), Qt::CaseInsensitive) == 0 ||
+	       id.compare(QStringLiteral("aitum-stream-suite"), Qt::CaseInsensitive) == 0;
 #else
 	Q_UNUSED(id);
 	return false;
@@ -86,9 +87,10 @@ bool PluginIntegrations::isEnabled(const QString &id) const
 
 bool PluginIntegrations::actionAvailable(TimelineEventType type) const
 {
-	if (type != TimelineEventType::DownstreamKeyerScene)
-		return true; // Native OBS actions are always offered.
-	const QString id = QStringLiteral("downstream-keyer");
+	if (type != TimelineEventType::DownstreamKeyerScene && type != TimelineEventType::AitumAction)
+		return true;
+	const QString id = type == TimelineEventType::AitumAction ? QStringLiteral("aitum-stream-suite")
+								  : QStringLiteral("downstream-keyer");
 	return isSupported(id) && isEnabled(id) &&
 	       std::any_of(m_loaded.cbegin(), m_loaded.cend(),
 			   [&id](const LoadedObsPlugin &module) { return module.id == id; });

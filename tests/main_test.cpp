@@ -33,6 +33,7 @@
 #include "obs-executor.h"
 #include "data-condition.h"
 #include "source-action.h"
+#include "aitum-action.h"
 #include "media-target.h"
 #include "scene-item-target.h"
 #include <obs.hpp>
@@ -71,6 +72,7 @@
 // Mock helpers from mock_frontend.cpp
 extern QJsonObject g_websocket_last_request;
 extern QJsonArray g_websocket_events;
+extern QJsonArray g_websocket_aitum_outputs;
 extern int g_websocket_request_count;
 extern bool g_websocket_available;
 extern bool g_websocket_dsk_success;
@@ -457,6 +459,7 @@ private slots:
 	{
 		g_websocket_last_request = {};
 		g_websocket_events = {};
+		g_websocket_aitum_outputs = {};
 		g_websocket_request_count = 0;
 		g_websocket_available = true;
 		g_websocket_dsk_success = true;
@@ -597,6 +600,47 @@ private slots:
 		QCOMPARE(unchanged.type, saved.type);
 		QCOMPARE(unchanged.sourceName, saved.sourceName);
 		QCOMPARE(unchanged.filterName, saved.filterName);
+	}
+
+	void testAitumProductionActionDispatch()
+	{
+		auto &integrations = PluginIntegrations::instance();
+		integrations.setStoragePath({});
+		integrations.setDetectedModules({{"aitum-stream-suite", "Aitum Stream Suite"}});
+		auto reset = qScopeGuard([&] { integrations.setDetectedModules({}); });
+		QVERIFY(integrations.actionAvailable(TimelineEventType::AitumAction));
+		AitumAction::Binding target{"start_output", "Portrait", "stream", {}, {}};
+		const auto encoded = AitumAction::encode(target);
+		QVERIFY(AitumAction::decode(encoded).has_value());
+		QVERIFY(!AitumAction::decode("{\"operation\":\"arbitrary\",\"target\":\"Portrait\"}"));
+		g_websocket_aitum_outputs = QJsonArray{QJsonObject{{"name", "Portrait"}, {"type", "stream"}}};
+		ObsExecutor executor;
+		TimelineEvent e;
+		e.type = TimelineEventType::AitumAction;
+		e.sourceName = "Start Portrait";
+		e.data = encoded;
+		executor.executeEventStart(e);
+		QCOMPARE(g_websocket_request_count, 2);
+		QCOMPARE(g_websocket_last_request["vendorName"].toString(), QString("aitum-stream-suite"));
+		QCOMPARE(g_websocket_last_request["requestType"].toString(), QString("start_output"));
+		QCOMPARE(g_websocket_last_request["requestData"].toObject()["output"].toString(), QString("Portrait"));
+		executor.executeEventEnd(e);
+		QCOMPARE(g_websocket_request_count, 2);
+		g_websocket_aitum_outputs = QJsonArray{QJsonObject{{"name", "Portrait"}, {"type", "record"}}};
+		executor.executeEventStart(e);
+		QCOMPARE(g_websocket_request_count, 3);
+		QCOMPARE(g_websocket_last_request["requestType"].toString(), QString("get_outputs"));
+		integrations.setEnabled("aitum-stream-suite", false);
+		executor.executeEventStart(e);
+		QCOMPARE(g_websocket_request_count, 3);
+		integrations.setEnabled("aitum-stream-suite", true);
+		TimelineModel model;
+		model.addEvent(e);
+		TimelineModel parsed;
+		parsed.fromJson(model.toJson());
+		QCOMPARE(parsed.getEvents().size(), 1);
+		QCOMPARE(parsed.getEvents().front().type, e.type);
+		QCOMPARE(parsed.getEvents().front().data, e.data);
 	}
 
 	void testDownstreamKeyerSceneDispatch()

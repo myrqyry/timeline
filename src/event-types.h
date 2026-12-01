@@ -24,7 +24,8 @@ enum class TimelineEventType {
 	SetParameterValue,
 	FreezeTime, // Append only: persisted enum IDs must not shift
 	DataConditionalScene,
-	SourceAction
+	SourceAction,
+	AitumAction
 };
 
 struct TimelineEvent {

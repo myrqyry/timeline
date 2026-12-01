@@ -2,6 +2,7 @@
 #include "obs-executor.h"
 #include "data-condition.h"
 #include "source-action.h"
+#include "aitum-action.h"
 #include "headless-timeline.h"
 #include "scene-item-target.h"
 #include "media-target.h"
@@ -93,7 +94,13 @@ void ObsExecutor::executeEventStart(const TimelineEvent &evt)
 {
 	if (evt.muted)
 		return;
-	if (evt.type == TimelineEventType::SourceAction) {
+	if (evt.type == TimelineEventType::AitumAction) {
+		const auto binding = AitumAction::decode(evt.data.toString());
+		if (!binding || !AitumAction::dispatch(*binding)) {
+			blog(LOG_WARNING, "[Timeline] Aitum action unavailable or rejected");
+			return;
+		}
+	} else if (evt.type == TimelineEventType::SourceAction) {
 		const auto binding = NativeSourceAction::decode(evt.data.toString());
 		if (!binding || !NativeSourceAction::dispatch(*binding)) {
 			blog(LOG_INFO, "[Timeline] Native source action unavailable or refused");
@@ -126,7 +133,8 @@ void ObsExecutor::executeEventEnd(const TimelineEvent &evt)
 {
 	if (evt.muted)
 		return;
-	if (evt.type == TimelineEventType::DataConditionalScene || evt.type == TimelineEventType::SourceAction)
+	if (evt.type == TimelineEventType::DataConditionalScene || evt.type == TimelineEventType::SourceAction ||
+	    evt.type == TimelineEventType::AitumAction)
 		return;
 	performAction(evt, false);
 	emitCueTelemetry(evt, "ended");
@@ -200,6 +208,7 @@ void ObsExecutor::performAction(const TimelineEvent &evt, bool isStartAction)
 	}
 
 	switch (evt.type) {
+	case TimelineEventType::AitumAction:
 	case TimelineEventType::SourceAction:
 		// Dispatched once by executeEventStart.
 		break;
@@ -313,6 +322,8 @@ bool ObsExecutor::hasMissingTarget(const TimelineEvent &evt)
 	};
 	const QString payload = evt.data.toString();
 	switch (evt.type) {
+	case TimelineEventType::AitumAction:
+		return !AitumAction::decode(payload) || !PluginIntegrations::instance().actionAvailable(evt.type);
 	case TimelineEventType::SourceAction: {
 		const auto binding = NativeSourceAction::decode(payload);
 		return !binding || !NativeSourceAction::available(*binding);

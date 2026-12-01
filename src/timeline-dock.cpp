@@ -2765,6 +2765,9 @@ void TimelineDock::rebuildEventItems()
 		// Tooltip and label
 		QString typeStr;
 		switch (evt.type) {
+		case TimelineEventType::AitumAction:
+			typeStr = obs_module_text("EventType.AitumAction");
+			break;
 		case TimelineEventType::SourceAction:
 			typeStr = obs_module_text("EventType.SourceAction");
 			break;
