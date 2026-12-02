@@ -1,6 +1,13 @@
 #pragma once
+#include <string_view>
 // Shared optional JKPS event consumer contract (v1).
 namespace mqr {
+inline constexpr std::string_view noRhythmAction="__jkps_no_action__";
+inline std::string_view resolveRhythmAction(std::string_view specific,std::string_view fallback){
+    auto chosen=specific.empty()?fallback:specific;
+    return chosen==noRhythmAction?std::string_view{}:chosen;
+}
+
 class RhythmGate {
     int state_=0, mode_=-1;
 public:

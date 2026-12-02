@@ -47,7 +47,7 @@ public:
         dlg.setWindowTitle(title_);dlg.resize(860,420);
         auto* layout=new QVBoxLayout(&dlg);
         auto* enabled=new QCheckBox("Enable these game-state triggers");enabled->setChecked(enabled_);layout->addWidget(enabled);
-        auto* hint=new QLabel("Requires JKPS Rhythm Scene Director telemetry. Specific mode overrides Any mode. No actions on disconnect or repeated state. Studio Mode and editing suspend dispatch.");
+        auto* hint=new QLabel("Requires JKPS Rhythm Scene Director telemetry. Specific mode overrides Any mode; choose Do nothing to suppress inheritance. No actions on disconnect or repeated state. Studio Mode and editing suspend dispatch.");
         hint->setWordWrap(true);layout->addWidget(hint);
         auto* grid=new QTableWidget(7,5);
         grid->setHorizontalHeaderLabels({"Any mode","Standard","Taiko","Catch","Mania"});
@@ -55,7 +55,9 @@ public:
         grid->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
         const auto options=choices_();
         for(int state=1;state<=7;++state)for(int mode=-1;mode<=3;++mode){
-            auto* box=new QComboBox;box->addItem("No action",QString());
+            auto* box=new QComboBox;
+            box->addItem(mode<0?"No action":"Inherit any-mode action",QString());
+            if(mode>=0)box->addItem("Do nothing (override)",QString::fromLatin1(noRhythmAction.data(),int(noRhythmAction.size())));
             for(const auto& pair:options)box->addItem(pair.second,pair.first);
             auto saved=rules_.value(ruleKey(state,mode)).toString();
             int row=box->findData(saved);
@@ -63,7 +65,30 @@ public:
             box->setCurrentIndex(qMax(0,row));grid->setCellWidget(state-1,mode+1,box);
         }
         layout->addWidget(grid);
+        auto* live=new QLabel(connection_);live->setWordWrap(true);layout->addWidget(live);connectionLabel_=live;
         auto* status=new QLabel(status_);status->setWordWrap(true);layout->addWidget(status);
+        auto* preview=new QLabel("Select a cell to preview the effective action. No actions run while editing.");
+        preview->setWordWrap(true);layout->addWidget(preview);
+        auto refreshPreview=[&,preview]{
+            int row=grid->currentRow(),col=grid->currentColumn();if(row<0||col<0)return;
+            auto* chosen=static_cast<QComboBox*>(grid->cellWidget(row,col));
+            auto* fallback=static_cast<QComboBox*>(grid->cellWidget(row,0));
+            auto specific=chosen->currentData().toString().toStdString();
+            auto general=fallback->currentData().toString().toStdString();
+            auto value=resolveRhythmAction(specific,general);
+            QString name="No action";
+            if(!value.empty()){
+                name="Unavailable action";
+                for(auto& pair:options)if(pair.first.toStdString()==value){name=pair.second;break;}
+            }
+            preview->setText("Dry run: "+name+" — no changes made.");
+        };
+        connect(grid,&QTableWidget::currentCellChanged,&dlg,[&](int,int,int,int){refreshPreview();});
+        for(int r=0;r<7;++r)for(int c=0;c<5;++c){
+            auto* box=static_cast<QComboBox*>(grid->cellWidget(r,c));
+            connect(box,&QComboBox::currentIndexChanged,&dlg,[&,r,c](int){grid->setCurrentCell(r,c);refreshPreview();});
+        }
+
         auto* buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel);layout->addWidget(buttons);
         connect(buttons,&QDialogButtonBox::accepted,&dlg,&QDialog::accept);
         connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);
@@ -76,7 +101,7 @@ public:
             }
             rules_=next;enabled_=enabled->isChecked();++generation_;obs_frontend_save();
         }
-        dialog_.clear();
+        connectionLabel_.clear();dialog_.clear();
     }
 private:
     static QString ruleKey(int state,int mode){return QString::number(state)+":"+QString::number(mode);}
@@ -90,11 +115,18 @@ private:
         const auto generation=self->generation_;
         QMetaObject::invokeMethod(self,[self,state,mode,connected,generation]{
             if(generation!=self->generation_||!self->ready_)return;
+            static constexpr const char* states[]={"Unknown","Menu","Song selection","Gameplay","Results","Watching","Editor","Multiplayer"};
+            static constexpr const char* modes[]={"Unknown mode","Standard","Taiko","Catch","Mania"};
+            self->connection_=connected&&state>=1&&state<=7&&mode>=-1&&mode<=3?
+                QString("Telemetry connected: %1 · %2").arg(states[state],modes[mode+1]):QString("Telemetry unavailable — no actions");
+            if(self->connectionLabel_)self->connectionLabel_->setText(self->connection_);
             if(!self->gate_.accept(state,mode,connected))return;
             if(!self->enabled_||self->dialog_||obs_frontend_preview_program_mode_active())return;
-            auto action=self->rules_.value(ruleKey(state,mode)).toString();
-            if(action.isEmpty())action=self->rules_.value(ruleKey(state,-1)).toString();
-            if(action.isEmpty())return;
+            auto specific=self->rules_.value(ruleKey(state,mode)).toString().toStdString();
+            auto fallback=self->rules_.value(ruleKey(state,-1)).toString().toStdString();
+            auto chosen=resolveRhythmAction(specific,fallback);
+            if(chosen.empty())return;
+            auto action=QString::fromUtf8(chosen.data(),int(chosen.size()));
             const bool accepted=self->run_(action);
             self->status_=accepted?"Dispatched: "+action:"Skipped or refused: "+action;
             blog(LOG_INFO,"[%s] %s",qPrintable(self->title_),qPrintable(self->status_));
@@ -125,7 +157,7 @@ private:
         case OBS_FRONTEND_EVENT_FINISHED_LOADING:case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED:
             self.ready_=true;break;
         case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING:case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP:case OBS_FRONTEND_EVENT_EXIT:
-            self.ready_=false;++self.generation_;self.gate_.reset();
+            self.ready_=false;++self.generation_;self.gate_.reset();self.connection_="Waiting for telemetry from Rhythm Scene Director";
             if(self.dialog_)self.dialog_->reject();
             break;
         default:break;
@@ -136,6 +168,8 @@ private:
     Choices choices_;Run run_;
     QPointer<QAction> menu_;
     QPointer<QDialog> dialog_;
+    QPointer<QLabel> connectionLabel_;
+    QString connection_="Waiting for telemetry from Rhythm Scene Director";
     QJsonObject rules_;
     RhythmGate gate_;
     quint64 generation_=0;

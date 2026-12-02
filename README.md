@@ -396,3 +396,10 @@ Studio Mode, while editing the trigger table, during timeline loading,
 direct manipulation or automation recording. They use the existing
 Timeline scheduler (not song-position synchronization). Rules are OBS
 scene-collection preferences, not part of an exported timeline.
+
+
+Rhythm trigger usability: mode-specific cells now explicitly distinguish
+**Inherit any-mode action** from **Do nothing (override)**. Existing
+missing/empty cells retain their inheritance behavior. The table shows
+the latest received connection/state and a non-executing preview of the
+selected effective action. Missing actions are labeled unavailable.
