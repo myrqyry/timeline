@@ -50,6 +50,7 @@ public:
 	mqr_musical_transport_v1 musicalTransportSnapshot() const;
 	// Receives only successful Macro Strip user writes on the GUI thread.
 	void recordParameterChange(const MacroParameterBinding &binding, double value);
+	bool runRhythmTrigger(const QString &action);
 
 	static void saveCallback(obs_data_t *save_data, bool saving, void *private_data);
 

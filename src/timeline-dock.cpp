@@ -1805,6 +1805,23 @@ void TimelineDock::onRecordAutomationClicked()
 	}
 }
 
+bool TimelineDock::runRhythmTrigger(const QString &action)
+{
+    if (!scheduler || automationRecorder.active() || loadingTimeline || configLoadFailed || isDragging ||
+        draggingPlayhead || draggingEndMarker)
+        return false;
+    if (action == "start" && !scheduler->isPlaying()) {
+        scheduler->restart();
+        onPlayClicked();
+        return scheduler->isPlaying();
+    }
+    if (action == "stop" && scheduler->isPlaying()) {
+        onStopClicked();
+        return !scheduler->isPlaying();
+    }
+    return false;
+}
+
 void TimelineDock::onPlayClicked()
 {
 	if (automationRecorder.active()) {

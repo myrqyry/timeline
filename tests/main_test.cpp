@@ -518,6 +518,24 @@ private slots:
 		}
 	}
 
+	void testRhythmTriggerPlayback()
+    {
+        QTemporaryDir dir;
+        TimelineDock dock(nullptr, dir.filePath("rhythm.json"));
+        auto *scheduler = dock.findChild<TimelineScheduler *>();
+        QVERIFY(scheduler);
+        scheduler->seek(750);
+        QVERIFY(!dock.runRhythmTrigger("invalid"));
+        QVERIFY(dock.runRhythmTrigger("start"));
+        QVERIFY(scheduler->isPlaying());
+        QVERIFY(scheduler->getCurrentTime() < 750);
+        QVERIFY(!dock.runRhythmTrigger("start"));
+        QVERIFY(dock.runRhythmTrigger("stop"));
+        QVERIFY(!scheduler->isPlaying());
+        QCOMPARE(scheduler->getCurrentTime(), 0.0);
+        QVERIFY(!dock.runRhythmTrigger("stop"));
+    }
+
 	void testMusicalTransportSnapshot()
 	{
 		QTemporaryDir dir;

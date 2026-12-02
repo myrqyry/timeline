@@ -377,3 +377,22 @@ native OBS. See [capture provenance](docs/screenshots/README.md) and the
 ## License
 
 GPL-2.0-or-later.
+
+
+### Optional rhythm-game triggers
+
+With JKPS Rhythm Scene Director installed, open **Tools → Timeline Rhythm
+Triggers**. Enable the scene-collection-specific table and choose
+**Start from beginning** or **Stop and rewind** for a game state and
+ruleset. For example, start on Gameplay and stop on Results. A specific
+mode takes precedence over Any mode. JKPS can publish its stable
+game-state events in monitoring-only mode, without changing OBS scenes.
+
+The integration is disabled by default and has no hard dependency on
+JKPS. Repeated observations and reconnects to the same state do not
+retrigger playback. A start never restarts a running timeline, and a
+stop only acts while playback is running. Triggers are skipped in
+Studio Mode, while editing the trigger table, during timeline loading,
+direct manipulation or automation recording. They use the existing
+Timeline scheduler (not song-position synchronization). Rules are OBS
+scene-collection preferences, not part of an exported timeline.

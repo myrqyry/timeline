@@ -8,6 +8,8 @@
 #include <QPointer>
 #include <QTimer>
 #include <mutex>
+#include <memory>
+#include "rhythm-triggers.h"
 #include "timeline-dock.h"
 #include "macro-strip-dock.h"
 #include "plugin-integrations.h"
@@ -16,6 +18,7 @@
 #endif
 
 static QPointer<TimelineDock> g_timelineDock;
+static std::unique_ptr<mqr::RhythmTriggers> rhythmTriggers;
 static QPointer<MacroStripDock> g_macroStripDock;
 static obs_frontend_event_cb g_macroStripEventCb = nullptr;
 static QPointer<QTimer> g_transportTimer;
@@ -64,6 +67,7 @@ static void macroStripFrontendEvent(enum obs_frontend_event event, void *private
 	(void)private_data;
 	if (g_macroStripDock)
 		g_macroStripDock->onFrontendEvent(event);
+	if (event == OBS_FRONTEND_EVENT_EXIT) rhythmTriggers.reset();
 }
 
 bool obs_module_load(void)
@@ -80,6 +84,9 @@ bool obs_module_load(void)
 	PluginIntegrations::instance().refreshLoadedModules();
 	g_timelineDock = new TimelineDock();
 	obs_frontend_add_dock_by_id("timeline_dock", "Timeline", g_timelineDock);
+    rhythmTriggers=std::make_unique<mqr::RhythmTriggers>("timeline_rhythm_triggers_v1","Timeline Rhythm Triggers",
+        []{return QList<QPair<QString,QString>>{{"start","Start from beginning"},{"stop","Stop and rewind"}};},
+        [](const QString& action){return g_timelineDock&&g_timelineDock->runRhythmTrigger(action);});
 	// Heartbeat includes stopped/paused states; consumers expire a stalled UI.
 	g_transportTimer = new QTimer(g_timelineDock);
 	g_transportTimer->setTimerType(Qt::PreciseTimer);
@@ -121,6 +128,7 @@ bool obs_module_load(void)
 
 void obs_module_unload(void)
 {
+	rhythmTriggers.reset();
 	if (g_transportTimer) {
 		g_transportTimer->stop();
 		delete g_transportTimer.data();
