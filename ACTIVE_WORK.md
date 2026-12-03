@@ -246,3 +246,25 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   /tmp/timeline-chat-trigger.A2SLxt. Actual OS key capture, collection switch
   and Studio Mode transitions not independently probed. Synthetic chat
   producer; additional event families remain open. No install or push.
+
+- Interval automation triggers (2026-12-03): version 5 timer rules with
+  collection-local unique names, intervals 2–86400 seconds, one GUI-thread
+  single-shot timer and monotonic deadlines, no missed-event replay.
+  Reuse existing dispatch, conditions, variable updates and sequence FIFO.
+  Editor/collection/Studio Mode/exit invalidation suspends timers; resume
+  starts a fresh interval. RED old module lacked timer editor and delivery.
+  GREEN 10/10 actual OBS timer checks across two isolated launches,
+  including repeated visibility actions, editing suspension, no immediate
+  catch-up and persisted timer rule; 70/70 existing chat/hotkey automation,
+  48/48 native action API, 149/149 strict Qt/libobs, rhythm-trigger and
+  12 variable checks. Evidence /tmp/timeline-timer-{red,green,chat,action,ctest}.log
+  and /tmp/timeline-chat-trigger.HrI9dZ. Timer-specific queue/variable
+  dispatch, late GUI stall, disabled rules and collection/Studio Mode
+  transitions not independently probed. No install or push.
+  Next reward consumer: inspected Chatterino12 8eaad2f95
+  src/obs/{ChatEvent,TwitchRewards,KickEvent,ChatBridge}.hpp. Match
+  live reward-redemption by provider/room and data.reward.id, require
+  stable matching envelope id/data.redemptionId and freshness, reject
+  canceled/ambiguous events, ignore userInput. Twitch broadcaster-owned
+  EventSub subscription exists; Kick payload can omit IDs, fail closed.
+  No reward consumer or authenticated provider qualification yet.

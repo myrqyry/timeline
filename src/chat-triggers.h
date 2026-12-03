@@ -11,6 +11,7 @@
 #include <QPointer>
 #include <QQueue>
 #include <QSet>
+#include <QTimer>
 #include <functional>
 #include <atomic>
 #include <array>
@@ -28,8 +29,12 @@ private:
 	void invalidate();
 	void receive(calldata_t *data);
 	void dispatch(int index, const QJsonObject &rule);
-	void suspendHotkeys();
-	void resumeHotkeys();
+	void suspendInputs();
+	void resumeInputs();
+	void armTimer();
+	void timerTick();
+	QTimer intervalTimer_;
+	QHash<int, qint64> timerDue_;
 	static void hotkey(void *ptr, obs_hotkey_id id, obs_hotkey_t *key, bool pressed);
 	struct HotkeySlot {
 		ChatTriggers *owner = nullptr;

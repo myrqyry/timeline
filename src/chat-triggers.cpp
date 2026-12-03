@@ -22,6 +22,7 @@
 #include <QThread>
 #include <util/bmem.h>
 #include <cstring>
+#include <limits>
 
 namespace {
 constexpr auto variablesKey = "timeline_automation_variables_v1";
@@ -32,6 +33,8 @@ QString matchKey(const QJsonObject &rule)
 {
 	if (rule["trigger"] == "hotkey")
 		return QString("hotkey:%1").arg(rule["slot"].toInt());
+	if (rule["trigger"] == "timer")
+		return "timer:" + rule["timerName"].toString();
 	return QString::fromUtf8(
 		QJsonDocument(QJsonArray{rule["platform"], rule["channel"], rule["user"], rule["command"]})
 			.toJson(QJsonDocument::Compact));
@@ -55,6 +58,9 @@ ChatTriggers::ChatTriggers(Run run)
 	  })
 {
 	clock_.start();
+	intervalTimer_.setSingleShot(true);
+	intervalTimer_.setTimerType(Qt::PreciseTimer);
+	connect(&intervalTimer_, &QTimer::timeout, this, &ChatTriggers::timerTick);
 	for (size_t i = 0; i < hotkeys_.size(); ++i) {
 		auto &slot = hotkeys_[i];
 		slot.owner = this;
@@ -75,7 +81,7 @@ ChatTriggers::ChatTriggers(Run run)
 }
 ChatTriggers::~ChatTriggers()
 {
-	suspendHotkeys();
+	suspendInputs();
 	for (auto &slot : hotkeys_)
 		if (slot.id != OBS_INVALID_HOTKEY_ID)
 			obs_hotkey_unregister(slot.id);
@@ -103,36 +109,82 @@ bool ChatTriggers::validRule(const QJsonObject &rule)
 		if (version != 4 || !rule["slot"].isDouble() || rule["slot"].toInt(-1) < 1 ||
 		    rule["slot"].toInt(-1) > 8)
 			return false;
-	} else if (rule.contains("trigger") || version == 4 || (platform != "twitch" && platform != "kick") ||
+	} else if (rule["trigger"] == "timer") {
+		const int seconds = rule["seconds"].toInt(-1);
+		if (version != 5 || !AutomationVariables::validName(rule["timerName"].toString()) ||
+		    !rule["seconds"].isDouble() || seconds < 2 || seconds > 86400)
+			return false;
+	} else if (rule.contains("trigger") || version >= 4 || (platform != "twitch" && platform != "kick") ||
 		   !channel.match(rule["channel"].toString()).hasMatch() ||
 		   !user.match(rule["user"].toString()).hasMatch() ||
 		   !command.match(rule["command"].toString()).hasMatch()) {
 		return false;
 	}
-	if (rule.contains("condition") && ((version != 3 && version != 4) || !rule["condition"].isObject() ||
-					   !AutomationVariables::validCondition(rule["condition"].toObject())))
+	if (rule.contains("condition") &&
+	    ((version != 3 && version != 4 && version != 5) || !rule["condition"].isObject() ||
+	     !AutomationVariables::validCondition(rule["condition"].toObject())))
 		return false;
-	if ((version == 3 || version == 4) && rule["kind"] == "counter")
+	if ((version == 3 || version == 4 || version == 5) && rule["kind"] == "counter")
 		return AutomationVariables::validName(rule["name"].toString()) &&
 		       (rule["operation"] == "set" || rule["operation"] == "add") &&
 		       AutomationVariables::validNumber(rule["amount"]);
-	if ((version == 2 || version == 3 || version == 4) && rule["kind"] == "timeline") {
+	if ((version == 2 || version == 3 || version == 4 || version == 5) && rule["kind"] == "timeline") {
 		const auto path = rule["path"].toString();
 		return path.size() <= 1024 && !path.contains(QChar::Null) && QFileInfo(path).isAbsolute() &&
 		       (!rule.contains("busy") || rule["busy"] == "drop" || rule["busy"] == "fifo");
 	}
-	return (version == 1 || ((version == 3 || version == 4) && rule["kind"] == "visibility")) &&
+	return (version == 1 || ((version == 3 || version == 4 || version == 5) && rule["kind"] == "visibility")) &&
 	       SceneItemTarget::isExplicit(target) && target.size() <= 256 && !target.contains(QChar::Null) &&
 	       rule["visible"].isBool();
 }
-void ChatTriggers::suspendHotkeys()
+void ChatTriggers::suspendInputs()
 {
 	hotkeyEpoch_.store((hotkeyEpoch_.load() + 1) | quint64(1));
+	intervalTimer_.stop();
+	timerDue_.clear();
 }
-void ChatTriggers::resumeHotkeys()
+void ChatTriggers::resumeInputs()
 {
-	if (ready_ && !dialog_ && !obs_frontend_preview_program_mode_active())
-		hotkeyEpoch_.store((hotkeyEpoch_.load() + 1) & ~quint64(1));
+	if (!ready_ || dialog_ || obs_frontend_preview_program_mode_active())
+		return;
+	hotkeyEpoch_.store((hotkeyEpoch_.load() + 1) & ~quint64(1));
+	intervalTimer_.stop();
+	timerDue_.clear();
+	const auto now = clock_.elapsed();
+	for (int i = 0; i < rules_.size(); ++i) {
+		const auto rule = rules_.at(i).toObject();
+		if (rule["enabled"].toBool() && rule["trigger"] == "timer")
+			timerDue_.insert(i, now + qint64(rule["seconds"].toInt()) * 1000);
+	}
+	armTimer();
+}
+void ChatTriggers::armTimer()
+{
+	if (timerDue_.isEmpty())
+		return;
+	qint64 earliest = std::numeric_limits<qint64>::max();
+	for (auto due : timerDue_)
+		earliest = qMin(earliest, due);
+	intervalTimer_.start(int(qMax(qint64(1), earliest - clock_.elapsed())));
+}
+void ChatTriggers::timerTick()
+{
+	if (!ready_ || dialog_ || obs_frontend_preview_program_mode_active()) {
+		intervalTimer_.stop();
+		timerDue_.clear();
+		return;
+	}
+	const auto now = clock_.elapsed();
+	// At most one delivery per due rule. Never replay missed intervals.
+	for (int i = 0; i < rules_.size(); ++i) {
+		auto due = timerDue_.find(i);
+		if (due == timerDue_.end() || due.value() > now)
+			continue;
+		const auto rule = rules_.at(i).toObject();
+		due.value() = now + qint64(rule["seconds"].toInt()) * 1000;
+		dispatch(i, rule);
+	}
+	armTimer();
 }
 void ChatTriggers::hotkey(void *ptr, obs_hotkey_id, obs_hotkey_t *, bool pressed)
 {
@@ -163,7 +215,7 @@ void ChatTriggers::hotkey(void *ptr, obs_hotkey_id, obs_hotkey_t *, bool pressed
 }
 void ChatTriggers::invalidate()
 {
-	suspendHotkeys();
+	suspendInputs();
 	sequences_.cancel();
 	++generation_;
 	seen_.clear();
@@ -180,7 +232,7 @@ void ChatTriggers::open()
 		return;
 	}
 	// An event already queued before editing must not run after the dialog closes.
-	suspendHotkeys();
+	suspendInputs();
 	++generation_;
 	sequences_.cancel();
 	pending_.clear();
@@ -217,6 +269,7 @@ void ChatTriggers::open()
 	trigger->setObjectName("chat-trigger-source");
 	trigger->addItem("Chat command", "chat");
 	trigger->addItem("OBS hotkey", "hotkey");
+	trigger->addItem("Interval timer", "timer");
 	form->addRow("Trigger", trigger);
 	auto *hotkeySlot = new QComboBox;
 	hotkeySlot->setObjectName("chat-trigger-hotkey-slot");
@@ -241,13 +294,24 @@ void ChatTriggers::open()
 	form->addRow("Channel", channel);
 	form->addRow("Authorized provider user ID", user);
 	form->addRow("Exact command", command);
+	auto *timerName = line("chat-trigger-timer-name", 64);
+	auto *seconds = new QSpinBox;
+	seconds->setObjectName("chat-trigger-timer-seconds");
+	seconds->setRange(2, 86400);
+	seconds->setValue(60);
+	seconds->setSuffix(" s");
+	form->addRow("Timer name", timerName);
+	form->addRow("Interval", seconds);
 	auto updateTrigger = [&] {
-		const bool local = trigger->currentData() == "hotkey";
-		hotkeySlot->setEnabled(local);
-		platform->setEnabled(!local);
-		channel->setEnabled(!local);
-		user->setEnabled(!local);
-		command->setEnabled(!local);
+		const bool hotkey = trigger->currentData() == "hotkey";
+		const bool timer = trigger->currentData() == "timer";
+		hotkeySlot->setEnabled(hotkey);
+		timerName->setEnabled(timer);
+		seconds->setEnabled(timer);
+		platform->setEnabled(!hotkey && !timer);
+		channel->setEnabled(!hotkey && !timer);
+		user->setEnabled(!hotkey && !timer);
+		command->setEnabled(!hotkey && !timer);
 	};
 	connect(trigger, &QComboBox::currentIndexChanged, &dialog, [&](int) { updateTrigger(); });
 
@@ -387,12 +451,23 @@ void ChatTriggers::open()
 			for (const auto *key : {"platform", "channel", "user", "command"})
 				result.remove(key);
 		}
+		if (trigger->currentData() == "timer") {
+			result["version"] = 5;
+			result["trigger"] = "timer";
+			result["timerName"] = timerName->text().trimmed();
+			result["seconds"] = seconds->value();
+			result["kind"] = kind->currentData().toString();
+			for (const auto *key : {"platform", "channel", "user", "command"})
+				result.remove(key);
+		}
 		return result;
 	};
 	auto load = [&]() {
 		const auto rule = drafts.at(current).toObject();
 		enabled->setChecked(rule["enabled"].toBool());
-		trigger->setCurrentIndex(rule["trigger"] == "hotkey" ? 1 : 0);
+		trigger->setCurrentIndex(qMax(0, trigger->findData(rule["trigger"].toString())));
+		timerName->setText(rule["timerName"].toString());
+		seconds->setValue(rule["seconds"].toInt(60));
 		hotkeySlot->setCurrentIndex(qMax(0, hotkeySlot->findData(rule["slot"].toInt())));
 		updateTrigger();
 
@@ -423,8 +498,9 @@ void ChatTriggers::open()
 		selector->clear();
 		for (int i = 0; i < drafts.size(); ++i) {
 			const auto rule = drafts.at(i).toObject();
-			const auto cmd = rule["trigger"] == "hotkey" ? QString("Hotkey %1").arg(rule["slot"].toInt())
-								     : rule["command"].toString();
+			const auto cmd = rule["trigger"] == "hotkey"  ? QString("Hotkey %1").arg(rule["slot"].toInt())
+					 : rule["trigger"] == "timer" ? "Timer: " + rule["timerName"].toString()
+								      : rule["command"].toString();
 			selector->addItem(QString::number(i + 1) + ". " +
 					  (cmd.isEmpty() ? "New rule" : cmd + " — " + rule["channel"].toString()));
 		}
@@ -483,7 +559,7 @@ void ChatTriggers::open()
 				load();
 				QMessageBox::warning(
 					&dialog, "Invalid trigger",
-					"Each chat rule needs a valid channel, provider user ID and exact command; hotkey rules need a unique slot. Enabled targets must exist; sequence files must contain only bounded, exact visibility/filter/parameter cues with looping off. Variable names must be identifiers; conditions need a comparison and integer. Duplicate commands for the same identity are not allowed.");
+					"Each chat rule needs a valid channel, provider user ID and exact command; hotkey rules need a unique slot; timers need a unique identifier and interval of 2–86400 seconds. Enabled targets must exist; sequence files must contain only bounded, exact visibility/filter/parameter cues with looping off. Variable names must be identifiers; conditions need a comparison and integer. Duplicate commands for the same identity are not allowed.");
 				return;
 			}
 			keys.insert(key);
@@ -502,7 +578,7 @@ void ChatTriggers::open()
 	dialog.resize(520, 280);
 	dialog.exec();
 	dialog_.clear();
-	resumeHotkeys();
+	resumeInputs();
 }
 void ChatTriggers::signal(void *ptr, const char *name, calldata_t *data)
 {
@@ -674,17 +750,17 @@ void ChatTriggers::frontend(enum obs_frontend_event event, void *ptr)
 	switch (event) {
 	case OBS_FRONTEND_EVENT_FINISHED_LOADING:
 		self.loaded_ = self.ready_ = true;
-		self.resumeHotkeys();
+		self.resumeInputs();
 		break;
 	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED:
 		self.ready_ = self.loaded_;
-		self.resumeHotkeys();
+		self.resumeInputs();
 		break;
 	case OBS_FRONTEND_EVENT_STUDIO_MODE_ENABLED:
 		self.invalidate();
 		break;
 	case OBS_FRONTEND_EVENT_STUDIO_MODE_DISABLED:
-		self.resumeHotkeys();
+		self.resumeInputs();
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
 		self.loaded_ = false;

@@ -92,6 +92,28 @@ Existing per-rule cooldowns also apply. No Chatterino12 session is needed
 for hotkey rules. The hotkey rule format is version 4; older plugin builds
 may refuse rule documents containing these rules.
 
+## Interval timers
+
+Choose **Interval timer** as the Trigger, give it a unique identifier and
+select a repeat interval from 2 seconds to 24 hours. The timer name is
+collection-local and case-sensitive. Timers share the existing visibility,
+sequence, variable, condition and busy-policy dispatch path. Enable the
+rule and save; the first firing occurs after one full interval.
+
+The timer scheduler uses one GUI-thread single-shot timer and monotonic
+deadlines for all enabled interval rules. Late ticks deliver at most one
+event per due rule and restart that rule's interval from the current tick.
+There is no catch-up burst or persisted wall-clock deadline. Editing,
+collection changes, Studio Mode and shutdown suspend timers and invalidate
+pending work; resuming starts a fresh interval. Timer configurations are
+stored in the scene collection, not active deadlines. Disabled rules do
+not arm a timer. Version 5 rules distinguish this trigger from older
+formats; older plugin builds may refuse a document containing them.
+
+Run `tests/native/run-timer-trigger.sh build_x86_64/timeline.so` on Linux
+OBS32 to verify repeated actual visibility changes, suppression while
+editing, fresh-interval resumption and restart persistence.
+
 ## Persistent variables and conditions
 
 Select **Update integer variable** as the action type. Enter a case-sensitive

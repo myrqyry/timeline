@@ -70,6 +70,96 @@ static void pressAutomation(int slot)
 		obs_hotkey_trigger_routed_callback(id, false);
 	}
 }
+static void timerProbe()
+{
+	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	const bool restart = qEnvironmentVariableIsSet("TIMER_RESTART");
+	auto *source = restart ? obs_get_source_by_name("Timer probe source")
+			       : obs_source_create("color_source_v3", "Timer probe source", nullptr, nullptr);
+	auto *sceneSource = restart ? obs_get_source_by_name("Timer probe scene") : nullptr;
+	auto *scene = restart ? (sceneSource ? obs_scene_from_source(sceneSource) : nullptr)
+			      : obs_scene_create("Timer probe scene");
+	auto *item = scene && source
+			     ? (restart ? obs_scene_find_sceneitem_by_id(scene, 1) : obs_scene_add(scene, source))
+			     : nullptr;
+	check("timer_fixture", item != nullptr);
+	if (!item) {
+		main->close();
+		return;
+	}
+	auto *menu = main->findChild<QAction *>("timeline-chat-triggers");
+	if (!menu) {
+		check("timer_menu", false);
+		main->close();
+		return;
+	}
+	const auto target = QString("scene-item:v1:%1:%2:%3")
+				    .arg(QString::fromUtf8(obs_source_get_uuid(obs_scene_get_source(scene))))
+				    .arg(obs_sceneitem_get_id(item))
+				    .arg(QString::fromUtf8(obs_source_get_uuid(source)));
+	auto finish = [=] {
+		obs_frontend_save();
+		if (restart)
+			obs_source_release(sceneSource);
+		else
+			obs_scene_release(scene);
+		obs_source_release(source);
+		main->close();
+	};
+	if (restart) {
+		obs_sceneitem_set_visible(item, true);
+		QTimer::singleShot(2600, main, [=] {
+			check("timer_rule_persisted", !obs_sceneitem_visible(item));
+			finish();
+		});
+		return;
+	}
+	QTimer::singleShot(100, main, [=] {
+		auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+		auto *trigger = dialog ? dialog->findChild<QComboBox *>("chat-trigger-source") : nullptr;
+		auto *name = dialog ? dialog->findChild<QLineEdit *>("chat-trigger-timer-name") : nullptr;
+		auto *seconds = dialog ? dialog->findChild<QSpinBox *>("chat-trigger-timer-seconds") : nullptr;
+		bool found = trigger && name && seconds && trigger->findData("timer") >= 0;
+		check("timer_editor", found);
+		if (!found) {
+			if (dialog)
+				dialog->reject();
+			return;
+		}
+		trigger->setCurrentIndex(trigger->findData("timer"));
+		name->setText("visibility_timer");
+		seconds->setValue(2);
+		dialog->findChild<QCheckBox *>("chat-trigger-enabled")->setChecked(true);
+		auto *box = dialog->findChild<QComboBox *>("chat-trigger-target");
+		box->setCurrentIndex(box->findData(target));
+		dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+	});
+	menu->trigger();
+	check("timer_not_inline", obs_sceneitem_visible(item));
+	QTimer::singleShot(2600, main, [=] {
+		check("timer_fired", !obs_sceneitem_visible(item));
+		obs_sceneitem_set_visible(item, true);
+		QTimer::singleShot(2200, main, [=] {
+			check("timer_repeated", !obs_sceneitem_visible(item));
+			obs_sceneitem_set_visible(item, true);
+			QTimer::singleShot(100, main, [=] {
+				auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+				if (!dialog)
+					return;
+				QTimer::singleShot(2300, dialog, [=] {
+					check("timer_paused_editing", obs_sceneitem_visible(item));
+					dialog->reject();
+				});
+			});
+			menu->trigger();
+			check("timer_no_catchup", obs_sceneitem_visible(item));
+			QTimer::singleShot(2600, main, [=] {
+				check("timer_resumed", !obs_sceneitem_visible(item));
+				finish();
+			});
+		});
+	});
+}
 static void probe()
 {
 	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
@@ -763,7 +853,7 @@ static void probe()
 static void frontend(enum obs_frontend_event e, void *)
 {
 	if (e == OBS_FRONTEND_EVENT_FINISHED_LOADING)
-		QTimer::singleShot(1800, qApp, probe);
+		QTimer::singleShot(1800, qApp, qEnvironmentVariableIsSet("TIMER_PROBE") ? timerProbe : probe);
 }
 bool obs_module_load(void)
 {
