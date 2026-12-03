@@ -1,5 +1,6 @@
 #include <obs-module.h>
 #include <obs-frontend-api.h>
+#include <obs-audio-controls.h>
 #include <util/platform.h>
 #include <QApplication>
 #include <QJsonArray>
@@ -110,8 +111,25 @@ static void probe()
 		check("filter_set", ok({{"action", "filter.enabled.set"}, {"target", target}, {"value", false}}) &&
 					    !obs_source_enabled(filter));
 		check("filter_read", invoke({{"action", "filter.enabled.get"}, {"target", target}})["value"] == false);
+		const QJsonObject contrast{{"action", "property.set"},
+					   {"target", target},
+					   {"key", "contrast"},
+					   {"type", "float"},
+					   {"value", 0.25}};
+		check("filter_property_write", ok(contrast));
+		auto *filterSettings = obs_source_get_settings(filter);
+		check("filter_property_actual", qAbs(obs_data_get_double(filterSettings, "contrast") - 0.25) < 0.0001);
+		obs_data_release(filterSettings);
 		obs_source_filter_remove(source, filter);
 		obs_source_filter_add(secondParent, filter);
+		auto stale = contrast;
+		stale["value"] = 0.5;
+		check("filter_property_stale", !ok(stale));
+		filterSettings = obs_source_get_settings(filter);
+		check("filter_property_unchanged",
+		      qAbs(obs_data_get_double(filterSettings, "contrast") - 0.25) < 0.0001);
+		obs_data_release(filterSettings);
+
 		check("filter_reparent_refused",
 		      !ok({{"action", "filter.enabled.set"}, {"target", target}, {"value", true}}) &&
 			      !obs_source_enabled(filter));
@@ -119,6 +137,94 @@ static void probe()
 		      ok({{"action", "filter.enabled.set"}, {"target", secondTarget}, {"value", true}}) &&
 			      obs_source_enabled(filter));
 		obs_source_filter_remove(secondParent, filter);
+	}
+	// Native OBS properties, not a substitute configuration store.
+	check("property_catalog", actions.contains("property.describe") && actions.contains("property.get") &&
+					  actions.contains("property.set") && actions.contains("mixer.get") &&
+					  actions.contains("mixer.set"));
+	if (source) {
+		const auto target = QString("source:v1:%1").arg(QString::fromUtf8(obs_source_get_uuid(source)));
+		auto request = QJsonObject{{"action", "property.describe"},
+					   {"target", target},
+					   {"key", "width"},
+					   {"type", "int"}};
+		const auto page = invoke({{"action", "property.list"}, {"target", target}});
+		bool foundWidth = false;
+		for (const auto &entry : page["properties"].toArray()) {
+			const auto property = entry.toObject();
+			if (property["key"] == "width" && property["type"] == "int")
+				foundWidth = true;
+		}
+		check("property_list", page["ok"].toBool() && foundWidth);
+		check("property_list_bad_offset",
+		      !ok({{"action", "property.list"}, {"target", target}, {"offset", -1}}));
+		const auto schema = invoke(request);
+		check("width_schema",
+		      schema["ok"].toBool() && schema["type"] == "int" && schema["max"].toDouble() >= 640);
+		request["action"] = "property.set";
+		request["value"] = 640;
+		const auto wrote = invoke(request);
+		auto *settings = obs_source_get_settings(source);
+		check("width_write", wrote["ok"].toBool() && obs_data_get_int(settings, "width") == 640);
+		obs_data_release(settings);
+		request["action"] = "property.get";
+		check("width_read", invoke(request)["value"] == 640);
+		request["action"] = "property.set";
+		request["value"] = 640.5;
+		check("fractional_int_refused", !ok(request));
+		request["value"] = 99999999;
+		check("width_range_refused", !ok(request));
+		request["value"] = 128;
+		request["type"] = "float";
+		check("width_wrong_type_refused", !ok(request));
+		settings = obs_source_get_settings(source);
+		check("width_unchanged", obs_data_get_int(settings, "width") == 640);
+		obs_data_release(settings);
+	}
+	auto *media = obs_source_create("ffmpeg_source", "Registry media", nullptr, nullptr);
+	check("media_fixture", media && (obs_source_get_output_flags(media) & OBS_SOURCE_AUDIO));
+	if (media) {
+		const auto target = QString("source:v1:%1").arg(QString::fromUtf8(obs_source_get_uuid(media)));
+		check("mute_set", ok({{"action", "mixer.set"}, {"target", target}, {"key", "mute"}, {"value", true}}) &&
+					  obs_source_muted(media));
+		check("mute_read",
+		      invoke({{"action", "mixer.get"}, {"target", target}, {"key", "mute"}})["value"] == true);
+		check("mute_invalid",
+		      !ok({{"action", "mixer.set"}, {"target", target}, {"key", "mute"}, {"value", 1}}) &&
+			      obs_source_muted(media));
+		check("volume_set",
+		      ok({{"action", "mixer.set"}, {"target", target}, {"key", "volume"}, {"value", 70}}));
+		auto *fader = obs_fader_create(OBS_FADER_LOG);
+		obs_fader_set_deflection(fader, 0.7f);
+		check("volume_actual", qAbs(obs_source_get_volume(media) - obs_fader_get_mul(fader)) < 0.0001);
+		obs_fader_destroy(fader);
+		check("volume_read",
+		      qAbs(invoke({{"action", "mixer.get"}, {"target", target}, {"key", "volume"}})["value"].toDouble() -
+			   70) < 0.01);
+		obs_source_remove(media);
+		check("removed_source_refused",
+		      !ok({{"action", "mixer.set"}, {"target", target}, {"key", "mute"}, {"value", false}}));
+		obs_source_release(media);
+	}
+	auto *textSource = obs_source_create("text_ft2_source_v2", "Registry text", nullptr, nullptr);
+	check("text_fixture", textSource != nullptr);
+	if (textSource) {
+		const auto target = QString("source:v1:%1").arg(QString::fromUtf8(obs_source_get_uuid(textSource)));
+		auto request = QJsonObject{{"action", "property.set"},
+					   {"target", target},
+					   {"key", "text"},
+					   {"type", "text"},
+					   {"value", "Native automation"}};
+		check("text_write", ok(request));
+		auto *settings = obs_source_get_settings(textSource);
+		check("text_actual", QString::fromUtf8(obs_data_get_string(settings, "text")) == "Native automation");
+		obs_data_release(settings);
+		request["action"] = "property.get";
+		check("text_read", invoke(request)["value"] == "Native automation");
+		request["action"] = "property.set";
+		request["value"] = QString(513, 'x');
+		check("text_bound", !ok(request));
+		obs_source_release(textSource);
 	}
 	if (filter)
 		obs_source_release(filter);

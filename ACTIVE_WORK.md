@@ -96,3 +96,17 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   docs/NATIVE_ACTION_API.md. No production install, push or general workflow
   engine; no other production consumer yet. Next: typed property and mixer
   actions, native event-to-action consumer, then general queues and editor.
+
+- Native action API typed property/mixer extension (2026-12-03): live
+  property discovery with bounded pagination, describe/get/set for supported
+  scalar source and attached-filter properties, mute and native logarithmic
+  fader get/set. Reuses MacroParameter with strict JSON types, integer/range
+  validation, bounded text, exact targets and synchronous readback. RED
+  isolated OBS probes confirmed absent property/mixer operations and then
+  missing property discovery. GREEN exact module passed 48/48 native checks
+  on OBS32.2.0, including actual color source width, text source settings,
+  filter contrast, stale reparented binding rejection, mixer gain and mute.
+  Strict Qt/libobs CTest and rhythm-trigger both passed (41.17s). Evidence:
+  /tmp/timeline-action-registry.JF9kvO/obs.log. No production consumer, install,
+  push or generalized workflow runtime. List pagination is live; path/color/
+  list controls and arbitrary scripts are not exposed by this slice.

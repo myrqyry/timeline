@@ -18,5 +18,5 @@ set -e
 echo "OBS_EXIT=$rc"
 grep ACTIONREG "$root/obs.log" || true
 [[ "$rc" == 0 ]]
-[[ $(grep -c 'ACTIONREG .*=[1]$' "$root/obs.log") == 21 ]]
+[[ $(grep -c 'ACTIONREG .*=[1]$' "$root/obs.log") == 48 ]]
 ! grep -q 'ACTIONREG .*=[0]$' "$root/obs.log"

@@ -51,6 +51,13 @@ Request: `{"action":"describe"}`. Response: `{"ok":true,"version":1,"actions":[.
 | transform.set | same | key: transform field; value: finite number |
 | filter.enabled.get | filter:v1:parent-uuid:filter-uuid | none |
 | filter.enabled.set | same | value: JSON boolean |
+| property.list | source:v1:source-uuid or filter:v1:parent-uuid:filter-uuid | optional offset (integer, default 0) |
+| property.describe | same | key, type |
+| property.get | same | key, type |
+| property.set | same | key, type, value |
+| mixer.get | source:v1:source-uuid | key: mute or volume |
+| mixer.set | same | key: mute or volume; value |
+
 
 Exact scene-item identities distinguish duplicate placements of the same
 source. Filter identities include the actual owner and reject detachment
@@ -71,6 +78,20 @@ Example (substitute actual collection and scene-item identity):
 {"action":"transform.set","collection":"My collection","target":"scene-item:v1:OWNER_UUID:42:SOURCE_UUID","key":"rotation","value":90}
 ```
 
+### Typed properties and mixer
+Property lists contain live, visible, enabled scalar properties from the existing
+MacroParameter schema. Follow nextOffset until null; pagination is a live
+snapshot, not a stable catalog across configuration changes. Descriptions
+include type, minimum, maximum, step and multiline. Supported types are int,
+float, bool and text; booleans require JSON booleans, integers must be integral,
+and text is bounded to 512 UTF-8 bytes. Invalid ranges, unsupported properties
+and stale parent/filter pairs are refused. Property text excludes password
+controls; path, color, list and other unsupported OBS property types are not
+automatically exposed. Numeric writes quantize to the live schema. Mixer
+volume uses the native logarithmic fader position (0–100), not a decibel or
+linear gain value. Mute requires a JSON boolean. These are trusted in-process
+operations, not a public or remote permission boundary.
+
 ## Qualification
 
 `tests/native/run-action-registry.sh build_x86_64/timeline.so` stages the exact
@@ -78,7 +99,7 @@ module and a separate consumer module under a disposable HOME and drives
 real libobs scene items and attached filters in OBS32 under Xvfb. It checks
 discovery, invalid transport admission, collection mismatch, visibility,
 rotation, duplicate placements, deleted targets, filter enablement and
-reparenting. The normal OBS profile is not touched. Existing Qt/libobs
+reparenting, property discovery, real color source width and text source updates, filter contrast and mixer mute/fader readback. The normal OBS profile is not touched. Existing Qt/libobs
 regressions remain a separate gate.
 
 Not yet provided: a general action registry across all modules, event
