@@ -43,10 +43,10 @@ stages stack vertically inside a scrolling viewport, with Save and Cancel
 remaining outside it. The UI inherits OBS/Qt theme styling.
 
 The visual flow represents the existing fixed execution model, not arbitrary
-graph wiring: one trigger, one optional comparison and one action per rule.
-A saved sequence can contain multiple timed cues. No rule schema changes or
-migration are required for this editor; selecting, adding, removing, saving
-and canceling rules retain their existing behavior.
+graph wiring: one trigger, one optional comparison, a primary action and
+an optional false-branch action per rule. A saved sequence can contain
+multiple timed cues. Existing rules require no migration; selecting, adding,
+removing, saving and canceling rules retain their existing behavior.
 
 Run `tests/native/run-workflow-editor.sh build_x86_64/timeline.so` for actual
 OBS UI checks, field switching, wide/narrow layout, draft-label updates and
@@ -195,13 +195,35 @@ missing name to zero before applying the delta. For example, a command
 `!count` can add 2 to `points`; a different command can run a sequence only
 if `points >= 2`. To reset a counter, configure a Set action with value 0.
 
-Any rule can use **Only if variable** to select a comparison (==, !=, >=,
+Any rule can use the **Condition** stage to select a comparison (==, !=, >=,
 <=, >, <), or Always to disable gating. Missing or invalid variables never
 satisfy a comparison, including !=. Direct actions and variable mutations
 evaluate their condition when dispatched. Sequence requests evaluate at
 actual start, including after waiting in the FIFO; changing a variable
 while a request waits can prevent it from running. Conditions are not
 continuously evaluated after playback begins.
+
+For a configured comparison, the **If false** section offers Skip (the
+default) or any of the three action types: scene-item visibility, saved
+sequence or integer variable update. The primary action is the true branch.
+An unavailable/invalid variable is indeterminate, not false: neither branch
+runs. A rule with an alternate action chooses exactly one branch at deferred
+dispatch. If that branch is a queued sequence, its original comparison
+result must still hold at actual start; a changed or unavailable result
+refuses the queued request rather than switching to the other action.
+Existing rules without an alternate retain their prior gate-at-start
+sequence behavior. Failed actions do not fall through to the other branch.
+
+Alternate actions use version 8 rules with the original rule version stored
+as baseVersion. They are structurally validated and both enabled branches'
+targets/files must be available when saving. Older builds fail closed on
+these rules. The editor also rejects saved rule documents exceeding the
+existing 64 KiB loader limit instead of saving a document it cannot reload.
+
+Run `tests/native/run-branch-trigger.sh build_x86_64/timeline.so` for
+isolated OBS tests of the actual branch editor, missing/false/true decisions,
+alternate action dispatch, queue recheck and restart persistence.
+
 
 Variables are shared by rules in the active scene collection, not by
 all collections or individual viewers. At most 128 names and integer

@@ -322,6 +322,174 @@ static void lifecycleProbe()
 		});
 	});
 }
+static void branchProbe()
+{
+	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	const bool restart = qEnvironmentVariableIsSet("BRANCH_RESTART");
+	auto *source = restart ? obs_get_source_by_name("Branch target")
+			       : obs_source_create("color_source_v3", "Branch target", nullptr, nullptr);
+	auto *sceneSource = restart ? obs_get_source_by_name("Branch scene") : nullptr;
+	auto *scene = restart ? (sceneSource ? obs_scene_from_source(sceneSource) : nullptr)
+			      : obs_scene_create("Branch scene");
+	auto *item = scene && source
+			     ? (restart ? obs_scene_find_sceneitem_by_id(scene, 1) : obs_scene_add(scene, source))
+			     : nullptr;
+	auto *other = scene && source
+			      ? (restart ? obs_scene_find_sceneitem_by_id(scene, 2) : obs_scene_add(scene, source))
+			      : nullptr;
+	auto *menu = main->findChild<QAction *>("timeline-chat-triggers");
+	check("branch_fixture", item && other && menu);
+	if (!item || !other || !menu) {
+		main->close();
+		return;
+	}
+	auto finish = [=] {
+		obs_frontend_save();
+		if (restart)
+			obs_source_release(sceneSource);
+		else
+			obs_scene_release(scene);
+		obs_source_release(source);
+		main->close();
+	};
+	auto target = [=](obs_sceneitem_t *i) {
+		return QString("scene-item:v1:%1:%2:%3")
+			.arg(QString::fromUtf8(obs_source_get_uuid(obs_scene_get_source(scene))))
+			.arg(obs_sceneitem_get_id(i))
+			.arg(QString::fromUtf8(obs_source_get_uuid(source)));
+	};
+	obs_sceneitem_set_visible(item, true);
+	obs_sceneitem_set_visible(other, true);
+	if (restart) {
+		emitChat("restart-branch", "room", "123", "live", "!branch");
+		QCoreApplication::processEvents();
+		check("branch_persisted", !obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+		finish();
+		return;
+	}
+	const auto seqPath = QDir::home().filePath("branch-sequence.json");
+	const auto blockerPath = QDir::home().filePath("branch-blocker.json");
+	auto writeSequence = [&](const QString &path, const QString &id, int type, double end) {
+		QFile file(path);
+		const QJsonArray events{
+			QJsonObject{{"id", "only"}, {"time", 0}, {"type", type}, {"data", id}, {"color", "#ffffff"}}};
+		return file.open(QIODevice::WriteOnly) &&
+		       file.write(
+			       QJsonDocument(QJsonObject{{"events", events},
+							 {"settings", QJsonObject{{"loop", false}, {"endTime", end}}}})
+				       .toJson()) > 0;
+	};
+	check("branch_sequence_fixtures",
+	      writeSequence(seqPath, target(other), 5, 0.6) && writeSequence(blockerPath, target(item), 4, 1.8));
+	QTimer::singleShot(100, main, [=] {
+		auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+		auto *otherwise = dialog ? dialog->findChild<QComboBox *>("automation-else-kind") : nullptr;
+		auto *elseTarget = dialog ? dialog->findChild<QComboBox *>("automation-else-target") : nullptr;
+		auto *kind = dialog ? dialog->findChild<QComboBox *>("chat-trigger-kind") : nullptr;
+		auto *op = dialog ? dialog->findChild<QComboBox *>("chat-trigger-condition-op") : nullptr;
+		const bool found = otherwise && elseTarget && kind && op && otherwise->findData("visibility") >= 0;
+		check("branch_editor", found);
+		if (!found) {
+			if (dialog)
+				dialog->reject();
+			return;
+		}
+		auto *add = dialog->findChild<QPushButton *>("chat-trigger-add");
+		auto configure = [&](const char *cmd) {
+			dialog->findChild<QCheckBox *>("chat-trigger-enabled")->setChecked(true);
+			dialog->findChild<QLineEdit *>("chat-trigger-channel")->setText("room");
+			dialog->findChild<QLineEdit *>("chat-trigger-user")->setText("123");
+			dialog->findChild<QLineEdit *>("chat-trigger-command")->setText(cmd);
+		};
+		configure("!branch");
+		dialog->findChild<QComboBox *>("chat-trigger-target")
+			->setCurrentIndex(
+				dialog->findChild<QComboBox *>("chat-trigger-target")->findData(target(item)));
+		op->setCurrentIndex(op->findData(">="));
+		dialog->findChild<QLineEdit *>("chat-trigger-condition-name")->setText("points");
+		dialog->findChild<QSpinBox *>("chat-trigger-condition-value")->setValue(2);
+		otherwise->setCurrentIndex(otherwise->findData("visibility"));
+		elseTarget->setCurrentIndex(elseTarget->findData(target(other)));
+		QCoreApplication::processEvents();
+		check("branch_controls_visible", otherwise->isVisible() && elseTarget->isVisible());
+		check("branch_screenshot", dialog->grab().save(QDir::home().filePath("automation-branches.png")));
+		add->click();
+		configure("!count");
+		kind->setCurrentIndex(kind->findData("counter"));
+		dialog->findChild<QLineEdit *>("chat-trigger-variable")->setText("points");
+		auto *operation = dialog->findChild<QComboBox *>("chat-trigger-variable-op");
+		operation->setCurrentIndex(operation->findData("add"));
+		dialog->findChild<QSpinBox *>("chat-trigger-variable-value")->setValue(1);
+		auto configureGated = [&](const char *cmd, const char *var, int value) {
+			add->click();
+			configure(cmd);
+			kind->setCurrentIndex(kind->findData("visibility"));
+			auto *box = dialog->findChild<QComboBox *>("chat-trigger-target");
+			box->setCurrentIndex(box->findData(target(item)));
+			op->setCurrentIndex(op->findData(">="));
+			dialog->findChild<QLineEdit *>("chat-trigger-condition-name")->setText(var);
+			dialog->findChild<QSpinBox *>("chat-trigger-condition-value")->setValue(value);
+		};
+		configureGated("!branchseq", "points", 2);
+		otherwise->setCurrentIndex(otherwise->findData("timeline"));
+		dialog->findChild<QLineEdit *>("automation-else-path")->setText(seqPath);
+		auto *queue = dialog->findChild<QComboBox *>("automation-else-queue");
+		queue->setCurrentIndex(queue->findData("fifo"));
+		configureGated("!branchcount", "points", 2);
+		otherwise->setCurrentIndex(otherwise->findData("counter"));
+		dialog->findChild<QLineEdit *>("automation-else-variable")->setText("alternate");
+		dialog->findChild<QSpinBox *>("automation-else-amount")->setValue(7);
+		configureGated("!verifyalt", "alternate", 7);
+		auto *box = dialog->findChild<QComboBox *>("chat-trigger-target");
+		box->setCurrentIndex(box->findData(target(other)));
+		add->click();
+		configure("!blocker");
+		kind->setCurrentIndex(kind->findData("timeline"));
+		dialog->findChild<QLineEdit *>("chat-trigger-sequence")->setText(blockerPath);
+		dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+	});
+	menu->trigger();
+	emitChat("missing-branch", "room", "123", "live", "!branch");
+	QCoreApplication::processEvents();
+	check("branch_missing_skips_both", obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+	emitChat("count-one", "room", "123", "live", "!count");
+	QCoreApplication::processEvents();
+	QTimer::singleShot(1200, main, [=] {
+		emitChat("false-branch", "room", "123", "live", "!branch");
+		QCoreApplication::processEvents();
+		check("branch_false_only", obs_sceneitem_visible(item) && !obs_sceneitem_visible(other));
+		obs_sceneitem_set_visible(other, true);
+		emitChat("false-count", "room", "123", "live", "!branchcount");
+		QCoreApplication::processEvents();
+		emitChat("verify-count", "room", "123", "live", "!verifyalt");
+		QCoreApplication::processEvents();
+		check("branch_false_counter", obs_sceneitem_visible(item) && !obs_sceneitem_visible(other));
+		obs_sceneitem_set_visible(other, true);
+		emitChat("false-sequence", "room", "123", "live", "!branchseq");
+		QCoreApplication::processEvents();
+		QTimer::singleShot(800, main, [=] {
+			check("branch_false_sequence", obs_sceneitem_visible(item) && !obs_sceneitem_visible(other));
+			obs_sceneitem_set_visible(other, true);
+			emitChat("blocker", "room", "123", "live", "!blocker");
+			QCoreApplication::processEvents();
+			QTimer::singleShot(350, main, [=] {
+				emitChat("queued-false", "room", "123", "live", "!branchseq");
+				QCoreApplication::processEvents();
+				emitChat("count-two", "room", "123", "live", "!count");
+				QCoreApplication::processEvents();
+				QTimer::singleShot(2100, main, [=] {
+					check("branch_queue_no_reroute",
+					      obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+					emitChat("true-branch", "room", "123", "live", "!branch");
+					QCoreApplication::processEvents();
+					check("branch_true_only",
+					      !obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+					finish();
+				});
+			});
+		});
+	});
+}
 static void workflowEditorProbe()
 {
 	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
@@ -1201,11 +1369,12 @@ static void frontend(enum obs_frontend_event e, void *)
 {
 	if (e == OBS_FRONTEND_EVENT_FINISHED_LOADING)
 		QTimer::singleShot(1800, qApp,
-				   qEnvironmentVariableIsSet("WORKFLOW_EDITOR_PROBE") ? workflowEditorProbe
-				   : qEnvironmentVariableIsSet("LIFECYCLE_PROBE")     ? lifecycleProbe
-				   : qEnvironmentVariableIsSet("REWARD_PROBE")        ? rewardProbe
-				   : qEnvironmentVariableIsSet("TIMER_PROBE")         ? timerProbe
-										      : probe);
+				   qEnvironmentVariableIsSet("BRANCH_PROBE")            ? branchProbe
+				   : qEnvironmentVariableIsSet("WORKFLOW_EDITOR_PROBE") ? workflowEditorProbe
+				   : qEnvironmentVariableIsSet("LIFECYCLE_PROBE")       ? lifecycleProbe
+				   : qEnvironmentVariableIsSet("REWARD_PROBE")          ? rewardProbe
+				   : qEnvironmentVariableIsSet("TIMER_PROBE")           ? timerProbe
+											: probe);
 }
 bool obs_module_load(void)
 {

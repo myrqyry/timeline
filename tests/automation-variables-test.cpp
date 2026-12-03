@@ -15,7 +15,9 @@ int main(int argc, char **argv)
 		return QJsonObject{{"name", "points"}, {"op", op}, {"value", n}};
 	};
 	check("missing_not_equal_fails", !v.matches(condition("!=", 1)));
+	check("missing_indeterminate", !v.evaluate(condition("==", 0)).has_value());
 	check("add_initializes", v.update("points", "add", 2) && v.matches(condition("==", 2)));
+	check("false_distinct", v.evaluate(condition("==", 1)) == std::optional<bool>(false));
 	check("negative_add", v.update("points", "add", -1) && v.matches(condition("==", 1)));
 	check("comparisons", v.matches(condition(">", 0)) && v.matches(condition(">=", 1)) &&
 				     v.matches(condition("<", 2)) && v.matches(condition("<=", 1)) &&
@@ -32,6 +34,7 @@ int main(int argc, char **argv)
 	copy.load(invalid);
 	check("invalid_preserved", !copy.valid() && copy.serialize() == invalid && !copy.update("points", "set", 1) &&
 					   !copy.matches(condition("!=", 0)));
+	check("invalid_indeterminate", !copy.evaluate(condition("==", 0)).has_value());
 	copy.load({});
 	check("collection_reset", copy.valid() && copy.values().isEmpty());
 	bool filled = true;

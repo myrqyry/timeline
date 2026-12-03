@@ -3,6 +3,7 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <cmath>
+#include <optional>
 
 // Collection-local integer variables, deliberately bounded. Missing values
 // never satisfy conditions, including !=. Add initializes a missing name to 0.
@@ -26,13 +27,13 @@ public:
 		return validName(condition["name"].toString()) && validNumber(condition["value"]) &&
 		       (op == "==" || op == "!=" || op == ">=" || op == "<=" || op == ">" || op == "<");
 	}
-	bool matches(const QJsonObject &condition) const
+	std::optional<bool> evaluate(const QJsonObject &condition) const
 	{
 		if (!validCondition(condition) || !valid_)
-			return false;
+			return std::nullopt;
 		const auto v = values_.value(condition["name"].toString());
 		if (!validNumber(v))
-			return false;
+			return std::nullopt;
 		const auto n = v.toInt(), t = condition["value"].toInt();
 		const auto op = condition["op"].toString();
 		if (op == "==")
@@ -47,6 +48,7 @@ public:
 			return n > t;
 		return n < t;
 	}
+	bool matches(const QJsonObject &condition) const { return evaluate(condition).value_or(false); }
 	bool update(const QString &name, const QString &op, const QJsonValue &value)
 	{
 		if (!valid_ || !validName(name) || !validNumber(value) || (op != "set" && op != "add") ||

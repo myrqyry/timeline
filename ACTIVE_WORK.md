@@ -324,3 +324,26 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   Only current Linux OBS theme visually inspected; other themes/platforms
   and physical keyboard navigation not independently qualified.
   No install or push.
+
+- Conditional alternate actions (2026-12-03): optional false branch for
+  visibility, saved sequence or integer update; missing/invalid variable
+  is indeterminate, neither branch runs. Version 8 rule with validated
+  baseVersion and strict alternate action schema; old builds reject it.
+  Existing gate-only sequences retain start-time condition semantics.
+  Branch choice is made at dispatch; queued selected sequences recheck
+  the original result at start and refuse rather than reroute. Enabled
+  branches' targets/files checked at save; reject rule documents above
+  the existing 64 KiB load bound. Editor adds contextual If false controls.
+  RED editor/branch effects missing; intermediate probe identified Qt
+  JSON reference assignment losing baseVersion; fixed scalar extraction.
+  GREEN 13/13 actual OBS checks over two launches: missing/false/true,
+  alternate visibility/counter/sequence, queued condition-change refusal
+  (admission and refusal also observed in logs), persisted branch.
+  Regressions 70/70 chat/hotkey, 48/48 native API, 10/10 timer, 10/10
+  reward, 16/16 lifecycle, 14/14 workflow editor, 149/149 Qt/libobs,
+  rhythm-trigger and 15/15 variable checks. Evidence
+  /tmp/timeline-branch-{red,debug,green2,final,ctest,chat,action,timer,reward,lifecycle,editor,regression-status}.log
+  and /tmp/timeline-chat-trigger.hMSFID/home/automation-branches.png.
+  Fixed topology, single comparison and two action branches, not arbitrary
+  graph wiring; branch producer integration exercised via chat fixtures,
+  not independently for all producer types. No installation or push.
