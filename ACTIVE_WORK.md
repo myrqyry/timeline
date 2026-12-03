@@ -193,3 +193,21 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   parameter types rely on existing interpolation coverage. No production
   install or push; synthetic provider only. Next: shared action queues,
   variables and condition semantics.
+
+- Shared native automation sequence queue (2026-12-03): extracted
+  AutomationSequenceQueue from ChatTriggers, one active headless player,
+  opt-in per-rule FIFO vs backward-compatible refuse-if-busy, eight waiting
+  requests and 30 s monotonic waiting expiry. Revalidate document and
+  collection scope on start; generation-fenced deferred drain; editing,
+  collection changes, Studio Mode and shutdown cancel active and waiting
+  work. Queue requests are session-only; no new producer API yet.
+  RED old module lacked queue editor. GREEN 55/55 native chat/sequence
+  checks over three isolated OBS launches: persisted policy, serial
+  two-command playback, default busy refusal, pending cancellation, invalid
+  file at dequeue, earlier ramp/parameter/persistence regressions.
+  Native actions 48/48; strict Qt/libobs 149/149 and rhythm-trigger passed.
+  Evidence /tmp/timeline-queue-{red,final,ctest,action}.log and
+  /tmp/timeline-chat-trigger.9CCbqw. Queue capacity and expiry not separately
+  stress-tested; authenticated producer, external trigger integrations,
+  variables/conditions and general workflow orchestration remain open.
+  No production install or push.

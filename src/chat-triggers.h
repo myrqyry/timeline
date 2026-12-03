@@ -12,8 +12,7 @@
 #include <QQueue>
 #include <QSet>
 #include <functional>
-
-class HeadlessTimeline;
+#include "automation-sequence-queue.h"
 
 class ChatTriggers final : public QObject {
 public:
@@ -24,8 +23,6 @@ public:
 private:
 	void open();
 	void invalidate();
-	void cancelSequence();
-	bool startSequence(const QString &path);
 	void receive(calldata_t *data);
 	static void signal(void *ptr, const char *name, calldata_t *data);
 	static void frontend(enum obs_frontend_event event, void *ptr);
@@ -34,7 +31,7 @@ private:
 	Run run_;
 	QPointer<QAction> menu_;
 	QPointer<QDialog> dialog_;
-	QPointer<HeadlessTimeline> sequence_;
+	AutomationSequenceQueue sequences_;
 	QJsonArray rules_;
 	QByteArray invalidSaved_;
 	QElapsedTimer clock_;

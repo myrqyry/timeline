@@ -52,6 +52,7 @@ set(
   src/plugin-main.cpp
   src/native-action-api.cpp
   src/chat-triggers.cpp
+  src/automation-sequence-queue.cpp
   src/timeline-dock.cpp
   src/timeline-model.cpp
   src/timeline-scheduler.cpp

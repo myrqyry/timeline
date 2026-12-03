@@ -65,11 +65,46 @@ static void probe()
 				obs_sceneitem_set_visible(item, true);
 				obs_sceneitem_set_visible(other, true);
 				emitChat("restart-sequence", "room", "123", "live", "!sequence");
+				QTimer::singleShot(250, main, [=] {
+					check("queue_first_running",
+					      !obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+					emitChat("restart-queued", "room", "123", "live", "!queued");
+					QTimer::singleShot(500, main, [=] {
+						check("queue_not_parallel",
+						      !obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+					});
+				});
 				QTimer::singleShot(1400, main, [=] {
-					check("restart_sequence",
-					      !obs_sceneitem_visible(item) && !obs_sceneitem_visible(other));
-					obs_source_release(sceneSource);
-					main->close();
+					check("queue_second_started",
+					      obs_sceneitem_visible(item) && !obs_sceneitem_visible(other));
+					// The original sequence rule has the default drop policy.
+					emitChat("busy-default-drop", "room", "123", "live", "!sequence");
+				});
+				QTimer::singleShot(2500, main, [=] {
+					check("queue_second_finished",
+					      obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+					QTimer::singleShot(300, main, [=] {
+						check("busy_default_dropped",
+						      obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+						emitChat("invalid-queue-first", "room", "123", "live", "!sequence");
+						QTimer::singleShot(250, main, [=] {
+							emitChat("invalid-queue-second", "room", "123", "live",
+								 "!queued");
+							QCoreApplication::processEvents();
+							QFile file(QDir::home().filePath("queued.json"));
+							check("queue_changed_fixture",
+							      file.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+								      file.write("invalid timeline document") > 0);
+							file.close();
+						});
+						QTimer::singleShot(2500, main, [=] {
+							check("queue_revalidated_at_start",
+							      !obs_sceneitem_visible(item) &&
+								      !obs_sceneitem_visible(other));
+							obs_source_release(sceneSource);
+							main->close();
+						});
+					});
 				});
 				return;
 			} else {
@@ -207,6 +242,22 @@ static void probe()
 												    {"endTime", 1.1}}}})
 							 .toJson()) > 0);
 			file.close();
+			const QString queuedPath = QDir::home().filePath("queued.json");
+			auto queuedEvents = events;
+			for (int i = 0; i < queuedEvents.size(); ++i) {
+				auto cue = queuedEvents.at(i).toObject();
+				cue["type"] = 4;
+				queuedEvents.replace(i, cue);
+			}
+			QFile queuedFile(queuedPath);
+			check("queue_fixture",
+			      queuedFile.open(QIODevice::WriteOnly) &&
+				      queuedFile.write(
+					      QJsonDocument(QJsonObject{{"events", queuedEvents},
+									{"settings", QJsonObject{{"loop", false},
+												 {"endTime", 1.1}}}})
+						      .toJson()) > 0);
+			queuedFile.close();
 			QTimer::singleShot(100, main, [=] {
 				auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
 				if (!dialog) {
@@ -229,6 +280,18 @@ static void probe()
 				dialog->findChild<QLineEdit *>("chat-trigger-command")->setText("!sequence");
 				kind->setCurrentIndex(kind->findData("timeline"));
 				pathEdit->setText(path);
+				auto *queue = dialog->findChild<QComboBox *>("chat-trigger-queue");
+				check("queue_editor", queue && queue->findData("fifo") >= 0);
+				if (queue && queue->findData("fifo") >= 0) {
+					add->click();
+					dialog->findChild<QCheckBox *>("chat-trigger-enabled")->setChecked(true);
+					dialog->findChild<QLineEdit *>("chat-trigger-channel")->setText("room");
+					dialog->findChild<QLineEdit *>("chat-trigger-user")->setText("123");
+					dialog->findChild<QLineEdit *>("chat-trigger-command")->setText("!queued");
+					kind->setCurrentIndex(kind->findData("timeline"));
+					pathEdit->setText(queuedPath);
+					queue->setCurrentIndex(queue->findData("fifo"));
+				}
 				dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
 			});
 			menu->trigger();
@@ -352,6 +415,7 @@ static void probe()
 					check("mixer_endpoint", qAbs(faderPosition() - 80) < 0.02);
 					check("filter_disabled", !obs_source_enabled(filter));
 					emitChat("sequence-cancel", "room", "123", "live", "!sequence");
+					emitChat("cancel-queued", "room", "123", "live", "!queued");
 					QTimer::singleShot(250, main, [=] {
 						QTimer::singleShot(100, main, [] {
 							if (auto *dialog = qobject_cast<QDialog *>(

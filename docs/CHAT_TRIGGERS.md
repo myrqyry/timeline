@@ -55,11 +55,19 @@ configuration and again at each start; edits to the local file take effect
 on the next invocation if still valid. The exact validated snapshot is played
 by the existing headless Timeline scheduler and executor, not another scheduler.
 
-Only one chat-started sequence may run at a time across all rules; another
-sequence request while it is active is refused (not queued). The ordinary
+Only one sequence may run at a time across all chat rules. In the editor,
+**When sequence busy** defaults to Refuse if busy (also the behavior of
+older saved rules). Wait in shared queue opts into FIFO admission with at
+most eight waiting requests. Waiting requests expire after 30 seconds
+using a monotonic clock; expired requests are pruned on admission/drain.
+A queued request is not a guarantee of execution: the configured file is
+read and validated when its turn begins, and invalid or stale requests are
+skipped. Requests are scoped to the current collection, not persisted
+across restarts. The queue component is reusable within the plugin;
+external triggers are not yet connected to it. The ordinary
 single visibility actions retain their independent rule behavior. Opening
 the trigger editor, switching collection, entering Studio Mode or shutting
-down stops active sequence playback. Cancellation does not undo already
+down stops active sequence playback and clears waiting requests. Cancellation does not undo already
 executed cues. Admission and playback finished logs do not certify the
 effects of every cue; missing targets at execution time are skipped by the
 existing exact-target executor.
@@ -89,14 +97,13 @@ queue, external authorization service or reliable event-delivery protocol.
 
 Run `tests/native/run-chat-trigger.sh build_x86_64/timeline.so` on Linux OBS32.
 The test stages Timeline and a separate synthetic producer module in a
-disposable OBS home. It opens the actual Tools dialog, saves two direct rules and one sequence rule,
+disposable OBS home. It opens the actual Tools dialog, saves two direct rules and two sequence rules,
 publishes the Chatterino12 signal shape, observes actual libobs scene-item
 visibility, verifies independent cooldowns, timed sequence cues and
-cancellation, rejects modified loop/name-target files, verifies all three
-saved rules after restarting OBS, and loads a legacy v1 document in a third launch to verify
+cancellation, rejects modified loop/name-target files, verifies FIFO order, default refusal, cancellation of waiting work,
+file revalidation at dequeue and all four saved rules after restarting OBS, and loads a legacy v1 document in a third launch to verify
 backward migration. This verifies
 the consumer, not an authenticated Twitch/Kick session or a shipping
 Chatterino12 producer. Other OBS versions and platforms are not qualified.
 
-Future work: additional event families, more sequence cue types, broader role/permission policies, shared execution
-queues, history and the visual editor.
+Future work: additional event families, more sequence cue types, broader role/permission policies, additional queue policies and producers, history and the visual editor.

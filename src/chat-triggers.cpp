@@ -44,7 +44,11 @@ bool guiThread()
 	return QCoreApplication::instance() && QThread::currentThread() == QCoreApplication::instance()->thread();
 }
 } // namespace
-ChatTriggers::ChatTriggers(Run run) : run_(std::move(run))
+ChatTriggers::ChatTriggers(Run run)
+	: run_(std::move(run)),
+	  sequences_([this](const QString &scope) {
+		  return ready_ && !dialog_ && !obs_frontend_preview_program_mode_active() && scope == collection();
+	  })
 {
 	clock_.start();
 	menu_ = static_cast<QAction *>(obs_frontend_add_tools_menu_qaction("Timeline Chat Trigger"));
@@ -58,7 +62,7 @@ ChatTriggers::ChatTriggers(Run run) : run_(std::move(run))
 }
 ChatTriggers::~ChatTriggers()
 {
-	cancelSequence();
+	sequences_.cancel();
 	signal_handler_disconnect_global(obs_get_signal_handler(), signal, this);
 	obs_frontend_remove_event_callback(frontend, this);
 	obs_frontend_remove_save_callback(save, this);
@@ -82,43 +86,15 @@ bool ChatTriggers::validRule(const QJsonObject &rule)
 		return false;
 	if (rule["version"] == 2 && rule["kind"] == "timeline") {
 		const auto path = rule["path"].toString();
-		return path.size() <= 1024 && !path.contains(QChar::Null) && QFileInfo(path).isAbsolute();
+		return path.size() <= 1024 && !path.contains(QChar::Null) && QFileInfo(path).isAbsolute() &&
+		       (!rule.contains("busy") || rule["busy"] == "drop" || rule["busy"] == "fifo");
 	}
 	return rule["version"] == 1 && SceneItemTarget::isExplicit(target) && target.size() <= 256 &&
 	       !target.contains(QChar::Null) && rule["visible"].isBool();
 }
-void ChatTriggers::cancelSequence()
-{
-	if (sequence_) {
-		auto *player = sequence_.data();
-		sequence_.clear();
-		player->stop();
-		player->deleteLater();
-	}
-}
-bool ChatTriggers::startSequence(const QString &path)
-{
-	if (sequence_)
-		return false;
-	auto *player = new HeadlessTimeline(this);
-	if (!player->loadAutomationFile(path)) {
-		player->deleteLater();
-		return false;
-	}
-	sequence_ = player;
-	connect(player, &HeadlessTimeline::finished, this, [this, player] {
-		if (sequence_ == player) {
-			sequence_.clear();
-			player->deleteLater();
-			blog(LOG_INFO, "[Timeline] Chat sequence playback finished");
-		}
-	});
-	player->start();
-	return true;
-}
 void ChatTriggers::invalidate()
 {
-	cancelSequence();
+	sequences_.cancel();
 	++generation_;
 	seen_.clear();
 	seenOrder_.clear();
@@ -135,7 +111,7 @@ void ChatTriggers::open()
 	}
 	// An event already queued before editing must not run after the dialog closes.
 	++generation_;
-	cancelSequence();
+	sequences_.cancel();
 	pending_.clear();
 	const auto generation = generation_;
 	QDialog dialog(static_cast<QWidget *>(obs_frontend_get_main_window()));
@@ -196,6 +172,12 @@ void ChatTriggers::open()
 	fileRow->addWidget(path, 1);
 	fileRow->addWidget(browse);
 	form->addRow("Sequence file", fileRow);
+	auto *queue = new QComboBox;
+	queue->setObjectName("chat-trigger-queue");
+	queue->addItem("Refuse if busy", "drop");
+	queue->addItem("Wait in shared queue", "fifo");
+	form->addRow("When sequence busy", queue);
+
 	connect(browse, &QPushButton::clicked, &dialog, [&] {
 		const auto selected = QFileDialog::getOpenFileName(&dialog, "Choose saved timeline", path->text(),
 								   "Timeline JSON (*.json)");
@@ -218,6 +200,7 @@ void ChatTriggers::open()
 	auto updateKind = [&] {
 		const bool timeline = kind->currentData() == "timeline";
 		path->setEnabled(timeline);
+		queue->setEnabled(timeline);
 		browse->setEnabled(timeline);
 		target->setEnabled(!timeline);
 		visible->setEnabled(!timeline);
@@ -240,6 +223,7 @@ void ChatTriggers::open()
 			result["version"] = 2;
 			result["kind"] = "timeline";
 			result["path"] = path->text();
+			result["busy"] = queue->currentData().toString();
 			result.remove("target");
 			result.remove("visible");
 		}
@@ -259,6 +243,7 @@ void ChatTriggers::open()
 		visible->setCurrentIndex(rule["visible"].toBool() ? 1 : 0);
 		kind->setCurrentIndex(rule["kind"] == "timeline" ? 1 : 0);
 		path->setText(rule["path"].toString());
+		queue->setCurrentIndex(rule["busy"] == "fifo" ? 1 : 0);
 		updateKind();
 	};
 	auto refresh = [&]() {
@@ -417,11 +402,23 @@ void ChatTriggers::receive(calldata_t *data)
 			if (!ready_ || dialog_ || obs_frontend_preview_program_mode_active())
 				return;
 			lastDispatch_.insert(index, clock_.elapsed());
-			const bool isSequence = rule["kind"] == "timeline";
-			const bool ok = request["collection"] == collection() &&
-					(isSequence ? startSequence(rule["path"].toString()) : run_(request));
-			blog(ok ? LOG_INFO : LOG_WARNING, "[Timeline] Chat trigger %s",
-			     ok ? (isSequence ? "sequence admitted" : "applied") : "refused");
+			if (request["collection"] != collection())
+				return;
+			if (rule["kind"] == "timeline") {
+				const auto admitted = sequences_.submit(rule["path"].toString(),
+									request["collection"].toString(),
+									rule["busy"] == "fifo");
+				using Admission = AutomationSequenceQueue::Admission;
+				blog(admitted == Admission::Refused ? LOG_WARNING : LOG_INFO,
+				     "[Timeline] Chat trigger sequence %s",
+				     admitted == Admission::Queued    ? "queued"
+				     : admitted == Admission::Started ? "admitted"
+								      : "refused");
+			} else {
+				const bool ok = run_(request);
+				blog(ok ? LOG_INFO : LOG_WARNING, "[Timeline] Chat trigger %s",
+				     ok ? "applied" : "refused");
+			}
 		},
 		Qt::QueuedConnection);
 }
