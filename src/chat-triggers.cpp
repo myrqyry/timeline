@@ -1,4 +1,7 @@
 #include "chat-triggers.h"
+#include "headless-timeline.h"
+#include <QFileDialog>
+#include <QFileInfo>
 #include "macro-parameter.h"
 #include "scene-item-target.h"
 #include <QCheckBox>
@@ -55,6 +58,7 @@ ChatTriggers::ChatTriggers(Run run) : run_(std::move(run))
 }
 ChatTriggers::~ChatTriggers()
 {
+	cancelSequence();
 	signal_handler_disconnect_global(obs_get_signal_handler(), signal, this);
 	obs_frontend_remove_event_callback(frontend, this);
 	obs_frontend_remove_save_callback(save, this);
@@ -70,13 +74,51 @@ bool ChatTriggers::validRule(const QJsonObject &rule)
 	static const QRegularExpression command("^![A-Za-z0-9_-]{1,63}$");
 	const auto platform = rule["platform"].toString();
 	const auto target = rule["target"].toString();
-	return rule["version"] == 1 && rule["enabled"].isBool() && (platform == "twitch" || platform == "kick") &&
-	       channel.match(rule["channel"].toString()).hasMatch() && user.match(rule["user"].toString()).hasMatch() &&
-	       command.match(rule["command"].toString()).hasMatch() && SceneItemTarget::isExplicit(target) &&
-	       target.size() <= 256 && !target.contains(QChar::Null) && rule["visible"].isBool();
+	const bool common = rule["enabled"].isBool() && (platform == "twitch" || platform == "kick") &&
+			    channel.match(rule["channel"].toString()).hasMatch() &&
+			    user.match(rule["user"].toString()).hasMatch() &&
+			    command.match(rule["command"].toString()).hasMatch();
+	if (!common)
+		return false;
+	if (rule["version"] == 2 && rule["kind"] == "timeline") {
+		const auto path = rule["path"].toString();
+		return path.size() <= 1024 && !path.contains(QChar::Null) && QFileInfo(path).isAbsolute();
+	}
+	return rule["version"] == 1 && SceneItemTarget::isExplicit(target) && target.size() <= 256 &&
+	       !target.contains(QChar::Null) && rule["visible"].isBool();
+}
+void ChatTriggers::cancelSequence()
+{
+	if (sequence_) {
+		auto *player = sequence_.data();
+		sequence_.clear();
+		player->stop();
+		player->deleteLater();
+	}
+}
+bool ChatTriggers::startSequence(const QString &path)
+{
+	if (sequence_)
+		return false;
+	auto *player = new HeadlessTimeline(this);
+	if (!player->loadAutomationFile(path)) {
+		player->deleteLater();
+		return false;
+	}
+	sequence_ = player;
+	connect(player, &HeadlessTimeline::finished, this, [this, player] {
+		if (sequence_ == player) {
+			sequence_.clear();
+			player->deleteLater();
+			blog(LOG_INFO, "[Timeline] Chat sequence playback finished");
+		}
+	});
+	player->start();
+	return true;
 }
 void ChatTriggers::invalidate()
 {
+	cancelSequence();
 	++generation_;
 	seen_.clear();
 	seenOrder_.clear();
@@ -93,6 +135,7 @@ void ChatTriggers::open()
 	}
 	// An event already queued before editing must not run after the dialog closes.
 	++generation_;
+	cancelSequence();
 	pending_.clear();
 	const auto generation = generation_;
 	QDialog dialog(static_cast<QWidget *>(obs_frontend_get_main_window()));
@@ -140,6 +183,26 @@ void ChatTriggers::open()
 	form->addRow("Channel", channel);
 	form->addRow("Authorized provider user ID", user);
 	form->addRow("Exact command", command);
+	auto *kind = new QComboBox;
+	kind->setObjectName("chat-trigger-kind");
+	kind->addItem("Scene item visibility", "visibility");
+	kind->addItem("Run saved timeline", "timeline");
+	form->addRow("Action type", kind);
+	auto *path = new QLineEdit;
+	path->setObjectName("chat-trigger-sequence");
+	path->setMaxLength(1024);
+	auto *browse = new QPushButton("Browse…");
+	auto *fileRow = new QHBoxLayout;
+	fileRow->addWidget(path, 1);
+	fileRow->addWidget(browse);
+	form->addRow("Sequence file", fileRow);
+	connect(browse, &QPushButton::clicked, &dialog, [&] {
+		const auto selected = QFileDialog::getOpenFileName(&dialog, "Choose saved timeline", path->text(),
+								   "Timeline JSON (*.json)");
+		if (!selected.isEmpty())
+			path->setText(selected);
+	});
+
 	auto *target = new QComboBox;
 	target->setObjectName("chat-trigger-target");
 	target->addItem("Select a scene item", QString());
@@ -152,11 +215,20 @@ void ChatTriggers::open()
 	visible->addItem("Show", true);
 
 	form->addRow("Action", visible);
+	auto updateKind = [&] {
+		const bool timeline = kind->currentData() == "timeline";
+		path->setEnabled(timeline);
+		browse->setEnabled(timeline);
+		target->setEnabled(!timeline);
+		visible->setEnabled(!timeline);
+	};
+	connect(kind, &QComboBox::currentIndexChanged, &dialog, [&](int) { updateKind(); });
+
 	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
 	form->addRow(buttons);
 	connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 	auto capture = [&]() {
-		return QJsonObject{{"version", 1},
+		QJsonObject result{{"version", 1},
 				   {"enabled", enabled->isChecked()},
 				   {"platform", platform->currentData().toString()},
 				   {"channel", channel->text().trimmed().toLower()},
@@ -164,6 +236,14 @@ void ChatTriggers::open()
 				   {"command", command->text()},
 				   {"target", target->currentData().toString()},
 				   {"visible", visible->currentData().toBool()}};
+		if (kind->currentData() == "timeline") {
+			result["version"] = 2;
+			result["kind"] = "timeline";
+			result["path"] = path->text();
+			result.remove("target");
+			result.remove("visible");
+		}
+		return result;
 	};
 	auto load = [&]() {
 		const auto rule = drafts.at(current).toObject();
@@ -177,6 +257,9 @@ void ChatTriggers::open()
 			target->addItem("Unavailable saved target", saved);
 		target->setCurrentIndex(qMax(0, target->findData(saved)));
 		visible->setCurrentIndex(rule["visible"].toBool() ? 1 : 0);
+		kind->setCurrentIndex(rule["kind"] == "timeline" ? 1 : 0);
+		path->setText(rule["path"].toString());
+		updateKind();
 	};
 	auto refresh = [&]() {
 		const QSignalBlocker blocked(selector);
@@ -225,17 +308,22 @@ void ChatTriggers::open()
 			const auto rule = drafts.at(i).toObject();
 			if (!rule["enabled"].toBool() && rule["channel"].toString().isEmpty() &&
 			    rule["user"].toString().isEmpty() && rule["command"].toString().isEmpty() &&
-			    rule["target"].toString().isEmpty())
+			    rule["target"].toString().isEmpty() && rule["path"].toString().isEmpty())
 				continue;
 			const auto key = matchKey(rule);
-			if (!validRule(rule) || keys.contains(key) ||
-			    (rule["enabled"].toBool() && !SceneItemTarget::exists(rule["target"].toString()))) {
+			QJsonDocument sequenceDoc;
+			const bool available =
+				!rule["enabled"].toBool() ||
+				(rule["kind"] == "timeline"
+					 ? HeadlessTimeline::readAutomationFile(rule["path"].toString(), sequenceDoc)
+					 : SceneItemTarget::exists(rule["target"].toString()));
+			if (!validRule(rule) || keys.contains(key) || !available) {
 				current = i;
 				refresh();
 				load();
 				QMessageBox::warning(
 					&dialog, "Invalid trigger",
-					"Each rule needs a valid channel, provider user ID, exact command and target. Enabled targets must exist. Duplicate commands for the same identity are not allowed.");
+					"Each rule needs a valid channel, provider user ID, exact command and target. Enabled targets must exist; sequence files must contain only bounded, exact visibility/filter cues with looping off. Duplicate commands for the same identity are not allowed.");
 				return;
 			}
 			keys.insert(key);
@@ -322,15 +410,18 @@ void ChatTriggers::receive(calldata_t *data)
 	pending_.insert(index);
 	QMetaObject::invokeMethod(
 		this,
-		[this, generation, request, index] {
+		[this, generation, request, index, rule] {
 			if (generation != generation_)
 				return;
 			pending_.remove(index);
 			if (!ready_ || dialog_ || obs_frontend_preview_program_mode_active())
 				return;
 			lastDispatch_.insert(index, clock_.elapsed());
-			const bool ok = run_(request);
-			blog(ok ? LOG_INFO : LOG_WARNING, "[Timeline] Chat trigger %s", ok ? "applied" : "refused");
+			const bool isSequence = rule["kind"] == "timeline";
+			const bool ok = request["collection"] == collection() &&
+					(isSequence ? startSequence(rule["path"].toString()) : run_(request));
+			blog(ok ? LOG_INFO : LOG_WARNING, "[Timeline] Chat trigger %s",
+			     ok ? (isSequence ? "sequence admitted" : "applied") : "refused");
 		},
 		Qt::QueuedConnection);
 }
@@ -391,6 +482,9 @@ void ChatTriggers::frontend(enum obs_frontend_event event, void *ptr)
 		break;
 	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED:
 		self.ready_ = self.loaded_;
+		break;
+	case OBS_FRONTEND_EVENT_STUDIO_MODE_ENABLED:
+		self.invalidate();
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
 		self.loaded_ = false;

@@ -2,6 +2,11 @@
 #include "obs-executor.h"
 #include "timeline-serialization.h"
 #include <obs-module.h>
+#include <QFile>
+#include <QFileInfo>
+#include <QSet>
+#include "scene-item-target.h"
+#include "filter-target.h"
 
 HeadlessTimeline::HeadlessTimeline(QObject *parent) : QObject(parent)
 {
@@ -39,12 +44,84 @@ void HeadlessTimeline::setObsWebSocketVendor(void *vendor)
 bool HeadlessTimeline::loadFromFile(const QString &filePath)
 {
 	QJsonDocument doc;
+	QString error;
+	if (!TimelineSerialization::loadFromFile(filePath, doc, &error)) {
+		blog(LOG_WARNING, "[Timeline] Headless timeline load failed: %s", qPrintable(error));
+		return false;
+	}
+	return loadDocument(doc, filePath);
+}
+
+// Unattended automation deliberately accepts a restricted subset of saved
+// timelines. Validate and execute the same bounded snapshot, never re-read it.
+bool HeadlessTimeline::readAutomationFile(const QString &filePath, QJsonDocument &doc)
+{
+	QFileInfo info(filePath);
+	if (!info.isAbsolute() || !info.isFile() || info.size() > 262144)
+		return false;
+	QFile file(filePath);
+	if (!file.open(QIODevice::ReadOnly))
+		return false;
+	const auto bytes = file.read(262145);
+	if (bytes.size() > 262144 || !file.atEnd())
+		return false;
+	doc = QJsonDocument::fromJson(bytes);
+	if (!doc.isObject())
+		return false;
+	const auto root = doc.object();
+	const auto settings = root["settings"].toObject();
+	const double end = settings["endTime"].toDouble(-1);
+	if (!settings["loop"].isBool() || settings["loop"].toBool() || end <= 0 || end > 60 ||
+	    !root["events"].isArray())
+		return false;
+	const auto events = root["events"].toArray();
+	if (events.isEmpty() || events.size() > 128)
+		return false;
+	QSet<QString> ids;
+	for (const auto &entry : events) {
+		const auto cue = entry.toObject();
+		const auto id = cue["id"].toString();
+		const double time = cue["time"].toDouble(-1);
+		const auto type = static_cast<TimelineEventType>(cue["type"].toInt(-1));
+		const auto target = cue["data"].toString();
+		if (id.isEmpty() || ids.contains(id) || time < 0 || time >= end * 1000 || target.size() > 256 ||
+		    target.contains(QChar::Null) || (cue.contains("hasDuration") && !cue["hasDuration"].isBool()) ||
+		    (cue.contains("muted") && !cue["muted"].isBool()))
+			return false;
+		ids.insert(id);
+		if (type == TimelineEventType::SourceShow || type == TimelineEventType::SourceHide) {
+			if (!SceneItemTarget::isExplicit(target) || !SceneItemTarget::exists(target))
+				return false;
+		} else if (type == TimelineEventType::FilterEnable || type == TimelineEventType::FilterDisable) {
+			OBSSourceAutoRelease filter(FilterTarget::resolve(target));
+			if (!filter)
+				return false;
+		} else {
+			return false;
+		}
+		if (cue["hasDuration"].toBool()) {
+			const double duration = cue["duration"].toDouble(-1);
+			if (duration <= 0 || time + duration > end * 1000 ||
+			    (cue.contains("endAction") && !cue["endAction"].isString()) ||
+			    !validEndingState(type, cue["endAction"].toString()))
+				return false;
+		}
+	}
+	return true;
+}
+
+bool HeadlessTimeline::loadAutomationFile(const QString &filePath)
+{
+	QJsonDocument doc;
+	return readAutomationFile(filePath, doc) && loadDocument(doc, filePath);
+}
+
+bool HeadlessTimeline::loadDocument(const QJsonDocument &doc, const QString &filePath)
+{
 	TimelineDocument settings;
 	QString error;
-	if (!TimelineSerialization::loadFromFile(filePath, doc, &error) ||
-	    !TimelineSerialization::fromJsonDocument(doc, *model, settings, &error)) {
-		blog(LOG_WARNING, "[Timeline] Headless timeline load failed: %s (%s)", filePath.toUtf8().constData(),
-		     error.toUtf8().constData());
+	if (!TimelineSerialization::fromJsonDocument(doc, *model, settings, &error)) {
+		blog(LOG_WARNING, "[Timeline] Headless timeline load failed: %s", qPrintable(error));
 		return false;
 	}
 	stop();

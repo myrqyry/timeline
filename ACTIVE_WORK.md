@@ -142,3 +142,22 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   rule; synthetic producer, no live authenticated provider qualification.
   No production installation or push. Next: reusable action sequences and
   general event execution rather than expanding bespoke command handlers.
+
+- Reusable saved sequences for chat automation (2026-12-03): existing
+  HeadlessTimeline scheduler/executor plays a locally configured saved
+  Timeline document from multiple command rules, no second scheduler.
+  Bounded non-looping exact scene-item visibility and attached-filter
+  enable/disable cues only (128 cues, 60 s, 256 KiB). File revalidated
+  at admission and same snapshot played; one active sequence globally.
+  Editor, collection change, Studio Mode and exit cancel playback;
+  already executed effects are not undone. Admission is not completion.
+  RED missing sequence editor/dispatch; GREEN 31/31 native checks across
+  three isolated OBS launches, including ordered visibility cues, edit
+  cancellation, modified looping/name-target file rejection, restart
+  persistence and legacy migration. Existing native actions 48/48,
+  Qt/libobs 149 passed plus rhythm-trigger. Evidence:
+  /tmp/timeline-sequence-{red,final,ctest,action}.log and
+  /tmp/timeline-chat-trigger.ZG4AHd. Synthetic chat producer; filter cue
+  acceptance is implemented but not separately exercised in this probe.
+  Other sequence types, generic event queue and live provider qualification
+  remain open. No production install or push.

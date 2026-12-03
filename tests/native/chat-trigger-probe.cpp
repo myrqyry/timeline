@@ -13,6 +13,9 @@
 #include <QMainWindow>
 #include <QPushButton>
 #include <QTimer>
+#include <QFile>
+#include <QDir>
+#include <QJsonArray>
 
 OBS_DECLARE_MODULE()
 static void check(const char *name, bool pass)
@@ -58,6 +61,16 @@ static void probe()
 				emitChat("restart-second", "room", "123", "live", "!other");
 				QCoreApplication::processEvents();
 				check("restart_second_rule", !obs_sceneitem_visible(other));
+				obs_sceneitem_set_visible(item, true);
+				obs_sceneitem_set_visible(other, true);
+				emitChat("restart-sequence", "room", "123", "live", "!sequence");
+				QTimer::singleShot(1400, main, [=] {
+					check("restart_sequence",
+					      !obs_sceneitem_visible(item) && !obs_sceneitem_visible(other));
+					obs_source_release(sceneSource);
+					main->close();
+				});
+				return;
 			} else {
 				emitChat("legacy-other", "room", "123", "live", "!other");
 				QCoreApplication::processEvents();
@@ -174,10 +187,147 @@ static void probe()
 			QCoreApplication::processEvents();
 			check("cancel_keeps_rule", !obs_sceneitem_visible(item));
 			obs_sceneitem_set_visible(item, true);
-			obs_frontend_save();
-			obs_scene_release(scene);
-			obs_source_release(source);
-			main->close();
+			const QString path = QDir::home().filePath("sequence.json");
+			QFile file(path);
+			const QJsonArray events{QJsonObject{{"id", "first"},
+							    {"time", 0},
+							    {"type", 5},
+							    {"data", target},
+							    {"color", "#ffffff"}},
+						QJsonObject{{"id", "second"},
+							    {"time", 800},
+							    {"type", 5},
+							    {"data", otherTarget},
+							    {"color", "#ffffff"}}};
+			check("sequence_fixture",
+			      file.open(QIODevice::WriteOnly) &&
+				      file.write(QJsonDocument(QJsonObject{{"events", events},
+									   {"settings", QJsonObject{{"loop", false},
+												    {"endTime", 1.1}}}})
+							 .toJson()) > 0);
+			file.close();
+			QTimer::singleShot(100, main, [=] {
+				auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+				if (!dialog) {
+					check("sequence_editor", false);
+					return;
+				}
+				auto *kind = dialog->findChild<QComboBox *>("chat-trigger-kind");
+				auto *pathEdit = dialog->findChild<QLineEdit *>("chat-trigger-sequence");
+				auto *add = dialog->findChild<QPushButton *>("chat-trigger-add");
+				const bool found = kind && pathEdit && add && kind->findData("timeline") >= 0;
+				check("sequence_editor", found);
+				if (!found) {
+					dialog->reject();
+					return;
+				}
+				add->click();
+				dialog->findChild<QCheckBox *>("chat-trigger-enabled")->setChecked(true);
+				dialog->findChild<QLineEdit *>("chat-trigger-channel")->setText("room");
+				dialog->findChild<QLineEdit *>("chat-trigger-user")->setText("123");
+				dialog->findChild<QLineEdit *>("chat-trigger-command")->setText("!sequence");
+				kind->setCurrentIndex(kind->findData("timeline"));
+				pathEdit->setText(path);
+				dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+			});
+			menu->trigger();
+			emitChat("sequence-run", "room", "123", "live", "!sequence");
+			QTimer::singleShot(250, main, [=] {
+				check("sequence_first", !obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+				QTimer::singleShot(900, main, [=] {
+					check("sequence_second",
+					      !obs_sceneitem_visible(item) && !obs_sceneitem_visible(other));
+					obs_sceneitem_set_visible(item, true);
+					obs_sceneitem_set_visible(other, true);
+					emitChat("sequence-cancel", "room", "123", "live", "!sequence");
+					QTimer::singleShot(250, main, [=] {
+						QTimer::singleShot(100, main, [] {
+							if (auto *dialog = qobject_cast<QDialog *>(
+								    QApplication::activeModalWidget()))
+								dialog->reject();
+						});
+						menu->trigger();
+						QTimer::singleShot(900, main, [=] {
+							check("sequence_cancelled",
+							      !obs_sceneitem_visible(item) &&
+								      obs_sceneitem_visible(other));
+							obs_sceneitem_set_visible(item, true);
+							// An edited file must be validated again before admission.
+							const auto writeSequence = [&](bool loop, QJsonArray cues) {
+								QFile out(path);
+								return out.open(QIODevice::WriteOnly |
+										QIODevice::Truncate) &&
+								       out.write(
+									       QJsonDocument(
+										       QJsonObject{
+											       {"events", cues},
+											       {"settings",
+												QJsonObject{{"loop",
+													     loop},
+													    {"endTime",
+													     1.1}}}})
+										       .toJson()) > 0;
+							};
+							check("loop_fixture", writeSequence(true, events));
+							emitChat("loop-refused", "room", "123", "live", "!sequence");
+							QTimer::singleShot(1300, main, [=] {
+								check("loop_refused",
+								      obs_sceneitem_visible(item) &&
+									      obs_sceneitem_visible(other));
+								const auto write = [&](const QJsonArray &cues) {
+									QFile file(path);
+									return file.open(QIODevice::WriteOnly |
+											 QIODevice::Truncate) &&
+									       file.write(
+										       QJsonDocument(
+											       QJsonObject{
+												       {"events", cues},
+												       {"settings",
+													QJsonObject{
+														{"loop",
+														 false},
+														{"endTime",
+														 1.1}}}})
+											       .toJson()) > 0;
+								};
+								auto invalid = events;
+								auto first = invalid.at(0).toObject();
+								first["data"] = "Chat target";
+								invalid.replace(0, first);
+								check("name_fixture", write(invalid));
+								emitChat("name-refused", "room", "123", "live",
+									 "!sequence");
+								QTimer::singleShot(1300, main, [=] {
+									check("name_refused",
+									      obs_sceneitem_visible(item) &&
+										      obs_sceneitem_visible(other));
+									QFile restore(path);
+									check("restore_fixture",
+									      restore.open(QIODevice::WriteOnly |
+											   QIODevice::Truncate) &&
+										      restore.write(
+											      QJsonDocument(
+												      QJsonObject{
+													      {"events",
+													       events},
+													      {"settings",
+													       QJsonObject{
+														       {"loop",
+															false},
+														       {"endTime",
+															1.1}}}})
+												      .toJson()) > 0);
+									restore.close();
+									obs_frontend_save();
+									obs_scene_release(scene);
+									obs_source_release(source);
+									main->close();
+								});
+							});
+						});
+					});
+				});
+			});
 		});
 	});
 }

@@ -2,7 +2,7 @@
 
 Timeline can consume Chatterino12's versioned native chat event signal inside OBS
 without Streamer.bot, a separate bot process, or a network listener. Supports up to 32 configurable exact-command rules per scene collection, each
-with an explicit show/hide action. New rules are disabled by default.
+with either an explicit show/hide action or a saved Timeline sequence. New rules are disabled by default.
 
 ## Setup
 
@@ -12,14 +12,16 @@ with an explicit show/hide action. New rules are disabled by default.
 3. Select the provider and enter the channel name, the authorized user's
    provider account ID (not their display name), and an exact command such as
    `!hide`. Commands are case-sensitive and accept no arguments.
-4. Select the specific scene-item placement, choose Hide or Show, enable the
-   command. Duplicate placements are separately selectable.
+4. Choose Scene item visibility, select the specific scene-item placement and
+   choose Hide or Show; or choose Run saved timeline and browse to a sequence
+   JSON file. Enable the command. Duplicate placements are separately selectable.
    Use Add to create another rule, the rule selector to edit existing rules,
    or Remove to delete a rule from the draft. Save commits the entire draft;
    Cancel discards edits. Rules with identical provider/channel/user/command
    combinations are rejected.
 5. Send the configured command as the authorized account in the chosen room.
-   The target should change visibility. No chat reply is sent.
+   The target should change visibility or the selected sequence should play.
+   No chat reply is sent.
 
 Rules are stored in the active OBS scene collection, not global settings.
 The previous single-rule v1 document is loaded as a one-element rule list;
@@ -29,6 +31,30 @@ Renames do not change the scene-item UUID binding; a missing placement is
 refused rather than replaced by another source of the same name. The editor
 allows disabling a missing target. A malformed or oversized saved document disables the whole rule set and
 is retained until explicitly replaced.
+
+## Reusable saved sequences
+
+Author and export a timeline using the existing Timeline editor. A chat rule
+can reference that file, and multiple rules can reference the same file.
+The unattended sequence loader accepts only an absolute local file path,
+an object-format Timeline document with looping explicitly disabled, an end
+time of at most 60 seconds, 1–128 uniquely identified cues, and a file size of
+at most 256 KiB. Only exact scene-item visibility and attached-filter
+enable/disable cues are currently accepted; duration endings must be valid
+and within the timeline. Legacy name-based targets, nested timelines, media,
+hotkeys and arbitrary actions are refused. The document is validated at
+configuration and again at each start; edits to the local file take effect
+on the next invocation if still valid. The exact validated snapshot is played
+by the existing headless Timeline scheduler and executor, not another scheduler.
+
+Only one chat-started sequence may run at a time across all rules; another
+sequence request while it is active is refused (not queued). The ordinary
+single visibility actions retain their independent rule behavior. Opening
+the trigger editor, switching collection, entering Studio Mode or shutting
+down stops active sequence playback. Cancellation does not undo already
+executed cues. Admission and playback finished logs do not certify the
+effects of every cue; missing targets at execution time are skipped by the
+existing exact-target executor.
 
 ## Execution boundary
 
@@ -45,7 +71,8 @@ cooldown (maximum 32 pending actions across the collection). A bounded
 512-ID cache keyed by provider, room and message identity limits replay. Editing, collection changes, shutdown and Studio Mode
 suppress dispatch. Queued work is invalidated on editing/collection changes.
 The native action endpoint rechecks the current collection and exact target
-and reads the visibility state back. Logs distinguish applied/refused and
+and reads the visibility state back for direct actions. Logs distinguish
+applied/refused and sequence admission/finish, and
 do not log the chat body or account ID. The cache is session/configuration
 scoped, not durable exactly-once delivery. This is not a generic workflow
 queue, external authorization service or reliable event-delivery protocol.
@@ -54,14 +81,14 @@ queue, external authorization service or reliable event-delivery protocol.
 
 Run `tests/native/run-chat-trigger.sh build_x86_64/timeline.so` on Linux OBS32.
 The test stages Timeline and a separate synthetic producer module in a
-disposable OBS home. It opens the actual Tools dialog, saves two real rules,
+disposable OBS home. It opens the actual Tools dialog, saves two direct rules and one sequence rule,
 publishes the Chatterino12 signal shape, observes actual libobs scene-item
-visibility, verifies independent cooldowns and both saved rules after
-restarting OBS, and loads a legacy v1 document in a third launch to verify
+visibility, verifies independent cooldowns, timed sequence cues and
+cancellation, rejects modified loop/name-target files, verifies all three
+saved rules after restarting OBS, and loads a legacy v1 document in a third launch to verify
 backward migration. This verifies
 the consumer, not an authenticated Twitch/Kick session or a shipping
 Chatterino12 producer. Other OBS versions and platforms are not qualified.
 
-Future work: additional event families, action
-selection beyond show/hide, broader role/permission policies, shared execution
+Future work: additional event families, more sequence cue types, broader role/permission policies, shared execution
 queues, history and the visual editor.
