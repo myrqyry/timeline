@@ -269,6 +269,7 @@ private:
 	double manualSnapIntervalMs = 500.0;
 	bool loadingTimeline = false;
 	bool configLoadFailed = false;
+	bool frontendExited = false;
 
 	// Hotkeys
 	obs_hotkey_id hotkeyIdPlayPause = OBS_INVALID_HOTKEY_ID;

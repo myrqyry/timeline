@@ -33,8 +33,10 @@ public:
     }
     ~RhythmTriggers() override{
         signal_handler_disconnect_global(obs_get_signal_handler(),signal,this);
-        obs_frontend_remove_event_callback(frontend,this);
-        obs_frontend_remove_save_callback(save,this);
+        if(!frontendExited_){
+            obs_frontend_remove_event_callback(frontend,this);
+            obs_frontend_remove_save_callback(save,this);
+        }
         if(dialog_)dialog_->reject();
         if(menu_)delete menu_.data();
     }
@@ -156,7 +158,10 @@ private:
         switch(event){
         case OBS_FRONTEND_EVENT_FINISHED_LOADING:case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED:
             self.ready_=true;break;
-        case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING:case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP:case OBS_FRONTEND_EVENT_EXIT:
+        case OBS_FRONTEND_EVENT_EXIT:
+            self.frontendExited_=true;
+            [[fallthrough]];
+        case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING:case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP:
             self.ready_=false;++self.generation_;self.gate_.reset();self.connection_="Waiting for telemetry from Rhythm Scene Director";
             if(self.dialog_)self.dialog_->reject();
             break;
@@ -173,6 +178,6 @@ private:
     QJsonObject rules_;
     RhythmGate gate_;
     quint64 generation_=0;
-    bool ready_=false,enabled_=false;
+    bool ready_=false,enabled_=false,frontendExited_=false;
 };
 }

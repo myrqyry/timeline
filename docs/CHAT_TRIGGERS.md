@@ -380,3 +380,21 @@ free in `vertical-canvas.so`'s unload path (not proof of the original
 corruption site). Both isolated reward launches exited cleanly with no
 reported OBS allocations leaked. The underlying production heap issue
 remains unresolved; no installed module has been changed.
+
+Timeline's exit handlers now respect OBS's frontend API lifetime. On
+`OBS_FRONTEND_EVENT_EXIT`, the dock stops playback, cancels nested work,
+commits an armed recording and saves synchronously; queued playback
+hotkeys cannot restart it. Trigger owners remain alive until unload,
+and skip frontend callback removal if they observed EXIT, because OBS
+retires its registry immediately afterward. Early destruction still
+unregisters callbacks normally. The transport heartbeat is stopped and
+its published snapshot invalidated at EXIT.
+
+The isolated reward regression formerly logged eight late frontend
+callback removals. A diagnostic interposer tracing calls without
+suppressing them confirmed the one remaining late event removal is from
+the OBS executable (offset 0x25a548 in this installed build), not Timeline
+or its probe. The Linux qualification guard now rejects any late save
+removal or more than one late event removal, retaining that known host
+warning in the log. This is a host-version-specific warning budget, not
+a general proof of callback ownership or memory safety.

@@ -197,8 +197,10 @@ TimelineDock::~TimelineDock()
 	isDragging = false;
 	rebuildScheduled = false;
 	save();
-	obs_frontend_remove_event_callback(frontendEventCallback, this);
-	obs_frontend_remove_save_callback(saveCallback, this);
+	if (!frontendExited) {
+		obs_frontend_remove_event_callback(frontendEventCallback, this);
+		obs_frontend_remove_save_callback(saveCallback, this);
+	}
 
 	obs_hotkey_unregister(hotkeyIdPlayPause);
 	obs_hotkey_unregister(hotkeyIdStop);
@@ -209,7 +211,7 @@ void TimelineDock::saveCallback(obs_data_t *save_data, bool saving, void *privat
 {
 	(void)save_data;
 	TimelineDock *dock = static_cast<TimelineDock *>(private_data);
-	if (saving) {
+	if (saving && !dock->frontendExited) {
 		QMetaObject::invokeMethod(dock, &TimelineDock::save, Qt::QueuedConnection);
 	}
 }
@@ -264,6 +266,8 @@ void TimelineDock::frontendEventCallback(enum obs_frontend_event event, void *pr
 		QMetaObject::invokeMethod(
 			dock,
 			[dock]() {
+				if (dock->frontendExited)
+					return;
 				dock->save();
 				obs_frontend_save();
 			},
@@ -279,14 +283,15 @@ void TimelineDock::frontendEventCallback(enum obs_frontend_event event, void *pr
 			Qt::QueuedConnection);
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
-		QMetaObject::invokeMethod(
-			dock,
-			[dock]() {
-				dock->save();
-				if (dock->executor)
-					dock->executor->cancelAll();
-			},
-			Qt::QueuedConnection);
+		// The frontend API is retired immediately after this callback returns.
+		// Stop synchronously; queued hotkeys must not restart playback.
+		dock->frontendExited = true;
+		dock->finishAutomationRecording();
+		dock->scheduler->stop();
+		if (dock->executor)
+			dock->executor->cancelAll();
+		dock->debounceSaveTimer->stop();
+		dock->save();
 		break;
 	default:
 		break;
@@ -295,6 +300,8 @@ void TimelineDock::frontendEventCallback(enum obs_frontend_event event, void *pr
 
 void TimelineDock::onRestartHotkey()
 {
+	if (frontendExited)
+		return;
 	finishAutomationRecording();
 	scheduler->restart();
 	recordAutomationButton->setEnabled(true);
@@ -1807,7 +1814,7 @@ void TimelineDock::onRecordAutomationClicked()
 
 bool TimelineDock::runRhythmTrigger(const QString &action)
 {
-    if (!scheduler || automationRecorder.active() || loadingTimeline || configLoadFailed || isDragging ||
+    if (frontendExited || !scheduler || automationRecorder.active() || loadingTimeline || configLoadFailed || isDragging ||
         draggingPlayhead || draggingEndMarker)
         return false;
     if (action == "start" && !scheduler->isPlaying()) {
@@ -1824,6 +1831,8 @@ bool TimelineDock::runRhythmTrigger(const QString &action)
 
 void TimelineDock::onPlayClicked()
 {
+	if (frontendExited)
+		return;
 	if (automationRecorder.active()) {
 		finishAutomationRecording();
 		return;
@@ -1863,6 +1872,8 @@ void TimelineDock::onPlayClicked()
 
 void TimelineDock::onStopClicked()
 {
+	if (frontendExited)
+		return;
 	finishAutomationRecording();
 	scheduler->restart();
 	recordAutomationButton->setEnabled(true);
@@ -3094,16 +3105,19 @@ void TimelineDock::updateMoonButtonIcon(QAbstractButton *btn, const char *inner,
 	const bool right = name == "timeline-zoom-in-btn" || name == "timeline-bpm-mode-btn";
 	QString rules = QString("QPushButton { border-radius: %1px;").arg(radius);
 	if (left)
-		rules += " border-top-right-radius: 0px; border-bottom-right-radius: 0px; margin-right: 0px; border-right: none;";
+		rules +=
+			" border-top-right-radius: 0px; border-bottom-right-radius: 0px; margin-right: 0px; border-right: none;";
 	if (right)
-		rules += " border-top-left-radius: 0px; border-bottom-left-radius: 0px; margin-left: 0px; border-left: none;";
+		rules +=
+			" border-top-left-radius: 0px; border-bottom-left-radius: 0px; margin-left: 0px; border-left: none;";
 	if (name == "timeline-zoom-out-btn" || name == "timeline-zoom-in-btn")
 		rules += " padding: 1px;";
 	else if (left || right || name == "timeline-snap-toggle" || name == "timeline-loop-toggle")
 		rules += " padding: 4px;";
 	rules += " }";
 	if (btn->isCheckable())
-		rules += " QPushButton:checked { background-color: palette(highlight); color: palette(highlighted-text); }";
+		rules +=
+			" QPushButton:checked { background-color: palette(highlight); color: palette(highlighted-text); }";
 	if (btn->styleSheet() != rules)
 		btn->setStyleSheet(rules);
 	if (label.isEmpty()) {

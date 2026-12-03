@@ -64,5 +64,5 @@ private:
 	QHash<int, qint64> lastDispatch_;
 	QSet<int> pending_;
 	quint64 generation_ = 0;
-	bool ready_ = false, loaded_ = false;
+	bool ready_ = false, loaded_ = false, frontendExited_ = false;
 };

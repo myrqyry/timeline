@@ -36,6 +36,7 @@ static mqr_musical_transport_v1 g_transport{};
 static bool g_nativeActionsFrontendLoaded = false;
 static bool g_nativeActionsReady = false;
 static bool g_nativeActionActive = false;
+static bool g_frontendExited = false;
 
 MODULE_EXPORT bool timeline_native_action_v1(const char *request, size_t requestSize, char *response,
                                             size_t responseCapacity)
@@ -120,6 +121,13 @@ static void macroStripFrontendEvent(enum obs_frontend_event event, void *private
 		g_nativeActionsReady = false;
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
+		g_frontendExited = true;
+		if (g_transportTimer)
+			g_transportTimer->stop();
+		{
+			std::lock_guard<std::mutex> lock(g_transportMutex);
+			g_transport = {};
+		}
 		g_nativeActionsFrontendLoaded = false;
 		g_nativeActionsReady = false;
 		break;
@@ -128,11 +136,12 @@ static void macroStripFrontendEvent(enum obs_frontend_event event, void *private
 	}
 	if (g_macroStripDock)
 		g_macroStripDock->onFrontendEvent(event);
-	if (event == OBS_FRONTEND_EVENT_EXIT) rhythmTriggers.reset();
+	// Keep callback owners alive until OBS finishes dispatching EXIT.
 }
 
 bool obs_module_load(void)
 {
+	g_frontendExited = false;
 	blog(LOG_INFO, "[Timeline] ╔══════════════════════════════════════╗");
 	blog(LOG_INFO, "[Timeline] ║  Timeline for OBS                    ║");
 	blog(LOG_INFO, "[Timeline] ╚══════════════════════════════════════╝");
@@ -208,10 +217,12 @@ void obs_module_unload(void)
 		g_transport = {};
 	}
 	if (g_macroStripEventCb) {
-		obs_frontend_remove_event_callback(g_macroStripEventCb, nullptr);
+		if (!g_frontendExited)
+			obs_frontend_remove_event_callback(g_macroStripEventCb, nullptr);
 		g_macroStripEventCb = nullptr;
 	}
-	obs_frontend_remove_save_callback(macroStripSaveCallback, nullptr);
+	if (!g_frontendExited)
+		obs_frontend_remove_save_callback(macroStripSaveCallback, nullptr);
 
 	if (g_macroStripDock) {
 		g_macroStripDock->saveNow();

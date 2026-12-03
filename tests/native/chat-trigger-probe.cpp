@@ -1864,8 +1864,11 @@ static void probe()
 		});
 	});
 }
+static bool frontendExited = false;
 static void frontend(enum obs_frontend_event e, void *)
 {
+	if (e == OBS_FRONTEND_EVENT_EXIT)
+		frontendExited = true;
 	if (e == OBS_FRONTEND_EVENT_FINISHED_LOADING)
 		QTimer::singleShot(1800, qApp,
 				   qEnvironmentVariableIsSet("TAIL_PROBE")              ? sequenceTailProbe
@@ -1887,5 +1890,6 @@ bool obs_module_load(void)
 }
 void obs_module_unload(void)
 {
-	obs_frontend_remove_event_callback(frontend, nullptr);
+	if (!frontendExited)
+		obs_frontend_remove_event_callback(frontend, nullptr);
 }

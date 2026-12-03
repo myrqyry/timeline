@@ -33,3 +33,12 @@ inventory timeline.so chat-trigger-probe.so 'unexpected module.so'
 expect_rejected "unexpected module with whitespace"
 printf 'info:   Loaded Modules:\ninfo:     timeline.so\ninfo:     chat-trigger-probe.so\n' >"$root/inventory.log"
 expect_rejected "truncated inventory"
+inventory timeline.so chat-trigger-probe.so image-source.so
+echo 'error: Tried to call obs_frontend_remove_event_callback with no callbacks!' >>"$root/inventory.log"
+automation_runtime_verify "$root/inventory.log"
+echo "PASS: known single host warning allowed"
+echo 'error: Tried to call obs_frontend_remove_event_callback with no callbacks!' >>"$root/inventory.log"
+expect_rejected "additional late event removal"
+inventory timeline.so chat-trigger-probe.so image-source.so
+echo 'error: Tried to call obs_frontend_remove_save_callback with no callbacks!' >>"$root/inventory.log"
+expect_rejected "late save removal"

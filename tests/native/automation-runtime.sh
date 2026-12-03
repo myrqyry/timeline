@@ -33,6 +33,16 @@ automation_runtime_setup() {
 automation_runtime_verify() {
   local log="$1" mod allowed found_timeline=0 found_probe=0
   [[ "${OBS_TEST_ALLOW_SYSTEM_PLUGINS:-}" != 1 ]] || return 0
+  # On OBS 32.2.0, one host-owned widget destructor calls remove_event
+  # after the frontend API is retired. A diagnostic backtrace confirmed
+  # its caller is obs itself. Do not hide the warning; guard against any
+  # extra event removals or any late save callback removal.
+  local late_events
+  late_events=$(grep -c 'Tried to call obs_frontend_remove_event_callback with no callbacks' "$log" || true)
+  if [[ "$late_events" -gt 1 ]] || grep -q 'Tried to call obs_frontend_remove_save_callback with no callbacks' "$log"; then
+    echo "Unexpected frontend callback cleanup after API teardown: $log" >&2
+    return 1
+  fi
   local loaded
   loaded=$(awk '
     /Loaded Modules:/{section=1;next}

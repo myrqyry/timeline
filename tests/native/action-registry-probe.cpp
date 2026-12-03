@@ -236,8 +236,11 @@ static void probe()
 		obs_source_release(source);
 	static_cast<QMainWindow *>(obs_frontend_get_main_window())->close();
 }
+static bool frontendExited = false;
 static void frontend(enum obs_frontend_event e, void *)
 {
+	if (e == OBS_FRONTEND_EVENT_EXIT)
+		frontendExited = true;
 	if (e == OBS_FRONTEND_EVENT_FINISHED_LOADING)
 		QTimer::singleShot(1800, qApp, probe);
 }
@@ -257,5 +260,6 @@ void obs_module_post_load(void)
 }
 void obs_module_unload(void)
 {
-	obs_frontend_remove_event_callback(frontend, nullptr);
+	if (!frontendExited)
+		obs_frontend_remove_event_callback(frontend, nullptr);
 }

@@ -479,3 +479,26 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   Production mixed-plugin corruption root cause remains unresolved.
   Preexisting frontend callback-removal warnings remain even in clean
   launches. No production runtime changes, installation or push.
+
+- Frontend exit lifecycle (2026-12-03): local OBS upstream inspection
+  (obs-ui-augment/build/upstream-inspect/OBSBasic.cpp:2042) confirms EXIT
+  precedes frontend API retirement. ChatTriggers, RhythmTriggers,
+  TimelineDock, module macro callback and automation native probes now
+  distinguish host exit from ordinary early destruction. Removed rhythm
+  owner destruction during callback dispatch; synchronous dock stop,
+  nested cancellation, recording commit and final save at EXIT; fence
+  queued playback hotkeys/collection save and invalidate transport.
+  RED actual isolated reward warning guard failed with eight late
+  callback-removal errors. Intermediate build reduced errors to one.
+  Diagnostic interposer forwarded every call and captured remaining
+  caller in OBS executable +0x25a548/+0x25a8a5 during widget destruction,
+  not Timeline/probe. Guard allows at most one late event warning and no
+  late save warning; warning remains visible. Guard tests 9/9, native
+  247/247 across 19 isolated OBS launches; strict CTest 3/3 including
+  Qt/libobs 149/149, 25 variable checks and rhythm.
+  Evidence /tmp/timeline-shutdown-{red,green,trace,ctest}.log,
+  /tmp/timeline-shutdown-final-*.log and .exit, trace root
+  /tmp/timeline-chat-trigger.EQW83b, final reward
+  /tmp/timeline-chat-trigger.IJRBjo. No claim of original vertical-canvas
+  heap corruption fix, no sanitizer qualification, active-playback
+  shutdown not separately stress-tested. No production install/push.

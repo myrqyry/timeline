@@ -381,8 +381,10 @@ ChatTriggers::~ChatTriggers()
 			obs_hotkey_unregister(slot.id);
 	sequences_.cancel();
 	signal_handler_disconnect_global(obs_get_signal_handler(), signal, this);
-	obs_frontend_remove_event_callback(frontend, this);
-	obs_frontend_remove_save_callback(save, this);
+	if (!frontendExited_) {
+		obs_frontend_remove_event_callback(frontend, this);
+		obs_frontend_remove_save_callback(save, this);
+	}
 	if (dialog_)
 		dialog_->reject();
 	if (menu_)
@@ -1591,6 +1593,8 @@ void ChatTriggers::frontend(enum obs_frontend_event event, void *ptr)
 		self.resumeInputs();
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
+		// OBS destroys the frontend callback registry immediately after EXIT.
+		self.frontendExited_ = true;
 		self.loaded_ = false;
 		[[fallthrough]];
 	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING:
