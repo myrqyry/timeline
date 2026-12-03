@@ -301,7 +301,7 @@ bool validFollowups(const QJsonValue &value)
 	const auto actions = value.toArray();
 	if (actions.isEmpty() || actions.size() > maxFollowups)
 		return false;
-	for (const auto &step : actions)
+	for (const QJsonValue step : actions)
 		if (!step.isObject() || step.toObject()["kind"] == "timeline" || !validAlternateAction(step.toObject()))
 			return false;
 	return true;
@@ -312,7 +312,7 @@ bool followupsAvailable(const QJsonObject &rule, const char *key)
 		return true;
 	if (!validFollowups(rule[key]))
 		return false;
-	for (const auto &step : rule[key].toArray())
+	for (const QJsonValue step : rule[key].toArray())
 		if (!actionAvailable(step.toObject()))
 			return false;
 	return true;
@@ -1368,7 +1368,7 @@ void ChatTriggers::receive(calldata_t *data)
 bool ChatTriggers::preflightChain(const QJsonArray &chain) const
 {
 	auto simulated = variables_;
-	for (const auto &entry : chain) {
+	for (const QJsonValue entry : chain) {
 		const auto step = entry.toObject();
 		if (step["kind"] == "counter"
 			    ? !simulated.update(step["name"].toString(), step["operation"].toString(), step["amount"])
@@ -1390,7 +1390,7 @@ void ChatTriggers::applyChain(const QJsonArray &chain, const QString &scope, qui
 		return;
 	bool changed = false;
 	int completed = 0;
-	for (const auto &entry : chain) {
+	for (const QJsonValue entry : chain) {
 		if (!sameScope())
 			break;
 		const auto step = entry.toObject();
@@ -1460,7 +1460,7 @@ void ChatTriggers::dispatch(int index, const QJsonObject &rule)
 				if (!condition())
 					return;
 				QJsonArray chain{action};
-				for (const auto &step : followups)
+				for (const QJsonValue step : followups)
 					chain.append(step);
 				applyChain(chain, current, generation);
 				return;
@@ -1539,7 +1539,7 @@ void ChatTriggers::save(obs_data_t *data, bool saving, void *ptr)
 			const auto rules = obj["rules"].toArray();
 			bool valid = rules.size() <= maxRules;
 			QSet<QString> keys;
-			for (const auto &entry : rules) {
+			for (const QJsonValue entry : rules) {
 				const auto rule = entry.toObject();
 				const auto key = matchKey(rule);
 				if (!validRule(rule) || keys.contains(key)) {

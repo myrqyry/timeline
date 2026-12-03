@@ -238,7 +238,7 @@ bool HeadlessTimeline::readAutomationFile(const QString &filePath, QJsonDocument
 		return false;
 	QSet<QString> ids;
 	int rampCount = 0;
-	for (const auto &entry : events) {
+	for (const QJsonValue entry : events) {
 		const auto cue = entry.toObject();
 		const auto id = cue["id"].toString();
 		const double time = cue["time"].toDouble(-1);

@@ -38,7 +38,7 @@ public:
 		if (condition.size() != 2 || (condition["mode"] != "all" && condition["mode"] != "any") ||
 		    terms.size() < 2 || terms.size() > maxTerms)
 			return false;
-		for (const auto &term : terms)
+		for (const QJsonValue term : terms)
 			if (!term.isObject() || !validComparison(term.toObject()))
 				return false;
 		return true;
@@ -50,7 +50,7 @@ public:
 		if (condition.contains("terms")) {
 			const bool all = condition["mode"] == "all";
 			bool result = all;
-			for (const auto &term : condition["terms"].toArray()) {
+			for (const QJsonValue term : condition["terms"].toArray()) {
 				const auto value = evaluate(term.toObject());
 				// Deliberately fail closed even if another term determines the result.
 				if (!value.has_value())
