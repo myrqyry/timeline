@@ -177,3 +177,19 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   supported but not independently qualified through sequence playback.
   No production install or push. Next: bounded ramp support and explicit
   conditional/queue semantics; no full Streamer.bot parity claim.
+
+- Numeric ramps in unattended sequences (2026-12-03): existing Timeline
+  scheduler samples eased ramps; unattended playback validates both endpoints
+  against the live schema and permanently suppresses a ramp cue after a
+  validation or write failure. Bounded to eight ramps per document. RED
+  native probe refused ramp sequences; GREEN 47/47 native chat/sequence
+  checks over three isolated OBS launches, including actual position and
+  logarithmic mixer interpolation, endpoint and cancellation readback,
+  attached-filter contrast and disable cues, invalid ramp range refusal.
+  Native action registry 48/48, strict Qt/libobs 149/149 plus rhythm-trigger.
+  Evidence /tmp/timeline-ramp-{red,final,ctest,action}.log and
+  /tmp/timeline-chat-trigger.z0h3sc. Live schema changes during an active
+  ramp not independently induced in the probe; other easing functions and
+  parameter types rely on existing interpolation coverage. No production
+  install or push; synthetic provider only. Next: shared action queues,
+  variables and condition semantics.

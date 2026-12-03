@@ -16,6 +16,7 @@
 #include <QFile>
 #include <QDir>
 #include <QJsonArray>
+#include <obs-audio-controls.h>
 
 OBS_DECLARE_MODULE()
 static void check(const char *name, bool pass)
@@ -262,6 +263,59 @@ static void probe()
 						    {"type", 14},
 						    {"data", width},
 						    {"color", "#ffffff"}});
+			auto *filter = obs_source_create_private("color_filter_v2", "Sequence filter", nullptr);
+			auto *media = obs_source_create("ffmpeg_source", "Sequence audio", nullptr, nullptr);
+			check("ramp_fixtures", filter && media);
+			if (!filter || !media) {
+				if (filter)
+					obs_source_release(filter);
+				if (media)
+					obs_source_release(media);
+				main->close();
+				return;
+			}
+			obs_source_filter_add(source, filter);
+			obs_scene_add(scene, media);
+			auto addParameter = [&](const QString &id, const QString &sourceId, const QString &filterId,
+						const QString &domain, const QString &key, double start, double end,
+						bool ramp) {
+				QJsonObject binding{{"version", ramp ? 2 : 1},
+						    {"sourceUuid", sourceId},
+						    {"filterUuid", filterId},
+						    {"domain", domain},
+						    {"key", key},
+						    {"type", "float"},
+						    {"value", start}};
+				QJsonObject cue{{"id", id}, {"time", 0}, {"type", 14}, {"color", "#ffffff"}};
+				if (ramp) {
+					binding["endValue"] = end;
+					binding["easing"] = "linear";
+					cue["hasDuration"] = true;
+					cue["duration"] = 800;
+				}
+				cue["data"] = QString::fromUtf8(QJsonDocument(binding).toJson(QJsonDocument::Compact));
+				extended.append(cue);
+			};
+			addParameter("position-ramp", otherTarget, "", "transform", "position-x", 0, 400, true);
+			addParameter("volume-ramp", QString::fromUtf8(obs_source_get_uuid(media)), "", "mixer",
+				     "timeline:mixer:volume", 10, 80, true);
+			addParameter("contrast", QString::fromUtf8(obs_source_get_uuid(source)),
+				     QString::fromUtf8(obs_source_get_uuid(filter)), "", "contrast", 0.25, 0, false);
+			extended.append(
+				QJsonObject{{"id", "filter-off"},
+					    {"time", 800},
+					    {"type", 7},
+					    {"data", QString("filter:v1:%1:%2")
+							     .arg(QString::fromUtf8(obs_source_get_uuid(source)),
+								  QString::fromUtf8(obs_source_get_uuid(filter)))},
+					    {"color", "#ffffff"}});
+			auto faderPosition = [media] {
+				auto *fader = obs_fader_create(OBS_FADER_LOG);
+				obs_fader_set_mul(fader, obs_source_get_volume(media));
+				const double result = obs_fader_get_deflection(fader) * 100;
+				obs_fader_destroy(fader);
+				return result;
+			};
 			QFile extendedFile(path);
 			check("parameter_fixture",
 			      extendedFile.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
@@ -278,6 +332,12 @@ static void probe()
 				obs_sceneitem_get_info2(item, &first);
 				obs_sceneitem_get_info2(other, &second);
 				check("sequence_rotation", first.rot == 90 && second.rot == 0);
+				check("ramp_midpoint", second.pos.x > 0 && second.pos.x < 400);
+				check("mixer_midpoint", faderPosition() > 10 && faderPosition() < 80);
+				auto *filterSettings = obs_source_get_settings(filter);
+				check("filter_point",
+				      qAbs(obs_data_get_double(filterSettings, "contrast") - 0.25) < 0.0001);
+				obs_data_release(filterSettings);
 				auto *settings = obs_source_get_settings(source);
 				check("sequence_width", obs_data_get_int(settings, "width") == 640);
 				obs_data_release(settings);
@@ -286,6 +346,11 @@ static void probe()
 					      !obs_sceneitem_visible(item) && !obs_sceneitem_visible(other));
 					obs_sceneitem_set_visible(item, true);
 					obs_sceneitem_set_visible(other, true);
+					obs_transform_info completed{};
+					obs_sceneitem_get_info2(other, &completed);
+					check("ramp_endpoint", qAbs(completed.pos.x - 400) < 0.01);
+					check("mixer_endpoint", qAbs(faderPosition() - 80) < 0.02);
+					check("filter_disabled", !obs_source_enabled(filter));
 					emitChat("sequence-cancel", "room", "123", "live", "!sequence");
 					QTimer::singleShot(250, main, [=] {
 						QTimer::singleShot(100, main, [] {
@@ -294,7 +359,18 @@ static void probe()
 								dialog->reject();
 						});
 						menu->trigger();
+						obs_transform_info stopped{};
+						obs_sceneitem_get_info2(other, &stopped);
+						const double stoppedFader = faderPosition();
 						QTimer::singleShot(900, main, [=] {
+							obs_transform_info after{};
+							obs_sceneitem_get_info2(other, &after);
+							check("ramp_cancelled", stopped.pos.x > 0 &&
+											stopped.pos.x < 400 &&
+											stopped.pos.x == after.pos.x);
+							check("mixer_cancelled",
+							      stoppedFader > 10 && stoppedFader < 80 &&
+								      qAbs(faderPosition() - stoppedFader) < 0.001);
 							check("sequence_cancelled",
 							      !obs_sceneitem_visible(item) &&
 								      obs_sceneitem_visible(other));
@@ -383,16 +459,29 @@ static void probe()
 										      obs_sceneitem_visible(item) &&
 											      obs_sceneitem_visible(
 												      other));
-										QFile restore(path);
-										check("restore_fixture",
-										      restore.open(
+										auto badRamp = extended;
+										auto rampCue = badRamp.at(4).toObject();
+										auto rampData =
+											QJsonDocument::fromJson(
+												rampCue["data"]
+													.toString()
+													.toUtf8())
+												.object();
+										rampData["endValue"] = 99999;
+										rampCue["data"] = QString::fromUtf8(
+											QJsonDocument(rampData).toJson(
+												QJsonDocument::Compact));
+										badRamp.replace(4, rampCue);
+										QFile badRampFile(path);
+										check("ramp_range_fixture",
+										      badRampFile.open(
 											      QIODevice::WriteOnly |
 											      QIODevice::Truncate) &&
-											      restore.write(
+											      badRampFile.write(
 												      QJsonDocument(
 													      QJsonObject{
 														      {"events",
-														       extended},
+														       badRamp},
 														      {"settings",
 														       QJsonObject{
 															       {"loop",
@@ -401,11 +490,42 @@ static void probe()
 																1.1}}}})
 													      .toJson()) >
 												      0);
-										restore.close();
-										obs_frontend_save();
-										obs_scene_release(scene);
-										obs_source_release(source);
-										main->close();
+										badRampFile.close();
+										emitChat("ramp-range-refused", "room",
+											 "123", "live", "!sequence");
+										QTimer::singleShot(1300, main, [=] {
+											check("ramp_range_refused",
+											      obs_sceneitem_visible(
+												      item) &&
+												      obs_sceneitem_visible(
+													      other));
+											QFile restore(path);
+											check("restore_fixture",
+											      restore.open(
+												      QIODevice::WriteOnly |
+												      QIODevice::
+													      Truncate) &&
+												      restore.write(
+													      QJsonDocument(
+														      QJsonObject{
+															      {"events",
+															       extended},
+															      {"settings",
+															       QJsonObject{
+																       {"loop",
+																	false},
+																       {"endTime",
+																	1.1}}}})
+														      .toJson()) >
+													      0);
+											restore.close();
+											obs_frontend_save();
+											obs_source_release(filter);
+											obs_source_release(media);
+											obs_scene_release(scene);
+											obs_source_release(source);
+											main->close();
+										});
 									});
 								});
 							});

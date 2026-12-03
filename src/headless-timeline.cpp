@@ -16,7 +16,7 @@ bool canonicalUuid(const QString &id)
 	return !QUuid(id).isNull() && QUuid(id).toString(QUuid::WithoutBraces) == id;
 }
 
-bool validAutomationValue(const MacroParameter::DefinedValue &value)
+bool validAutomationValue(const MacroParameter::DefinedValue &value, std::optional<double> end = {})
 {
 	const auto &binding = value.binding;
 	if (binding.key.size() > 256 || binding.key.contains(QChar::Null) || binding.sourceUuid.contains(QChar::Null))
@@ -38,7 +38,8 @@ bool validAutomationValue(const MacroParameter::DefinedValue &value)
 	if (binding.type == MacroParameterType::Text)
 		return value.value.toString().toUtf8().size() <= 512 && !value.value.toString().contains(QChar::Null);
 	const double number = value.value.toDouble();
-	return std::isfinite(number) && number >= spec->min && number <= spec->max;
+	return std::isfinite(number) && number >= spec->min && number <= spec->max &&
+	       (!end || (std::isfinite(*end) && *end >= spec->min && *end <= spec->max));
 }
 } // namespace
 HeadlessTimeline::HeadlessTimeline(QObject *parent) : QObject(parent)
@@ -51,6 +52,11 @@ HeadlessTimeline::HeadlessTimeline(QObject *parent) : QObject(parent)
 	// Connect scheduler to executor
 	connect(scheduler, &TimelineScheduler::eventStarted, this, [this](const TimelineEvent &evt) {
 		if (automation && evt.type == TimelineEventType::SetParameterValue) {
+			if (evt.hasDuration) {
+				// The scheduler owns the ramp clock and emits progress even
+				// when a late tick spans the whole cue.
+				return;
+			}
 			if (const auto value = MacroParameter::decodeValue(evt.data.toString());
 			    value && validAutomationValue(*value)) {
 				executor->executeEventStart(evt);
@@ -62,7 +68,27 @@ HeadlessTimeline::HeadlessTimeline(QObject *parent) : QObject(parent)
 		executor->executeEventStart(evt);
 	});
 	connect(scheduler, &TimelineScheduler::eventEnded, executor, &ObsExecutor::executeEventEnd);
-	connect(scheduler, &TimelineScheduler::parameterProgress, executor, &ObsExecutor::executeParameterProgress);
+	connect(scheduler, &TimelineScheduler::parameterProgress, this,
+		[this](const TimelineEvent &evt, double progress) {
+			if (!automation) {
+				executor->executeParameterProgress(evt, progress);
+				return;
+			}
+			if (refusedRamps.contains(evt.id))
+				return;
+			const auto ramp = MacroParameter::decodeRamp(evt.data.toString());
+			if (!ramp || !validAutomationValue(ramp->start, ramp->end)) {
+				refusedRamps.insert(evt.id);
+				blog(LOG_WARNING,
+				     "[Timeline] Automation ramp stopped: live schema unavailable or changed");
+				return;
+			}
+			if (!MacroParameter::write(ramp->start.binding, MacroParameter::rampValue(*ramp, progress),
+						   progress > 0.0 && progress < 1.0)) {
+				refusedRamps.insert(evt.id);
+				blog(LOG_WARNING, "[Timeline] Automation ramp stopped: write refused");
+			}
+		});
 
 	// Connect scheduler finished to our finished signal
 	connect(scheduler, &TimelineScheduler::finished, this, &HeadlessTimeline::finished);
@@ -123,6 +149,7 @@ bool HeadlessTimeline::readAutomationFile(const QString &filePath, QJsonDocument
 	if (events.isEmpty() || events.size() > 128)
 		return false;
 	QSet<QString> ids;
+	int rampCount = 0;
 	for (const auto &entry : events) {
 		const auto cue = entry.toObject();
 		const auto id = cue["id"].toString();
@@ -143,9 +170,15 @@ bool HeadlessTimeline::readAutomationFile(const QString &filePath, QJsonDocument
 			if (!filter)
 				return false;
 		} else if (type == TimelineEventType::SetParameterValue) {
-			const auto value = MacroParameter::decodeValue(target);
-			if (!value || cue["hasDuration"].toBool() || !validAutomationValue(*value))
-				return false;
+			if (cue["hasDuration"].toBool()) {
+				const auto ramp = MacroParameter::decodeRamp(target);
+				if (++rampCount > 8 || !ramp || !validAutomationValue(ramp->start, ramp->end))
+					return false;
+			} else {
+				const auto value = MacroParameter::decodeValue(target);
+				if (!value || !validAutomationValue(*value))
+					return false;
+			}
 		} else {
 			return false;
 		}
@@ -178,6 +211,7 @@ bool HeadlessTimeline::loadDocument(const QJsonDocument &doc, const QString &fil
 		return false;
 	}
 	stop();
+	refusedRamps.clear();
 	scheduler->restart();
 	currentPath = filePath;
 	scheduler->setLooping(settings.loop);

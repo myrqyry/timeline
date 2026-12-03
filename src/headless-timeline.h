@@ -3,6 +3,7 @@
 #include <QObject>
 #include <QStringList>
 #include <QJsonDocument>
+#include <QSet>
 #include "timeline-model.h"
 #include "timeline-scheduler.h"
 
@@ -49,6 +50,7 @@ signals:
 private:
 	bool loadDocument(const QJsonDocument &doc, const QString &filePath);
 	bool automation = false;
+	QSet<QString> refusedRamps;
 	QString currentPath;
 	TimelineModel *model;
 	TimelineScheduler *scheduler;

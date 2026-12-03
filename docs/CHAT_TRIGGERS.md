@@ -44,10 +44,12 @@ Set Parameter Value cues are accepted. Visibility/filter duration endings
 must be valid and within the timeline. Parameter cues use the existing typed
 MacroParameter binding and live schema, including transform, mixer and
 supported scalar/text source or attached-filter properties. Values must be
-within the live range; text is bounded to 512 UTF-8 bytes. Point cues only:
-parameter ramps remain unavailable for unattended playback. The parameter
-schema is checked again at cue execution; unavailable or out-of-range
-values are skipped rather than deliberately clamped. Legacy name-based targets, nested timelines, media,
+within the live range; text is bounded to 512 UTF-8 bytes. Up to eight numeric ramps per document
+are allowed, using the existing interpolation and easing settings. Both
+endpoints must fit the live schema at admission and throughout the ramp.
+A refused ramp stops writing for the rest of its cue; other cues continue.
+Point cues are checked again at execution. Out-of-range values are rejected
+rather than deliberately clamped. Cancellation leaves the last applied value. Legacy name-based targets, nested timelines, media,
 hotkeys and arbitrary actions are refused. The document is validated at
 configuration and again at each start; edits to the local file take effect
 on the next invocation if still valid. The exact validated snapshot is played

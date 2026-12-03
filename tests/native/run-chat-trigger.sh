@@ -18,7 +18,7 @@ set -e
 echo "OBS_EXIT=$rc"
 grep CHATTRIG "$root/obs.log" || true
 [[ "$rc" == 0 ]]
-[[ $(grep -c 'CHATTRIG .*=[1]$' "$root/obs.log") == 29 ]]
+[[ $(grep -c 'CHATTRIG .*=[1]$' "$root/obs.log") == 40 ]]
 ! grep -q 'CHATTRIG .*=[0]$' "$root/obs.log"
 
 # Verify the exact saved binding is loaded by a second actual OBS process.
