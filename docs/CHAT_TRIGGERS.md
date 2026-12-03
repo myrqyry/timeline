@@ -1,7 +1,7 @@
 # Native automation triggers
 
 Timeline can consume Chatterino12's versioned native chat event signal inside OBS
-without Streamer.bot, a separate bot process, or a network listener. Supports up to 32 configurable rules per scene collection, using chat commands, native hotkeys, interval timers or channel reward redemptions. Actions include explicit show/hide, saved Timeline sequences and integer variable updates. New rules are disabled by default.
+without Streamer.bot, a separate bot process, or a network listener. Supports up to 32 configurable rules per scene collection, using chat commands, native hotkeys, interval timers, channel reward redemptions or OBS lifecycle events. Actions include explicit show/hide, saved Timeline sequences and integer variable updates. New rules are disabled by default.
 
 ## Setup
 
@@ -62,7 +62,7 @@ using a monotonic clock; expired requests are pruned on admission/drain.
 A queued request is not a guarantee of execution: the configured file is
 read and validated when its turn begins, and invalid or stale requests are
 skipped. Requests are scoped to the current collection, not persisted
-across restarts. Chat, hotkeys, timers and reward rules share this queue. The ordinary
+across restarts. Chat, hotkeys, timers, reward rules and OBS lifecycle rules share this queue. The ordinary
 single visibility actions retain their independent rule behavior. Opening
 the trigger editor, switching collection, entering Studio Mode or shutting
 down stops active sequence playback and clears waiting requests. Cancellation does not undo already
@@ -141,6 +141,28 @@ exact-ID matching, duplicate/stale/malformed/canceled refusal, automatic
 reward refusal and restart persistence. Authenticated provider delivery
 and reward-triggered sequences/variable updates are not independently
 qualified by that probe.
+
+## OBS lifecycle events
+
+Choose **OBS lifecycle event** as Trigger and select Streaming started/stopped,
+Recording started/stopped, or Replay buffer started/stopped. Each of the six
+event types can have one rule per scene collection. These use completed native
+OBS frontend notifications, not start/stop requests or polled state. They
+dispatch through the same deferred, generation-fenced rule execution path
+as other inputs, including conditions, variables and the sequence FIFO.
+
+There is no initial state replay when a rule is enabled, loaded or resumed.
+Notifications during editing, collection invalidation, before frontend readiness,
+after exit invalidation or in Studio Mode are suppressed, not caught up later. Existing per-rule cooldowns apply.
+The supported actions do not start or stop outputs, which avoids direct
+output lifecycle feedback loops in this initial implementation. Version 7
+rules may cause older plugin versions to refuse the containing rule document.
+
+Run `tests/native/run-lifecycle-trigger.sh build_x86_64/timeline.so` for
+isolated OBS tests using actual local recordings and scene-item mutations,
+restart persistence and editing suspension. Streaming and replay-buffer
+notifications use the same native mapping but have not been independently
+qualified by this probe; it never starts a network stream.
 
 ## Persistent variables and conditions
 

@@ -287,3 +287,20 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   sequences/variables, and burst handling beyond existing bounded cooldown
   not independently qualified. No reward creation or fulfillment API,
   production install or push.
+
+- Native OBS lifecycle automation (2026-12-03): version 7 collection-local
+  rules for completed stream/recording/replay-buffer start and stop
+  notifications. Exact event selector, one rule per event, GUI-thread
+  deferred shared dispatch, existing cooldowns/conditions/variables/FIFO,
+  no synthetic initial-state replay. RED old module lacked editor and
+  actions even though actual local recordings succeeded. GREEN 16/16
+  lifecycle checks across two isolated OBS launches; real recording
+  start/stop mutations, persistence, suppression during editing, no
+  catch-up; three nonempty MKV files verified. Full regressions: 70/70
+  chat/hotkey, 10/10 timer, 10/10 reward, 48/48 native action API,
+  149/149 strict Qt/libobs, rhythm-trigger and variable tests.
+  Evidence /tmp/timeline-lifecycle-{red,final,ctest,chat,action,timer,reward,regression-status}.log
+  and /tmp/timeline-chat-trigger.qOyf10. Streaming/replay events mapped
+  but not independently exercised; no network stream started. Lifecycle
+  sequence/counter paths, collection/Studio Mode transitions and output
+  shutdown event order not separately qualified. No install/push.

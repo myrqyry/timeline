@@ -212,6 +212,116 @@ static void rewardProbe()
 		finish();
 	});
 }
+static void lifecycleProbe()
+{
+	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	const bool restart = qEnvironmentVariableIsSet("LIFECYCLE_RESTART");
+	auto *source = restart ? obs_get_source_by_name("Lifecycle probe source")
+			       : obs_source_create("color_source_v3", "Lifecycle probe source", nullptr, nullptr);
+	auto *sceneSource = restart ? obs_get_source_by_name("Lifecycle probe scene") : nullptr;
+	auto *scene = restart ? (sceneSource ? obs_scene_from_source(sceneSource) : nullptr)
+			      : obs_scene_create("Lifecycle probe scene");
+	auto *item = scene && source
+			     ? (restart ? obs_scene_find_sceneitem_by_id(scene, 1) : obs_scene_add(scene, source))
+			     : nullptr;
+	auto *other = scene && source
+			      ? (restart ? obs_scene_find_sceneitem_by_id(scene, 2) : obs_scene_add(scene, source))
+			      : nullptr;
+	check("lifecycle_fixture", item && other);
+	auto *menu = main->findChild<QAction *>("timeline-chat-triggers");
+	if (!item || !other || !menu) {
+		main->close();
+		return;
+	}
+	obs_sceneitem_set_visible(item, true);
+	obs_sceneitem_set_visible(other, true);
+	if (!restart) {
+		auto target = [=](obs_sceneitem_t *i) {
+			return QString("scene-item:v1:%1:%2:%3")
+				.arg(QString::fromUtf8(obs_source_get_uuid(obs_scene_get_source(scene))))
+				.arg(obs_sceneitem_get_id(i))
+				.arg(QString::fromUtf8(obs_source_get_uuid(source)));
+		};
+		QTimer::singleShot(100, main, [=] {
+			auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+			auto *trigger = dialog ? dialog->findChild<QComboBox *>("chat-trigger-source") : nullptr;
+			auto *event = dialog ? dialog->findChild<QComboBox *>("chat-trigger-lifecycle-event") : nullptr;
+			const bool found = trigger && event && trigger->findData("lifecycle") >= 0 &&
+					   event->findData("recording-started") >= 0 &&
+					   event->findData("recording-stopped") >= 0;
+			check("lifecycle_editor", found);
+			if (!found) {
+				if (dialog)
+					dialog->reject();
+				return;
+			}
+			auto configure = [&](const char *name, obs_sceneitem_t *i) {
+				trigger->setCurrentIndex(trigger->findData("lifecycle"));
+				event->setCurrentIndex(event->findData(name));
+				dialog->findChild<QCheckBox *>("chat-trigger-enabled")->setChecked(true);
+				auto *box = dialog->findChild<QComboBox *>("chat-trigger-target");
+				box->setCurrentIndex(box->findData(target(i)));
+			};
+			configure("recording-started", item);
+			dialog->findChild<QPushButton *>("chat-trigger-add")->click();
+			configure("recording-stopped", other);
+			dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+		});
+		menu->trigger();
+	}
+	check("lifecycle_no_initial_action", obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+	auto finish = [=] {
+		obs_frontend_save();
+		if (restart)
+			obs_source_release(sceneSource);
+		else
+			obs_scene_release(scene);
+		obs_source_release(source);
+		main->close();
+	};
+	// Record locally in the disposable OBS home; never start a network stream.
+	obs_frontend_recording_start();
+	QTimer::singleShot(3000, main, [=] {
+		check("recording_active", obs_frontend_recording_active());
+		check("recording_started_action", !obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+		obs_frontend_recording_stop();
+		QTimer::singleShot(3000, main, [=] {
+			check("recording_inactive", !obs_frontend_recording_active());
+			check("recording_stopped_action",
+			      !obs_sceneitem_visible(item) && !obs_sceneitem_visible(other));
+			if (!restart) {
+				obs_sceneitem_set_visible(item, true);
+				obs_sceneitem_set_visible(other, true);
+				QTimer::singleShot(100, main, [=] {
+					auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+					if (!dialog) {
+						check("lifecycle_edit_start", false);
+						return;
+					}
+					obs_frontend_recording_start();
+					QTimer::singleShot(2500, dialog, [=] {
+						check("lifecycle_edit_start", obs_frontend_recording_active() &&
+										      obs_sceneitem_visible(item) &&
+										      obs_sceneitem_visible(other));
+						obs_frontend_recording_stop();
+						QTimer::singleShot(2500, dialog, [=] {
+							check("lifecycle_edit_stop",
+							      !obs_frontend_recording_active() &&
+								      obs_sceneitem_visible(item) &&
+								      obs_sceneitem_visible(other));
+							dialog->reject();
+						});
+					});
+				});
+				menu->trigger();
+				QCoreApplication::processEvents();
+				check("lifecycle_no_catchup",
+				      obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+			}
+			finish();
+		});
+	});
+}
 static void timerProbe()
 {
 	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
@@ -996,9 +1106,10 @@ static void frontend(enum obs_frontend_event e, void *)
 {
 	if (e == OBS_FRONTEND_EVENT_FINISHED_LOADING)
 		QTimer::singleShot(1800, qApp,
-				   qEnvironmentVariableIsSet("REWARD_PROBE")  ? rewardProbe
-				   : qEnvironmentVariableIsSet("TIMER_PROBE") ? timerProbe
-									      : probe);
+				   qEnvironmentVariableIsSet("LIFECYCLE_PROBE") ? lifecycleProbe
+				   : qEnvironmentVariableIsSet("REWARD_PROBE")  ? rewardProbe
+				   : qEnvironmentVariableIsSet("TIMER_PROBE")   ? timerProbe
+										: probe);
 }
 bool obs_module_load(void)
 {

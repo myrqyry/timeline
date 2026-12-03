@@ -29,12 +29,34 @@ constexpr auto variablesKey = "timeline_automation_variables_v1";
 constexpr auto storageKey = "timeline_chat_trigger_v1";
 constexpr int maxRules = 32;
 constexpr auto eventName = "chatterino7_chat_event_v1";
+struct LifecycleEvent {
+	obs_frontend_event event;
+	const char *id;
+	const char *label;
+};
+constexpr LifecycleEvent lifecycleEvents[] = {
+	{OBS_FRONTEND_EVENT_STREAMING_STARTED, "streaming-started", "Streaming started"},
+	{OBS_FRONTEND_EVENT_STREAMING_STOPPED, "streaming-stopped", "Streaming stopped"},
+	{OBS_FRONTEND_EVENT_RECORDING_STARTED, "recording-started", "Recording started"},
+	{OBS_FRONTEND_EVENT_RECORDING_STOPPED, "recording-stopped", "Recording stopped"},
+	{OBS_FRONTEND_EVENT_REPLAY_BUFFER_STARTED, "replay-buffer-started", "Replay buffer started"},
+	{OBS_FRONTEND_EVENT_REPLAY_BUFFER_STOPPED, "replay-buffer-stopped", "Replay buffer stopped"},
+};
+bool validLifecycle(const QString &id)
+{
+	for (const auto &entry : lifecycleEvents)
+		if (id == entry.id)
+			return true;
+	return false;
+}
 QString matchKey(const QJsonObject &rule)
 {
 	if (rule["trigger"] == "hotkey")
 		return QString("hotkey:%1").arg(rule["slot"].toInt());
 	if (rule["trigger"] == "timer")
 		return "timer:" + rule["timerName"].toString();
+	if (rule["trigger"] == "lifecycle")
+		return "lifecycle:" + rule["event"].toString();
 	if (rule["trigger"] == "reward")
 		return "reward:" +
 		       QString::fromUtf8(QJsonDocument(QJsonArray{rule["platform"], rule["channel"], rule["rewardId"]})
@@ -123,6 +145,9 @@ bool ChatTriggers::validRule(const QJsonObject &rule)
 		    !channel.match(rule["channel"].toString()).hasMatch() ||
 		    !user.match(rule["rewardId"].toString()).hasMatch())
 			return false;
+	} else if (rule["trigger"] == "lifecycle") {
+		if (version != 7 || !validLifecycle(rule["event"].toString()))
+			return false;
 	} else if (rule.contains("trigger") || version >= 4 || (platform != "twitch" && platform != "kick") ||
 		   !channel.match(rule["channel"].toString()).hasMatch() ||
 		   !user.match(rule["user"].toString()).hasMatch() ||
@@ -130,21 +155,21 @@ bool ChatTriggers::validRule(const QJsonObject &rule)
 		return false;
 	}
 	if (rule.contains("condition") &&
-	    ((version != 3 && version != 4 && version != 5 && version != 6) || !rule["condition"].isObject() ||
-	     !AutomationVariables::validCondition(rule["condition"].toObject())))
+	    ((version != 3 && version != 4 && version != 5 && version != 6 && version != 7) ||
+	     !rule["condition"].isObject() || !AutomationVariables::validCondition(rule["condition"].toObject())))
 		return false;
-	if ((version == 3 || version == 4 || version == 5 || version == 6) && rule["kind"] == "counter")
+	if ((version == 3 || version == 4 || version == 5 || version == 6 || version == 7) && rule["kind"] == "counter")
 		return AutomationVariables::validName(rule["name"].toString()) &&
 		       (rule["operation"] == "set" || rule["operation"] == "add") &&
 		       AutomationVariables::validNumber(rule["amount"]);
-	if ((version == 2 || version == 3 || version == 4 || version == 5 || version == 6) &&
+	if ((version == 2 || version == 3 || version == 4 || version == 5 || version == 6 || version == 7) &&
 	    rule["kind"] == "timeline") {
 		const auto path = rule["path"].toString();
 		return path.size() <= 1024 && !path.contains(QChar::Null) && QFileInfo(path).isAbsolute() &&
 		       (!rule.contains("busy") || rule["busy"] == "drop" || rule["busy"] == "fifo");
 	}
-	return (version == 1 ||
-		((version == 3 || version == 4 || version == 5 || version == 6) && rule["kind"] == "visibility")) &&
+	return (version == 1 || ((version == 3 || version == 4 || version == 5 || version == 6 || version == 7) &&
+				 rule["kind"] == "visibility")) &&
 	       SceneItemTarget::isExplicit(target) && target.size() <= 256 && !target.contains(QChar::Null) &&
 	       rule["visible"].isBool();
 }
@@ -282,7 +307,13 @@ void ChatTriggers::open()
 	trigger->addItem("OBS hotkey", "hotkey");
 	trigger->addItem("Interval timer", "timer");
 	trigger->addItem("Channel reward redemption", "reward");
+	trigger->addItem("OBS lifecycle event", "lifecycle");
 	form->addRow("Trigger", trigger);
+	auto *lifecycle = new QComboBox;
+	lifecycle->setObjectName("chat-trigger-lifecycle-event");
+	for (const auto &entry : lifecycleEvents)
+		lifecycle->addItem(entry.label, entry.id);
+	form->addRow("OBS event", lifecycle);
 	auto *hotkeySlot = new QComboBox;
 	hotkeySlot->setObjectName("chat-trigger-hotkey-slot");
 	for (int i = 1; i <= int(hotkeys_.size()); ++i)
@@ -321,13 +352,15 @@ void ChatTriggers::open()
 		const bool hotkey = trigger->currentData() == "hotkey";
 		const bool timer = trigger->currentData() == "timer";
 		const bool reward = trigger->currentData() == "reward";
+		const bool native = trigger->currentData() == "lifecycle";
+		lifecycle->setEnabled(native);
 		hotkeySlot->setEnabled(hotkey);
 		timerName->setEnabled(timer);
 		seconds->setEnabled(timer);
-		platform->setEnabled(!hotkey && !timer);
-		channel->setEnabled(!hotkey && !timer);
-		user->setEnabled(!hotkey && !timer && !reward);
-		command->setEnabled(!hotkey && !timer && !reward);
+		platform->setEnabled(!hotkey && !timer && !native);
+		channel->setEnabled(!hotkey && !timer && !native);
+		user->setEnabled(!hotkey && !timer && !reward && !native);
+		command->setEnabled(!hotkey && !timer && !reward && !native);
 		rewardId->setEnabled(reward);
 	};
 	connect(trigger, &QComboBox::currentIndexChanged, &dialog, [&](int) { updateTrigger(); });
@@ -485,6 +518,14 @@ void ChatTriggers::open()
 			result.remove("user");
 			result.remove("command");
 		}
+		if (trigger->currentData() == "lifecycle") {
+			result["version"] = 7;
+			result["trigger"] = "lifecycle";
+			result["event"] = lifecycle->currentData().toString();
+			result["kind"] = kind->currentData().toString();
+			for (const auto *key : {"platform", "channel", "user", "command"})
+				result.remove(key);
+		}
 		return result;
 	};
 	auto load = [&]() {
@@ -492,6 +533,7 @@ void ChatTriggers::open()
 		enabled->setChecked(rule["enabled"].toBool());
 		trigger->setCurrentIndex(qMax(0, trigger->findData(rule["trigger"].toString())));
 		timerName->setText(rule["timerName"].toString());
+		lifecycle->setCurrentIndex(qMax(0, lifecycle->findData(rule["event"].toString())));
 		rewardId->setText(rule["rewardId"].toString());
 		seconds->setValue(rule["seconds"].toInt(60));
 		hotkeySlot->setCurrentIndex(qMax(0, hotkeySlot->findData(rule["slot"].toInt())));
@@ -527,7 +569,8 @@ void ChatTriggers::open()
 			const auto cmd = rule["trigger"] == "hotkey"   ? QString("Hotkey %1").arg(rule["slot"].toInt())
 					 : rule["trigger"] == "timer"  ? "Timer: " + rule["timerName"].toString()
 					 : rule["trigger"] == "reward" ? "Reward: " + rule["rewardId"].toString()
-								       : rule["command"].toString();
+					 : rule["trigger"] == "lifecycle" ? "OBS: " + rule["event"].toString()
+									  : rule["command"].toString();
 			selector->addItem(QString::number(i + 1) + ". " +
 					  (cmd.isEmpty() ? "New rule" : cmd + " — " + rule["channel"].toString()));
 		}
@@ -586,7 +629,7 @@ void ChatTriggers::open()
 				load();
 				QMessageBox::warning(
 					&dialog, "Invalid trigger",
-					"Each chat rule needs a valid channel, provider user ID and exact command; reward rules need an exact provider, channel and reward ID; hotkey rules need a unique slot; timers need a unique identifier and interval of 2–86400 seconds. Enabled targets must exist; sequence files must contain only bounded, exact visibility/filter/parameter cues with looping off. Variable names must be identifiers; conditions need a comparison and integer. Duplicate commands for the same identity are not allowed.");
+					"Each chat rule needs a valid channel, provider user ID and exact command; reward rules need an exact provider, channel and reward ID; lifecycle rules need a unique event; hotkey rules need a unique slot; timers need a unique identifier and interval of 2–86400 seconds. Enabled targets must exist; sequence files must contain only bounded, exact visibility/filter/parameter cues with looping off. Variable names must be identifiers; conditions need a comparison and integer. Duplicate commands for the same identity are not allowed.");
 				return;
 			}
 			keys.insert(key);
@@ -797,6 +840,24 @@ void ChatTriggers::save(obs_data_t *data, bool saving, void *ptr)
 void ChatTriggers::frontend(enum obs_frontend_event event, void *ptr)
 {
 	auto &self = *static_cast<ChatTriggers *>(ptr);
+	// Only completed lifecycle edges; startup/shutdown requests are not triggers.
+	// The GUI-thread dispatch applies the same readiness/generation checks as
+	// other producers, and never invokes the action inline.
+	if (guiThread() && self.ready_ && !self.dialog_ && !obs_frontend_preview_program_mode_active()) {
+		for (const auto &entry : lifecycleEvents) {
+			if (entry.event != event)
+				continue;
+			for (int i = 0; i < self.rules_.size(); ++i) {
+				const auto rule = self.rules_.at(i).toObject();
+				if (rule["enabled"].toBool() && rule["trigger"] == "lifecycle" &&
+				    rule["event"] == entry.id) {
+					self.dispatch(i, rule);
+					break;
+				}
+			}
+			return;
+		}
+	}
 	switch (event) {
 	case OBS_FRONTEND_EVENT_FINISHED_LOADING:
 		self.loaded_ = self.ready_ = true;
