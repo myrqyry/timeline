@@ -97,9 +97,24 @@ This strengthens the behavior of existing version 11 rules without
 changing their storage format. Other cues may still run after a failure;
 already applied writes are not rolled back. Control-state readback is
 not a guarantee of rendered frames, audible output, or future state.
+**If playback is incomplete** optionally defines up to three immediate
+visibility or integer-variable recovery actions, independently on either
+sequence branch. Only an admitted sequence reaching its natural end with
+one or more incomplete cue outcomes selects recovery instead of the
+success continuation. Cancellation, queue expiry, busy refusal, invalid
+file/target preflight and failed conditions do not run recovery. A failed
+success follow-up is also not a sequence failure. The chosen recovery
+chain is preflighted at execution and uses the existing generation and
+collection fences; the queue slot stays reserved until it returns.
+Recovery is not rollback, and successful earlier cues may remain applied.
+Version 12 rules wrap the previous format with outcomeVersion and
+onFailure and/or otherwiseFailure lists. Existing rules without recovery
+are unchanged; older builds refuse the new format.
+
 No arbitrary asynchronous action chains are provided. Run
 `tests/native/run-tail-trigger.sh build_x86_64/timeline.so` for the
-completion, cancellation, FIFO, stale target and restart probes.
+completion, cancellation, FIFO, stale target and restart probes. Set
+`RECOVERY_PROBE=1` for the additional configured recovery checks.
 
 Run `tests/native/run-chain-trigger.sh build_x86_64/timeline.so` for the
 editor, ordered visibility/counter effects, false-branch execution,
@@ -142,8 +157,8 @@ the trigger editor, switching collection, entering Studio Mode or shutting
 down stops active sequence playback and clears waiting requests. Cancellation does not undo already
 executed cues. Admission and natural playback end remain distinct from verified cue
 completion. Missing targets and refused or mismatched control-state writes
-are recorded as incomplete; the queue still drains, but completion
-follow-ups are suppressed.
+are recorded as incomplete; the queue still drains, but success
+follow-ups are suppressed and any configured recovery runs instead.
 
 ## Native OBS hotkeys
 

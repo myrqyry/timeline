@@ -39,7 +39,7 @@ void AutomationSequenceQueue::pruneExpired()
 
 AutomationSequenceQueue::Admission AutomationSequenceQueue::submit(const QString &path, const QString &scope,
 								   bool allowQueue, std::function<bool()> condition,
-								   std::function<void()> finished)
+								   std::function<void(bool)> finished)
 {
 	if (scope.isEmpty() || !canRun_(scope))
 		return Admission::Refused;
@@ -78,9 +78,10 @@ bool AutomationSequenceQueue::start(const Request &request)
 			blog(LOG_INFO, "[Timeline] Automation sequence playback finished");
 			const bool successful = player->automationSucceeded();
 			if (!successful)
-				blog(LOG_WARNING, "[Timeline] Automation sequence incomplete; continuation suppressed");
-			if (successful && request.finished && canRun_(request.scope))
-				request.finished();
+				blog(LOG_WARNING,
+				     "[Timeline] Automation sequence incomplete; success continuation suppressed");
+			if (request.finished && canRun_(request.scope))
+				request.finished(successful);
 			if (generation != generation_ || active_ != player)
 				return;
 			active_.clear();

@@ -16,6 +16,10 @@ for phase in initial restart; do
   [[ "$phase" != restart ]] || args+=(TAIL_RESTART=1)
   expected=15
   [[ "$phase" != restart ]] || expected=12
+  if [[ -n "${RECOVERY_PROBE:-}" ]]; then
+    args+=(RECOVERY_PROBE=1)
+    if [[ "$phase" == initial ]]; then expected=17; else expected=13; fi
+  fi
   set +e
   timeout 24s xvfb-run -a -s '-screen 0 1600x1000x24' env HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_CACHE_HOME="$home/.cache" XDG_DATA_HOME="$home/.local/share" LIBGL_ALWAYS_SOFTWARE=1 "${args[@]}" obs --multi --disable-shutdown-check --no-updater >"$root/$phase.log" 2>&1
   rc=$?

@@ -326,6 +326,7 @@ static void sequenceTailProbe()
 {
 	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
 	const bool restart = qEnvironmentVariableIsSet("TAIL_RESTART");
+	const bool recovery = qEnvironmentVariableIsSet("RECOVERY_PROBE");
 	auto *source = restart ? obs_get_source_by_name("Tail target")
 			       : obs_source_create("color_source_v3", "Tail target", nullptr, nullptr);
 	auto *sceneSource = restart ? obs_get_source_by_name("Tail scene") : nullptr;
@@ -405,6 +406,10 @@ static void sequenceTailProbe()
 					obs_sceneitem_remove(late);
 					QTimer::singleShot(1400, main, [=] {
 						check("tail_failed_cue_suppressed", obs_sceneitem_visible(other));
+						if (recovery)
+							check("recovery_failure_only",
+							      obs_sceneitem_visible(item) &&
+								      obs_sceneitem_visible(other));
 						QFile restore(path);
 						check("tail_restore_document",
 						      restore.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
@@ -538,6 +543,20 @@ static void sequenceTailProbe()
 		count->setValue(1);
 		auto *t = dialog->findChild<QComboBox *>("automation-then-1-target");
 		t->setCurrentIndex(t->findData(target(other)));
+		if (recovery) {
+			auto *failureCount = dialog->findChild<QSpinBox *>("automation-failure-count");
+			check("recovery_editor", failureCount && failureCount->isVisible());
+			if (!failureCount) {
+				dialog->reject();
+				return;
+			}
+			failureCount->setValue(1);
+			auto *failureTarget = dialog->findChild<QComboBox *>("automation-failure-1-target");
+			failureTarget->setCurrentIndex(failureTarget->findData(target(item)));
+			auto *failureVisible = dialog->findChild<QComboBox *>("automation-failure-1-visible");
+			failureVisible->setCurrentIndex(failureVisible->findData(true));
+		}
+
 		dialog->findChild<QPushButton *>("chat-trigger-add")->click();
 		dialog->findChild<QCheckBox *>("chat-trigger-enabled")->setChecked(true);
 		dialog->findChild<QLineEdit *>("chat-trigger-channel")->setText("room");
@@ -574,6 +593,8 @@ static void sequenceTailProbe()
 				menu->trigger();
 				QTimer::singleShot(1400, main, [=] {
 					check("tail_cancelled", obs_sceneitem_visible(other));
+					if (recovery)
+						check("recovery_cancel_suppressed", !obs_sceneitem_visible(item));
 					obs_sceneitem_set_visible(item, true);
 					emitChat("tail-rerun", "room", "123", "live", "!tail");
 					QTimer::singleShot(400, main, [=] {

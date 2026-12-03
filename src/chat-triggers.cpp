@@ -396,6 +396,25 @@ bool ChatTriggers::validRule(const QJsonObject &rule)
 	const auto platform = rule["platform"].toString();
 	const auto target = rule["target"].toString();
 	const auto version = rule["version"].toInt(-1);
+	if (version == 12) {
+		const int prior = rule["outcomeVersion"].toInt(-1);
+		if (prior < 2 || prior > 11 || (!rule.contains("onFailure") && !rule.contains("otherwiseFailure")))
+			return false;
+		if (rule.contains("onFailure") && (rule["kind"] != "timeline" || !validFollowups(rule["onFailure"])))
+			return false;
+		if (rule.contains("otherwiseFailure") &&
+		    (!rule["otherwise"].isObject() || rule["otherwise"].toObject()["kind"] != "timeline" ||
+		     !validFollowups(rule["otherwiseFailure"])))
+			return false;
+		auto base = rule;
+		base["version"] = prior;
+		base.remove("outcomeVersion");
+		base.remove("onFailure");
+		base.remove("otherwiseFailure");
+		return validRule(base);
+	}
+	if (rule.contains("outcomeVersion") || rule.contains("onFailure") || rule.contains("otherwiseFailure"))
+		return false;
 	if (version == 10 || version == 11) {
 		const int previous = rule["previousVersion"].toInt(-1);
 		if (previous < 1 || previous > 9 || (!rule.contains("then") && !rule.contains("otherwiseThen")))
@@ -770,6 +789,9 @@ void ChatTriggers::open()
 	actionForm->addRow("Value", amount);
 	auto *thenEditor = new FollowupEditor("automation-then", target);
 	actionForm->addRow(thenEditor);
+	auto *failureEditor = new FollowupEditor("automation-failure", target);
+	failureEditor->setTitle("If playback is incomplete");
+	actionForm->addRow(failureEditor);
 	// Optional false branch uses the same action vocabulary and exact targets.
 	auto *alternate = new QGroupBox("If false");
 	alternate->setObjectName("automation-else-node");
@@ -820,6 +842,9 @@ void ChatTriggers::open()
 	elseForm->addRow("Value", elseAmount);
 	auto *elseThenEditor = new FollowupEditor("automation-else-then", target);
 	elseForm->addRow(elseThenEditor);
+	auto *elseFailureEditor = new FollowupEditor("automation-else-failure", target);
+	elseFailureEditor->setTitle("If playback is incomplete");
+	elseForm->addRow(elseFailureEditor);
 	auto updateElse = [&] {
 		const auto selected = elseKind->currentData().toString();
 		elseForm->setRowVisible(elseTarget, selected == "visibility");
@@ -830,6 +855,7 @@ void ChatTriggers::open()
 		elseForm->setRowVisible(elseOp, selected == "counter");
 		elseForm->setRowVisible(elseAmount, selected == "counter");
 		elseForm->setRowVisible(elseThenEditor, !selected.isEmpty());
+		elseForm->setRowVisible(elseFailureEditor, selected == "timeline");
 		elseThenEditor->setTitle(selected == "timeline" ? "After playback finishes" : "Then (in order)");
 	};
 	connect(elseKind, &QComboBox::currentIndexChanged, &dialog, [&](int) { updateElse(); });
@@ -925,6 +951,7 @@ void ChatTriggers::open()
 		actionForm->setRowVisible(amount, counter);
 		thenEditor->setTitle(timeline ? "After playback finishes" : "Then (in order)");
 		actionForm->setRowVisible(thenEditor, true);
+		actionForm->setRowVisible(failureEditor, timeline);
 	};
 	connect(kind, &QComboBox::currentIndexChanged, &dialog, [&](int) { updateKind(); });
 
@@ -1039,6 +1066,17 @@ void ChatTriggers::open()
 						    ? 11
 						    : 10;
 		}
+		const auto failure = failureEditor->actions();
+		const auto elseFailure = elseFailureEditor->actions();
+		if (result.value("kind") == "timeline" && !failure.isEmpty())
+			result["onFailure"] = failure;
+		if (result.contains("otherwise") && result.value("otherwise").toObject()["kind"] == "timeline" &&
+		    !elseFailure.isEmpty())
+			result["otherwiseFailure"] = elseFailure;
+		if (result.contains("onFailure") || result.contains("otherwiseFailure")) {
+			result["outcomeVersion"] = result["version"].toInt();
+			result["version"] = 12;
+		}
 		return result;
 	};
 	auto load = [&]() {
@@ -1095,6 +1133,8 @@ void ChatTriggers::open()
 		elseAmount->setValue(other["amount"].toInt());
 		thenEditor->load(rule["then"].toArray());
 		elseThenEditor->load(rule["otherwiseThen"].toArray());
+		failureEditor->load(rule["onFailure"].toArray());
+		elseFailureEditor->load(rule["otherwiseFailure"].toArray());
 		updateElse();
 		updateCondition();
 		updateKind();
@@ -1129,6 +1169,8 @@ void ChatTriggers::open()
 				title += " · If/else";
 			if (rule.contains("then") || rule.contains("otherwiseThen"))
 				title += " · Multi-action";
+			if (rule.contains("onFailure") || rule.contains("otherwiseFailure"))
+				title += " · Recovery";
 			if (!rule["enabled"].toBool())
 				title += " (disabled)";
 		}
@@ -1183,6 +1225,8 @@ void ChatTriggers::open()
 	connect(termCount, &QSpinBox::valueChanged, &dialog, [&](int) { updateLabel(); });
 	connect(thenEditor->count, &QSpinBox::valueChanged, &dialog, [&](int) { updateLabel(); });
 	connect(elseThenEditor->count, &QSpinBox::valueChanged, &dialog, [&](int) { updateLabel(); });
+	connect(failureEditor->count, &QSpinBox::valueChanged, &dialog, [&](int) { updateLabel(); });
+	connect(elseFailureEditor->count, &QSpinBox::valueChanged, &dialog, [&](int) { updateLabel(); });
 	connect(mode, &QComboBox::currentIndexChanged, &dialog, [&](int) { updateLabel(); });
 	connect(target, &QComboBox::currentTextChanged, target, &QWidget::setToolTip);
 	target->setToolTip(target->currentText());
@@ -1203,7 +1247,8 @@ void ChatTriggers::open()
 				!rule["enabled"].toBool() ||
 				(actionAvailable(rule) &&
 				 (!rule.contains("otherwise") || actionAvailable(rule["otherwise"].toObject())) &&
-				 followupsAvailable(rule, "then") && followupsAvailable(rule, "otherwiseThen"));
+				 followupsAvailable(rule, "then") && followupsAvailable(rule, "otherwiseThen") &&
+				 followupsAvailable(rule, "onFailure") && followupsAvailable(rule, "otherwiseFailure"));
 			if (!validRule(rule) || keys.contains(key) || !available) {
 				current = i;
 				refresh();
@@ -1429,15 +1474,17 @@ void ChatTriggers::dispatch(int index, const QJsonObject &rule)
 				return;
 			}
 			if (action["kind"] == "timeline") {
+				const auto failure = rule[expected ? "onFailure" : "otherwiseFailure"].toArray();
 				const auto admitted = sequences_.submit(
 					action["path"].toString(), current, action["busy"] == "fifo",
 					[this, condition, followups] {
 						return condition() &&
 						       (followups.isEmpty() || preflightChain(followups));
 					},
-					[this, followups, current, generation] {
-						if (!followups.isEmpty())
-							applyChain(followups, current, generation);
+					[this, followups, failure, current, generation](bool successful) {
+						const auto &next = successful ? followups : failure;
+						if (!next.isEmpty())
+							applyChain(next, current, generation);
 					});
 				using Admission = AutomationSequenceQueue::Admission;
 				blog(admitted == Admission::Refused ? LOG_WARNING : LOG_INFO,

@@ -19,7 +19,7 @@ public:
 	~AutomationSequenceQueue() override;
 
 	Admission submit(const QString &path, const QString &scope, bool allowQueue,
-			 std::function<bool()> condition = {}, std::function<void()> finished = {});
+			 std::function<bool()> condition = {}, std::function<void(bool)> finished = {});
 	void cancel();
 
 private:
@@ -28,7 +28,7 @@ private:
 		QString scope;
 		qint64 expires;
 		std::function<bool()> condition;
-		std::function<void()> finished;
+		std::function<void(bool)> finished;
 	};
 	bool start(const Request &request);
 	void drain(quint64 generation);

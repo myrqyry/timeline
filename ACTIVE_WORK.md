@@ -432,3 +432,25 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   detached filter during playback and readback mismatch injection not
   independently probed. Added per-sample readback cost not benchmarked.
   No rollback, production install or push.
+
+- Sequence failure recovery (2026-12-03): optional up to three immediate
+  visibility/counter actions on incomplete natural playback, independently
+  for primary and alternate sequence branches. Version 12 wraps prior
+  schema with outcomeVersion; earlier rule formats unchanged. Queue passes
+  verified outcome while retaining slot and generation fencing. Only
+  natural-end cue failure selects recovery; admission refusal, expiry,
+  cancellation and failed success continuation do not. Recovery preflight
+  at use, no rollback. RED missing recovery editor on previous module.
+  GREEN 30/30 native recovery-mode checks, including normal success,
+  cancellation suppression, late cue removal selecting recovery instead
+  of success, persistence and prior FIFO checks. Normal legacy tail
+  mode 27/27. All other suites passed (70 chat/hotkey, 48 native actions,
+  10 timer, 10 reward on isolated retry, 16 lifecycle, 14 editor, 21 branch,
+  11 chain, 149 Qt/libobs, 25 variable checks and rhythm).
+  Parallel reward test assertions all passed but restart exit 134 with
+  double free/corruption after module unload; isolated retry exit 0 on
+  both launches. Cause unassigned, not evidence of a fixed shutdown bug.
+  Evidence /tmp/timeline-recovery-{red,green,final,ctest,reward-trigger,reward-retry}.log
+  and /tmp/timeline-recovery-*.exit. Alternate-branch and counter-specific
+  recovery share implementation, not independently probed; no general
+  async chaining, arbitrary failure routing or rollback. No install/push.
