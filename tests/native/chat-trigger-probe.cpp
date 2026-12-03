@@ -322,6 +322,195 @@ static void lifecycleProbe()
 		});
 	});
 }
+static void sequenceTailProbe()
+{
+	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	const bool restart = qEnvironmentVariableIsSet("TAIL_RESTART");
+	auto *source = restart ? obs_get_source_by_name("Tail target")
+			       : obs_source_create("color_source_v3", "Tail target", nullptr, nullptr);
+	auto *sceneSource = restart ? obs_get_source_by_name("Tail scene") : nullptr;
+	auto *scene = restart ? (sceneSource ? obs_scene_from_source(sceneSource) : nullptr)
+			      : obs_scene_create("Tail scene");
+	auto *item = scene && source
+			     ? (restart ? obs_scene_find_sceneitem_by_id(scene, 1) : obs_scene_add(scene, source))
+			     : nullptr;
+	auto *other = scene && source
+			      ? (restart ? obs_scene_find_sceneitem_by_id(scene, 2) : obs_scene_add(scene, source))
+			      : nullptr;
+	auto *menu = main->findChild<QAction *>("timeline-chat-triggers");
+	check("tail_fixture", item && other && menu);
+	if (!item || !other || !menu) {
+		main->close();
+		return;
+	}
+	auto target = [=](obs_sceneitem_t *i) {
+		return QString("scene-item:v1:%1:%2:%3")
+			.arg(QString::fromUtf8(obs_source_get_uuid(obs_scene_get_source(scene))))
+			.arg(obs_sceneitem_get_id(i))
+			.arg(QString::fromUtf8(obs_source_get_uuid(source)));
+	};
+	auto finish = [=] {
+		obs_frontend_save();
+		if (restart)
+			obs_source_release(sceneSource);
+		else
+			obs_scene_release(scene);
+		obs_source_release(source);
+		main->close();
+	};
+	obs_sceneitem_set_visible(item, true);
+	obs_sceneitem_set_visible(other, true);
+	if (restart) {
+		emitChat("tail-restart", "room", "123", "live", "!tail");
+		QTimer::singleShot(400, main, [=] {
+			check("tail_restart_wait", !obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+			QTimer::singleShot(1400, main, [=] {
+				check("tail_restart_complete",
+				      !obs_sceneitem_visible(item) && !obs_sceneitem_visible(other));
+				obs_sceneitem_set_visible(item, true);
+				obs_sceneitem_set_visible(other, true);
+				emitChat("tail-removed-midplay", "room", "123", "live", "!tail");
+				QTimer::singleShot(400, main, [=] {
+					check("tail_stale_started", !obs_sceneitem_visible(item));
+					obs_sceneitem_remove(other);
+					auto *replacement = obs_scene_add(scene, source);
+					check("tail_replacement_fixture", replacement != nullptr);
+					QTimer::singleShot(1400, main, [=] {
+						check("tail_stale_replacement_untouched",
+						      replacement && obs_sceneitem_visible(replacement));
+						obs_sceneitem_set_visible(item, true);
+						emitChat("tail-removed-before-start", "room", "123", "live", "!tail");
+						QTimer::singleShot(400, main, [=] {
+							check("tail_stale_preflight", obs_sceneitem_visible(item));
+							finish();
+						});
+					});
+				});
+			});
+		});
+		return;
+	}
+	const auto path = QDir::home().filePath("tail-sequence.json");
+	QFile file(path);
+	const QJsonArray events{
+		QJsonObject{{"id", "first"}, {"time", 0}, {"type", 5}, {"data", target(item)}, {"color", "#ffffff"}}};
+	check("tail_document",
+	      file.open(QIODevice::WriteOnly) &&
+		      file.write(
+			      QJsonDocument(QJsonObject{{"events", events},
+							{"settings", QJsonObject{{"loop", false}, {"endTime", 1.2}}}})
+				      .toJson()) > 0);
+	file.close();
+	const auto nextPath = QDir::home().filePath("tail-next.json");
+	QFile nextFile(nextPath);
+	const QJsonArray nextEvents{QJsonObject{{"id", "show-first"},
+						{"time", 0},
+						{"type", 4},
+						{"data", target(item)},
+						{"color", "#ffffff"}},
+				    QJsonObject{{"id", "show-second"},
+						{"time", 800},
+						{"type", 4},
+						{"data", target(other)},
+						{"color", "#ffffff"}}};
+	check("tail_queue_document",
+	      nextFile.open(QIODevice::WriteOnly) &&
+		      nextFile.write(
+			      QJsonDocument(QJsonObject{{"events", nextEvents},
+							{"settings", QJsonObject{{"loop", false}, {"endTime", 1.1}}}})
+				      .toJson()) > 0);
+	nextFile.close();
+	QTimer::singleShot(100, main, [=] {
+		auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+		auto *kind = dialog ? dialog->findChild<QComboBox *>("chat-trigger-kind") : nullptr;
+		auto *count = dialog ? dialog->findChild<QSpinBox *>("automation-then-count") : nullptr;
+		if (!kind || !count) {
+			check("tail_editor", false);
+			if (dialog)
+				dialog->reject();
+			return;
+		}
+		kind->setCurrentIndex(kind->findData("timeline"));
+		QCoreApplication::processEvents();
+		check("tail_editor", count->isVisible());
+		if (!count->isVisible()) {
+			dialog->reject();
+			return;
+		}
+		dialog->findChild<QCheckBox *>("chat-trigger-enabled")->setChecked(true);
+		dialog->findChild<QLineEdit *>("chat-trigger-channel")->setText("room");
+		dialog->findChild<QLineEdit *>("chat-trigger-user")->setText("123");
+		dialog->findChild<QLineEdit *>("chat-trigger-command")->setText("!tail");
+		dialog->findChild<QLineEdit *>("chat-trigger-sequence")->setText(path);
+		auto *queue = dialog->findChild<QComboBox *>("chat-trigger-queue");
+		queue->setCurrentIndex(queue->findData("fifo"));
+		count->setValue(1);
+		auto *t = dialog->findChild<QComboBox *>("automation-then-1-target");
+		t->setCurrentIndex(t->findData(target(other)));
+		dialog->findChild<QPushButton *>("chat-trigger-add")->click();
+		dialog->findChild<QCheckBox *>("chat-trigger-enabled")->setChecked(true);
+		dialog->findChild<QLineEdit *>("chat-trigger-channel")->setText("room");
+		dialog->findChild<QLineEdit *>("chat-trigger-user")->setText("123");
+		dialog->findChild<QLineEdit *>("chat-trigger-command")->setText("!next");
+		kind->setCurrentIndex(kind->findData("timeline"));
+		dialog->findChild<QLineEdit *>("chat-trigger-sequence")->setText(nextPath);
+		queue->setCurrentIndex(queue->findData("fifo"));
+		dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+	});
+	menu->trigger();
+	emitChat("tail-first", "room", "123", "live", "!tail");
+	QTimer::singleShot(400, main, [=] {
+		check("tail_not_early", !obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+		QTimer::singleShot(1400, main, [=] {
+			check("tail_after_finish", !obs_sceneitem_visible(item) && !obs_sceneitem_visible(other));
+			obs_sceneitem_set_visible(item, true);
+			obs_sceneitem_set_visible(other, true);
+			emitChat("tail-cancel", "room", "123", "live", "!tail");
+			QTimer::singleShot(300, main, [=] {
+				check("tail_cancel_started",
+				      !obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+				QTimer::singleShot(100, main, [] {
+					if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget()))
+						dialog->reject();
+				});
+				menu->trigger();
+				QTimer::singleShot(1400, main, [=] {
+					check("tail_cancelled", obs_sceneitem_visible(other));
+					obs_sceneitem_set_visible(item, true);
+					emitChat("tail-rerun", "room", "123", "live", "!tail");
+					QTimer::singleShot(400, main, [=] {
+						QTimer::singleShot(1400, main, [=] {
+							check("tail_runs_again", !obs_sceneitem_visible(item) &&
+											 !obs_sceneitem_visible(other));
+							obs_sceneitem_set_visible(item, true);
+							obs_sceneitem_set_visible(other, true);
+							emitChat("tail-queue-first", "room", "123", "live", "!tail");
+							QTimer::singleShot(300, main, [=] {
+								emitChat("tail-queue-second", "room", "123", "live",
+									 "!next");
+								QCoreApplication::processEvents();
+								check("tail_queue_waits",
+								      !obs_sceneitem_visible(item) &&
+									      obs_sceneitem_visible(other));
+							});
+							QTimer::singleShot(1550, main, [=] {
+								check("tail_before_next",
+								      obs_sceneitem_visible(item) &&
+									      !obs_sceneitem_visible(other));
+							});
+							QTimer::singleShot(2700, main, [=] {
+								check("tail_queue_finished",
+								      obs_sceneitem_visible(item) &&
+									      obs_sceneitem_visible(other));
+								finish();
+							});
+						});
+					});
+				});
+			});
+		});
+	});
+}
 static void actionChainProbe()
 {
 	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
@@ -1560,7 +1749,8 @@ static void frontend(enum obs_frontend_event e, void *)
 {
 	if (e == OBS_FRONTEND_EVENT_FINISHED_LOADING)
 		QTimer::singleShot(1800, qApp,
-				   qEnvironmentVariableIsSet("CHAIN_PROBE")             ? actionChainProbe
+				   qEnvironmentVariableIsSet("TAIL_PROBE")              ? sequenceTailProbe
+				   : qEnvironmentVariableIsSet("CHAIN_PROBE")           ? actionChainProbe
 				   : qEnvironmentVariableIsSet("BRANCH_PROBE")          ? branchProbe
 				   : qEnvironmentVariableIsSet("WORKFLOW_EDITOR_PROBE") ? workflowEditorProbe
 				   : qEnvironmentVariableIsSet("LIFECYCLE_PROBE")       ? lifecycleProbe

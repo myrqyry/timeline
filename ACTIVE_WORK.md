@@ -384,3 +384,26 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   than arbitrary graphs; sequence completion chaining, runtime partial
   failure injection and rollback remain unqualified/not supported.
   No production install or push.
+
+- Sequence completion continuations (2026-12-03): primary or alternate
+  saved timeline action may have up to three immediate visibility/counter
+  follow-ups. Version 11 wraps existing rule shape, v10 immediate chains
+  unchanged. Queue owns deferred natural-end callback, keeps its active
+  slot through continuation, generation fences cancellation, preflights
+  follow-ups at actual start and completion. Conditions hold at admission
+  to playback; no branch switch at completion. Scheduler end is not proof
+  all cues succeeded; skipped cues may still permit continuation.
+  RED old editor hid follow-ups and no execution. GREEN 19/19 actual OBS
+  checks over two launches: no early tail, natural completion, cancellation,
+  rerun, FIFO ordering, restart, removed target/replacement refusal and
+  start preflight. Intermediate regression caught mutable Qt JSON lookup
+  inserting an absent kind for legacy visibility-only chains; corrected
+  with non-mutating value lookup. Final corrected build: 19 tail, 11 chain,
+  21 branch, 70 chat/hotkey, 48 action, 10 timer, 10 reward, 16 lifecycle,
+  14 editor, 149 Qt/libobs, 25 variable checks and rhythm suite passed.
+  Evidence /tmp/timeline-tail-{red,final,compat-chain,compat-ctest}.log,
+  /tmp/timeline-tail-compat-*.log and *.exit, and isolated OBS evidence
+  roots printed by each native script. Tail integration via primary
+  visibility follow-up; alternate and variable-specific tails share
+  implementation but not independently probed. No arbitrary async chain,
+  cue-level completion guarantees, rollback, install or push.

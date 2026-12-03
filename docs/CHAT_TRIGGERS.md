@@ -71,12 +71,28 @@ already applied writes are not rolled back. Successful variable mutations
 request the usual OBS save while the original scope remains valid.
 This is preflight and fail-stop execution, not a transactional rollback.
 
-Saved timeline playback remains a separate asynchronous action; it cannot
-be mixed into these immediate chains. This avoids claiming sequence
-completion when a request has only been admitted to the FIFO. Version 10
-rules retain the previous rule version in previousVersion and add then
-and/or otherwiseThen lists. Older builds reject the new format; existing
-rules require no migration.
+An immediate chain cannot include saved timeline playback as a later step.
+Version 10 rules retain the previous rule version in previousVersion and
+add then and/or otherwiseThen lists. Older builds reject the new format;
+existing rules require no migration.
+
+For a saved timeline as the first action, **After playback finishes**
+allows up to three immediate follow-ups on either branch. These use
+version 11 rules. The shared FIFO owns the continuation: it preflights
+the follow-ups at actual sequence start and rechecks their targets and
+variable writes at natural playback completion. The active slot stays
+reserved through the continuation, so follow-ups complete before the
+next queued sequence starts. Cancellation invalidates both the active
+player and its pending continuation; expired/refused queued requests
+never execute their follow-ups. Conditions are evaluated at sequence
+start, not again at completion. A changed condition after start does
+not switch branches.
+
+Completion here means the scheduler reached its natural end, not proof
+that every cue succeeded. Skipped cues do not prevent the continuation.
+No rollback or arbitrary asynchronous action chains are provided. Run
+`tests/native/run-tail-trigger.sh build_x86_64/timeline.so` for the
+completion, cancellation, FIFO, stale target and restart probes.
 
 Run `tests/native/run-chain-trigger.sh build_x86_64/timeline.so` for the
 editor, ordered visibility/counter effects, false-branch execution,

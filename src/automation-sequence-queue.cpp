@@ -38,12 +38,13 @@ void AutomationSequenceQueue::pruneExpired()
 }
 
 AutomationSequenceQueue::Admission AutomationSequenceQueue::submit(const QString &path, const QString &scope,
-								   bool allowQueue, std::function<bool()> condition)
+								   bool allowQueue, std::function<bool()> condition,
+								   std::function<void()> finished)
 {
 	if (scope.isEmpty() || !canRun_(scope))
 		return Admission::Refused;
 	pruneExpired();
-	const Request request{path, scope, clock_.elapsed() + maxWaitMs, std::move(condition)};
+	const Request request{path, scope, clock_.elapsed() + maxWaitMs, std::move(condition), std::move(finished)};
 	if (active_ || !waiting_.isEmpty()) {
 		if (!allowQueue || waiting_.size() >= maxWaiting)
 			return Admission::Refused;
@@ -66,14 +67,23 @@ bool AutomationSequenceQueue::start(const Request &request)
 	}
 	active_ = player;
 	const auto generation = generation_;
-	connect(player, &HeadlessTimeline::finished, this, [this, player, generation] {
+	connect(player, &HeadlessTimeline::finished, this, [this, player, generation, request] {
 		if (generation != generation_ || active_ != player)
 			return;
-		active_.clear();
-		player->deleteLater();
-		blog(LOG_INFO, "[Timeline] Automation sequence playback finished");
-		// Do not nest scheduler callbacks or start on a stale generation.
-		QTimer::singleShot(0, this, [this, generation] { drain(generation); });
+		// Keep the active slot reserved until the completion continuation
+		// has run. Cancellation can invalidate even this deferred handoff.
+		QTimer::singleShot(0, this, [this, player, generation, request] {
+			if (generation != generation_ || active_ != player)
+				return;
+			blog(LOG_INFO, "[Timeline] Automation sequence playback finished");
+			if (request.finished && canRun_(request.scope))
+				request.finished();
+			if (generation != generation_ || active_ != player)
+				return;
+			active_.clear();
+			player->deleteLater();
+			drain(generation);
+		});
 	});
 	player->start();
 	return true;

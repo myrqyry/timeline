@@ -29,6 +29,8 @@ private:
 	void invalidate();
 	void receive(calldata_t *data);
 	void dispatch(int index, const QJsonObject &rule);
+	bool preflightChain(const QJsonArray &chain) const;
+	void applyChain(const QJsonArray &chain, const QString &scope, quint64 generation);
 	void suspendInputs();
 	void resumeInputs();
 	void armTimer();

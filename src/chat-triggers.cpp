@@ -396,17 +396,21 @@ bool ChatTriggers::validRule(const QJsonObject &rule)
 	const auto platform = rule["platform"].toString();
 	const auto target = rule["target"].toString();
 	const auto version = rule["version"].toInt(-1);
-	if (version == 10) {
+	if (version == 10 || version == 11) {
 		const int previous = rule["previousVersion"].toInt(-1);
 		if (previous < 1 || previous > 9 || (!rule.contains("then") && !rule.contains("otherwiseThen")))
 			return false;
-		if (rule.contains("then") &&
-		    ((rule.contains("kind") && rule["kind"] != "visibility" && rule["kind"] != "counter") ||
-		     !validFollowups(rule["then"])))
+		const bool primarySequence = rule.contains("then") && rule["kind"] == "timeline";
+		const bool alternateSequence = rule.contains("otherwiseThen") &&
+					       rule["otherwise"].toObject()["kind"] == "timeline";
+		if ((version == 11) != (primarySequence || alternateSequence))
+			return false;
+		if (rule.contains("then") && ((rule.contains("kind") && rule["kind"] != "visibility" &&
+					       rule["kind"] != "counter" && rule["kind"] != "timeline") ||
+					      !validFollowups(rule["then"])))
 			return false;
 		if (rule.contains("otherwiseThen") &&
-		    (!rule["otherwise"].isObject() || rule["otherwise"].toObject()["kind"] == "timeline" ||
-		     !validFollowups(rule["otherwiseThen"])))
+		    (!rule["otherwise"].isObject() || !validFollowups(rule["otherwiseThen"])))
 			return false;
 		auto base = rule;
 		base["version"] = previous;
@@ -825,7 +829,8 @@ void ChatTriggers::open()
 		elseForm->setRowVisible(elseName, selected == "counter");
 		elseForm->setRowVisible(elseOp, selected == "counter");
 		elseForm->setRowVisible(elseAmount, selected == "counter");
-		elseForm->setRowVisible(elseThenEditor, selected == "counter" || selected == "visibility");
+		elseForm->setRowVisible(elseThenEditor, !selected.isEmpty());
+		elseThenEditor->setTitle(selected == "timeline" ? "After playback finishes" : "Then (in order)");
 	};
 	connect(elseKind, &QComboBox::currentIndexChanged, &dialog, [&](int) { updateElse(); });
 	actionForm->addRow(alternate);
@@ -918,7 +923,8 @@ void ChatTriggers::open()
 		actionForm->setRowVisible(varName, counter);
 		actionForm->setRowVisible(varOp, counter);
 		actionForm->setRowVisible(amount, counter);
-		actionForm->setRowVisible(thenEditor, !timeline);
+		thenEditor->setTitle(timeline ? "After playback finishes" : "Then (in order)");
+		actionForm->setRowVisible(thenEditor, true);
 	};
 	connect(kind, &QComboBox::currentIndexChanged, &dialog, [&](int) { updateKind(); });
 
@@ -1021,13 +1027,17 @@ void ChatTriggers::open()
 		}
 		const auto then = thenEditor->actions();
 		const auto elseThen = elseThenEditor->actions();
-		if (kind->currentData() != "timeline" && !then.isEmpty())
+		if (!then.isEmpty())
 			result["then"] = then;
-		if (result.contains("otherwise") && elseKind->currentData() != "timeline" && !elseThen.isEmpty())
+		if (result.contains("otherwise") && !elseThen.isEmpty())
 			result["otherwiseThen"] = elseThen;
 		if (result.contains("then") || result.contains("otherwiseThen")) {
 			result["previousVersion"] = result["version"].toInt();
-			result["version"] = 10;
+			result["version"] = (result.contains("then") && result.value("kind") == "timeline") ||
+							    (result.contains("otherwiseThen") &&
+							     result["otherwise"].toObject()["kind"] == "timeline")
+						    ? 11
+						    : 10;
 		}
 		return result;
 	};
@@ -1308,6 +1318,55 @@ void ChatTriggers::receive(calldata_t *data)
 	dispatch(index, rule);
 }
 
+bool ChatTriggers::preflightChain(const QJsonArray &chain) const
+{
+	auto simulated = variables_;
+	for (const auto &entry : chain) {
+		const auto step = entry.toObject();
+		if (step["kind"] == "counter"
+			    ? !simulated.update(step["name"].toString(), step["operation"].toString(), step["amount"])
+			    : !actionAvailable(step)) {
+			blog(LOG_WARNING, "[Timeline] Automation action chain refused in preflight");
+			return false;
+		}
+	}
+	return true;
+}
+
+void ChatTriggers::applyChain(const QJsonArray &chain, const QString &scope, quint64 generation)
+{
+	auto sameScope = [&] {
+		return generation == generation_ && ready_ && !dialog_ && !obs_frontend_preview_program_mode_active() &&
+		       scope == collection();
+	};
+	if (!sameScope() || !preflightChain(chain))
+		return;
+	bool changed = false;
+	int completed = 0;
+	for (const auto &entry : chain) {
+		if (!sameScope())
+			break;
+		const auto step = entry.toObject();
+		bool ok = false;
+		if (step["kind"] == "counter") {
+			ok = variables_.update(step["name"].toString(), step["operation"].toString(), step["amount"]);
+			changed |= ok;
+		} else {
+			ok = run_(QJsonObject{{"action", "scene-item.visibility.set"},
+					      {"collection", scope},
+					      {"target", step["target"]},
+					      {"value", step["visible"]}});
+		}
+		if (!ok)
+			break;
+		++completed;
+	}
+	if (changed && sameScope())
+		obs_frontend_save();
+	blog(completed == chain.size() ? LOG_INFO : LOG_WARNING,
+	     "[Timeline] Automation action chain: %d/%d steps applied", completed, int(chain.size()));
+}
+
 void ChatTriggers::dispatch(int index, const QJsonObject &rule)
 {
 	if (!ready_ || dialog_ || obs_frontend_preview_program_mode_active())
@@ -1350,56 +1409,13 @@ void ChatTriggers::dispatch(int index, const QJsonObject &rule)
 				return decision && *decision == expected;
 			};
 			const auto followups = rule[expected ? "then" : "otherwiseThen"].toArray();
-			if (!followups.isEmpty()) {
+			if (!followups.isEmpty() && action["kind"] != "timeline") {
 				if (!condition())
 					return;
 				QJsonArray chain{action};
 				for (const auto &step : followups)
 					chain.append(step);
-				// Check all current targets and simulate ordered writes before mutating OBS.
-				auto simulated = variables_;
-				auto updateVariable = [](AutomationVariables &store, const QJsonObject &step) {
-					return store.update(step["name"].toString(), step["operation"].toString(),
-							    step["amount"]);
-				};
-				for (const auto &entry : chain) {
-					const auto step = entry.toObject();
-					if (step["kind"] == "counter" ? !updateVariable(simulated, step)
-								      : !actionAvailable(step)) {
-						blog(LOG_WARNING,
-						     "[Timeline] Automation action chain refused in preflight");
-						return;
-					}
-				}
-				bool changed = false;
-				int completed = 0;
-				auto sameScope = [&] {
-					return generation == generation_ && ready_ && !dialog_ &&
-					       !obs_frontend_preview_program_mode_active() && current == collection();
-				};
-				for (const auto &entry : chain) {
-					if (!sameScope())
-						break;
-					const auto step = entry.toObject();
-					bool ok = false;
-					if (step["kind"] == "counter") {
-						ok = updateVariable(variables_, step);
-						changed |= ok;
-					} else {
-						ok = run_(QJsonObject{{"action", "scene-item.visibility.set"},
-								      {"collection", current},
-								      {"target", step["target"]},
-								      {"value", step["visible"]}});
-					}
-					if (!ok)
-						break;
-					++completed;
-				}
-				if (changed && sameScope())
-					obs_frontend_save();
-				blog(completed == chain.size() ? LOG_INFO : LOG_WARNING,
-				     "[Timeline] Automation action chain: %d/%d steps applied", completed,
-				     int(chain.size()));
+				applyChain(chain, current, generation);
 				return;
 			}
 			if (action["kind"] == "counter") {
@@ -1413,8 +1429,16 @@ void ChatTriggers::dispatch(int index, const QJsonObject &rule)
 				return;
 			}
 			if (action["kind"] == "timeline") {
-				const auto admitted = sequences_.submit(action["path"].toString(), current,
-									action["busy"] == "fifo", condition);
+				const auto admitted = sequences_.submit(
+					action["path"].toString(), current, action["busy"] == "fifo",
+					[this, condition, followups] {
+						return condition() &&
+						       (followups.isEmpty() || preflightChain(followups));
+					},
+					[this, followups, current, generation] {
+						if (!followups.isEmpty())
+							applyChain(followups, current, generation);
+					});
 				using Admission = AutomationSequenceQueue::Admission;
 				blog(admitted == Admission::Refused ? LOG_WARNING : LOG_INFO,
 				     "[Timeline] Automation sequence %s",
