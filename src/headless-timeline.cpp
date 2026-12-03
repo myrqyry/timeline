@@ -41,6 +41,65 @@ bool validAutomationValue(const MacroParameter::DefinedValue &value, std::option
 	return std::isfinite(number) && number >= spec->min && number <= spec->max &&
 	       (!end || (std::isfinite(*end) && *end >= spec->min && *end <= spec->max));
 }
+// Verify the OBS control state immediately after the write. This does not
+// certify rendered frames, audio delivery, or future external changes.
+bool applyExactState(const TimelineEvent &evt, bool ending)
+{
+	const bool visibility = evt.type == TimelineEventType::SourceShow || evt.type == TimelineEventType::SourceHide;
+	bool value = evt.type == TimelineEventType::SourceShow || evt.type == TimelineEventType::FilterEnable;
+	if (ending) {
+		if (evt.endAction == "keep")
+			return true;
+		if (evt.endAction.isEmpty())
+			value = !value;
+		else
+			value = evt.endAction == "show" || evt.endAction == "enable";
+	}
+	const auto target = evt.data.toString();
+	if (visibility) {
+		bool observed = false;
+		const bool found = SceneItemTarget::withExact(target, [&](obs_sceneitem_t *item) {
+			obs_sceneitem_set_visible(item, value);
+			observed = obs_sceneitem_visible(item) == value;
+		});
+		return found && observed && SceneItemTarget::exists(target);
+	}
+	if (evt.type != TimelineEventType::FilterEnable && evt.type != TimelineEventType::FilterDisable)
+		return false;
+	OBSSourceAutoRelease filter(FilterTarget::resolve(target));
+	if (!filter)
+		return false;
+	obs_source_set_enabled(filter, value);
+	OBSSourceAutoRelease current(FilterTarget::resolve(target));
+	return current && static_cast<obs_source_t *>(current) == static_cast<obs_source_t *>(filter) &&
+	       obs_source_enabled(current) == value;
+}
+
+bool applyCheckedNumber(const MacroParameterBinding &binding, double number, bool skipUnchanged)
+{
+	const auto spec = MacroParameter::describe(binding);
+	if (!spec || !std::isfinite(number) || number < spec->min || number > spec->max)
+		return false;
+	const auto expected = spec->valueAt(spec->indexOf(number));
+	if (!MacroParameter::write(binding, number, skipUnchanged))
+		return false;
+	const auto observed = MacroParameter::read(binding);
+	return observed && std::abs(*observed - expected) <= spec->step * 0.01;
+}
+
+bool applyCheckedValue(const MacroParameter::DefinedValue &value)
+{
+	if (!validAutomationValue(value))
+		return false;
+	if (value.binding.type == MacroParameterType::Text) {
+		const auto text = value.value.toString();
+		if (!MacroParameter::writeText(value.binding, text))
+			return false;
+		const auto observed = MacroParameter::readText(value.binding);
+		return observed && *observed == text;
+	}
+	return applyCheckedNumber(value.binding, value.value.toDouble(), false);
+}
 } // namespace
 HeadlessTimeline::HeadlessTimeline(QObject *parent) : QObject(parent)
 {
@@ -49,25 +108,31 @@ HeadlessTimeline::HeadlessTimeline(QObject *parent) : QObject(parent)
 	scheduler = new TimelineScheduler(model, this);
 	executor = new ObsExecutor(this);
 
-	// Connect scheduler to executor
+	// Ordinary nested timelines keep their original execution semantics.
+	// Automation uses checked writes for the restricted admitted cue types.
 	connect(scheduler, &TimelineScheduler::eventStarted, this, [this](const TimelineEvent &evt) {
-		if (automation && evt.type == TimelineEventType::SetParameterValue) {
-			if (evt.hasDuration) {
-				// The scheduler owns the ramp clock and emits progress even
-				// when a late tick spans the whole cue.
-				return;
-			}
-			if (const auto value = MacroParameter::decodeValue(evt.data.toString());
-			    value && validAutomationValue(*value)) {
-				executor->executeEventStart(evt);
-			} else {
-				blog(LOG_WARNING, "[Timeline] Automation parameter refused by live schema");
-			}
+		if (!automation) {
+			executor->executeEventStart(evt);
 			return;
 		}
-		executor->executeEventStart(evt);
+		if (evt.type == TimelineEventType::SetParameterValue) {
+			if (evt.hasDuration)
+				return; // Progress owns ramp completion.
+			const auto value = MacroParameter::decodeValue(evt.data.toString());
+			recordOutcome(evt, false, value && applyCheckedValue(*value));
+			return;
+		}
+		recordOutcome(evt, false, applyExactState(evt, false));
 	});
-	connect(scheduler, &TimelineScheduler::eventEnded, executor, &ObsExecutor::executeEventEnd);
+	connect(scheduler, &TimelineScheduler::eventEnded, this, [this](const TimelineEvent &evt) {
+		if (!automation) {
+			executor->executeEventEnd(evt);
+			return;
+		}
+		if (evt.type == TimelineEventType::SetParameterValue)
+			return; // Endpoint sample, not duration signal, proves ramp completion.
+		recordOutcome(evt, true, completedStarts.contains(evt.id) && applyExactState(evt, true));
+	});
 	connect(scheduler, &TimelineScheduler::parameterProgress, this,
 		[this](const TimelineEvent &evt, double progress) {
 			if (!automation) {
@@ -77,21 +142,44 @@ HeadlessTimeline::HeadlessTimeline(QObject *parent) : QObject(parent)
 			if (refusedRamps.contains(evt.id))
 				return;
 			const auto ramp = MacroParameter::decodeRamp(evt.data.toString());
-			if (!ramp || !validAutomationValue(ramp->start, ramp->end)) {
+			if (!ramp || !validAutomationValue(ramp->start, ramp->end) ||
+			    !applyCheckedNumber(ramp->start.binding, MacroParameter::rampValue(*ramp, progress),
+						progress > 0.0 && progress < 1.0)) {
 				refusedRamps.insert(evt.id);
-				blog(LOG_WARNING,
-				     "[Timeline] Automation ramp stopped: live schema unavailable or changed");
+				recordOutcome(evt, false, false);
 				return;
 			}
-			if (!MacroParameter::write(ramp->start.binding, MacroParameter::rampValue(*ramp, progress),
-						   progress > 0.0 && progress < 1.0)) {
-				refusedRamps.insert(evt.id);
-				blog(LOG_WARNING, "[Timeline] Automation ramp stopped: write refused");
-			}
+			completedStarts.insert(evt.id);
+			if (progress >= 1.0)
+				completedEnds.insert(evt.id);
 		});
+	connect(scheduler, &TimelineScheduler::finished, this, [this] {
+		naturalEnd = true;
+		emit finished();
+	});
+}
 
-	// Connect scheduler finished to our finished signal
-	connect(scheduler, &TimelineScheduler::finished, this, &HeadlessTimeline::finished);
+void HeadlessTimeline::recordOutcome(const TimelineEvent &evt, bool ending, bool ok)
+{
+	if (ok) {
+		(ending ? completedEnds : completedStarts).insert(evt.id);
+		return;
+	}
+	automationFailed = true;
+	blog(LOG_WARNING, "[Timeline] Automation cue %s refused or readback failed", ending ? "ending" : "write");
+}
+
+bool HeadlessTimeline::automationSucceeded() const
+{
+	if (!automation || !naturalEnd || automationFailed)
+		return false;
+	for (const auto &evt : model->getEvents()) {
+		if (evt.muted)
+			continue;
+		if (!completedStarts.contains(evt.id) || (evt.hasDuration && !completedEnds.contains(evt.id)))
+			return false;
+	}
+	return true;
 }
 
 HeadlessTimeline::~HeadlessTimeline()
@@ -212,6 +300,10 @@ bool HeadlessTimeline::loadDocument(const QJsonDocument &doc, const QString &fil
 	}
 	stop();
 	refusedRamps.clear();
+	completedStarts.clear();
+	completedEnds.clear();
+	automationFailed = false;
+	naturalEnd = false;
 	scheduler->restart();
 	currentPath = filePath;
 	scheduler->setLooping(settings.loop);
@@ -245,6 +337,7 @@ void HeadlessTimeline::start()
 
 void HeadlessTimeline::stop()
 {
+	naturalEnd = false;
 	if (scheduler) {
 		scheduler->stop();
 	}

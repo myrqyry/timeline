@@ -407,3 +407,28 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   visibility follow-up; alternate and variable-specific tails share
   implementation but not independently probed. No arbitrary async chain,
   cue-level completion guarantees, rollback, install or push.
+
+- Verified sequence cue completion (2026-12-03): unattended headless
+  playback tracks successful start/ending writes and completed ramp
+  endpoints, verifies exact visibility/filter control state and typed
+  numeric/text readback, latches failure, and excludes muted cues.
+  Superseded/incomplete ramps cannot certify full completion. Queue
+  continuations require natural end and all required cue outcomes; failure
+  suppresses continuation without blocking subsequent queued sequences.
+  Ordinary nested timeline executor unchanged. Existing v11 behavior
+  intentionally strengthened without schema migration. RED injected
+  removal of a late cue target after admission: prior module incorrectly
+  executed the valid follow-up. GREEN 27/27 tail checks across two OBS
+  launches, successful typed parameter/rotation ramp, explicit visibility
+  and filter ending, muted cue, late missing target suppresses tail,
+  stale-tail preflight, FIFO, cancellation and persistence. All native
+  regression scripts passed: 70 chat/hotkey, 48 native actions, 10 timer,
+  10 reward, 16 lifecycle, 14 editor, 21 branch, 11 immediate chains;
+  149 Qt/libobs, 25 variable checks and rhythm. Evidence
+  /tmp/timeline-cue-outcome-{red,green,final,ctest}.log,
+  /tmp/timeline-cue-outcome-*.exit and /tmp/timeline-chat-trigger.lwxsbK.
+  Readback verifies OBS control state, not rendered/audio effects or
+  future state. Text-specific continuation, superseded ramp failure,
+  detached filter during playback and readback mismatch injection not
+  independently probed. Added per-sample readback cost not benchmarked.
+  No rollback, production install or push.

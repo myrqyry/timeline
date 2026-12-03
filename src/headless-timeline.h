@@ -32,6 +32,7 @@ public:
 	bool loadFromFile(const QString &filePath);
 	bool loadAutomationFile(const QString &filePath);
 	static bool readAutomationFile(const QString &filePath, QJsonDocument &doc);
+	bool automationSucceeded() const;
 	QString getFilePath() const { return currentPath; }
 	void setFilePath(const QString &path) { currentPath = path; }
 	void setAncestorPaths(const QStringList &paths);
@@ -51,6 +52,10 @@ private:
 	bool loadDocument(const QJsonDocument &doc, const QString &filePath);
 	bool automation = false;
 	QSet<QString> refusedRamps;
+	QSet<QString> completedStarts, completedEnds;
+	bool automationFailed = false;
+	bool naturalEnd = false;
+	void recordOutcome(const TimelineEvent &evt, bool ending, bool ok);
 	QString currentPath;
 	TimelineModel *model;
 	TimelineScheduler *scheduler;

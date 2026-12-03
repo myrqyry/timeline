@@ -349,7 +349,17 @@ static void sequenceTailProbe()
 			.arg(obs_sceneitem_get_id(i))
 			.arg(QString::fromUtf8(obs_source_get_uuid(source)));
 	};
+	auto *filter = restart ? obs_source_get_filter_by_name(source, "Completion filter")
+			       : obs_source_create_private("color_filter_v2", "Completion filter", nullptr);
+	check("tail_checked_filter_fixture", filter != nullptr);
+	if (!filter) {
+		main->close();
+		return;
+	}
+	if (!restart)
+		obs_source_filter_add(source, filter);
 	auto finish = [=] {
+		obs_source_release(filter);
 		obs_frontend_save();
 		if (restart)
 			obs_source_release(sceneSource);
@@ -369,20 +379,58 @@ static void sequenceTailProbe()
 				      !obs_sceneitem_visible(item) && !obs_sceneitem_visible(other));
 				obs_sceneitem_set_visible(item, true);
 				obs_sceneitem_set_visible(other, true);
-				emitChat("tail-removed-midplay", "room", "123", "live", "!tail");
-				QTimer::singleShot(400, main, [=] {
-					check("tail_stale_started", !obs_sceneitem_visible(item));
-					obs_sceneitem_remove(other);
-					auto *replacement = obs_scene_add(scene, source);
-					check("tail_replacement_fixture", replacement != nullptr);
+				const auto path = QDir::home().filePath("tail-sequence.json");
+				QFile originalFile(path);
+				const auto original = originalFile.open(QIODevice::ReadOnly) ? originalFile.readAll()
+											     : QByteArray{};
+				originalFile.close();
+				auto *late = obs_scene_add(scene, source);
+				QFile changed(path);
+				const QJsonArray cues{
+					QJsonObject{{"id", "first"}, {"time", 0}, {"type", 5}, {"data", target(item)}},
+					QJsonObject{{"id", "late"}, {"time", 850}, {"type", 5}, {"data", target(late)}}};
+				check("tail_failed_cue_fixture",
+				      late && !original.isEmpty() &&
+					      changed.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+					      changed.write(QJsonDocument(QJsonObject{{"events", cues},
+										      {"settings",
+										       QJsonObject{{"loop", false},
+												   {"endTime", 1.2}}}})
+								    .toJson()) > 0);
+				changed.close();
+				emitChat("tail-failed-cue", "room", "123", "live", "!tail");
+				QTimer::singleShot(350, main, [=] {
+					check("tail_failed_cue_started",
+					      !obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+					obs_sceneitem_remove(late);
 					QTimer::singleShot(1400, main, [=] {
-						check("tail_stale_replacement_untouched",
-						      replacement && obs_sceneitem_visible(replacement));
+						check("tail_failed_cue_suppressed", obs_sceneitem_visible(other));
+						QFile restore(path);
+						check("tail_restore_document",
+						      restore.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+							      restore.write(original) == original.size());
+						restore.close();
 						obs_sceneitem_set_visible(item, true);
-						emitChat("tail-removed-before-start", "room", "123", "live", "!tail");
+						obs_sceneitem_set_visible(other, true);
+						emitChat("tail-removed-midplay", "room", "123", "live", "!tail");
 						QTimer::singleShot(400, main, [=] {
-							check("tail_stale_preflight", obs_sceneitem_visible(item));
-							finish();
+							check("tail_stale_started", !obs_sceneitem_visible(item));
+							obs_sceneitem_remove(other);
+							auto *replacement = obs_scene_add(scene, source);
+							check("tail_replacement_fixture", replacement != nullptr);
+							QTimer::singleShot(1400, main, [=] {
+								check("tail_stale_replacement_untouched",
+								      replacement &&
+									      obs_sceneitem_visible(replacement));
+								obs_sceneitem_set_visible(item, true);
+								emitChat("tail-removed-before-start", "room", "123",
+									 "live", "!tail");
+								QTimer::singleShot(400, main, [=] {
+									check("tail_stale_preflight",
+									      obs_sceneitem_visible(item));
+									finish();
+								});
+							});
 						});
 					});
 				});
@@ -392,8 +440,51 @@ static void sequenceTailProbe()
 	}
 	const auto path = QDir::home().filePath("tail-sequence.json");
 	QFile file(path);
+	const auto ramp = QString::fromUtf8(QJsonDocument(QJsonObject{{"version", 2},
+								      {"sourceUuid", target(other)},
+								      {"filterUuid", ""},
+								      {"domain", "transform"},
+								      {"key", "rotation"},
+								      {"type", "float"},
+								      {"value", 0},
+								      {"endValue", 60},
+								      {"easing", "linear"}})
+						    .toJson(QJsonDocument::Compact));
+	const auto width = QString::fromUtf8(
+		QJsonDocument(QJsonObject{{"version", 1},
+					  {"sourceUuid", QString::fromUtf8(obs_source_get_uuid(source))},
+					  {"filterUuid", ""},
+					  {"domain", ""},
+					  {"key", "width"},
+					  {"type", "int"},
+					  {"value", 640}})
+			.toJson(QJsonDocument::Compact));
+	const auto filterKey = QString("filter:v1:%1:%2")
+				       .arg(QString::fromUtf8(obs_source_get_uuid(source)),
+					    QString::fromUtf8(obs_source_get_uuid(filter)));
 	const QJsonArray events{
-		QJsonObject{{"id", "first"}, {"time", 0}, {"type", 5}, {"data", target(item)}, {"color", "#ffffff"}}};
+		QJsonObject{{"id", "first"},
+			    {"time", 0},
+			    {"type", 5},
+			    {"data", target(item)},
+			    {"hasDuration", true},
+			    {"duration", 1000},
+			    {"endAction", "hide"}},
+		QJsonObject{{"id", "rotation"},
+			    {"time", 0},
+			    {"type", 14},
+			    {"data", ramp},
+			    {"hasDuration", true},
+			    {"duration", 800}},
+		QJsonObject{{"id", "width"}, {"time", 100}, {"type", 14}, {"data", width}},
+		QJsonObject{{"id", "filter"},
+			    {"time", 100},
+			    {"type", 6},
+			    {"data", filterKey},
+			    {"hasDuration", true},
+			    {"duration", 700},
+			    {"endAction", "disable"}},
+		QJsonObject{{"id", "muted"}, {"time", 1100}, {"type", 4}, {"data", target(item)}, {"muted", true}}};
 	check("tail_document",
 	      file.open(QIODevice::WriteOnly) &&
 		      file.write(
@@ -463,6 +554,13 @@ static void sequenceTailProbe()
 		check("tail_not_early", !obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
 		QTimer::singleShot(1400, main, [=] {
 			check("tail_after_finish", !obs_sceneitem_visible(item) && !obs_sceneitem_visible(other));
+			obs_transform_info completed{};
+			obs_sceneitem_get_info2(other, &completed);
+			auto *settings = obs_source_get_settings(source);
+			check("tail_checked_parameter_results",
+			      qAbs(completed.rot - 60) < 0.01 && obs_data_get_int(settings, "width") == 640);
+			obs_data_release(settings);
+			check("tail_checked_filter_ending", !obs_source_enabled(filter));
 			obs_sceneitem_set_visible(item, true);
 			obs_sceneitem_set_visible(other, true);
 			emitChat("tail-cancel", "room", "123", "live", "!tail");

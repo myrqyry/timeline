@@ -88,9 +88,16 @@ never execute their follow-ups. Conditions are evaluated at sequence
 start, not again at completion. A changed condition after start does
 not switch branches.
 
-Completion here means the scheduler reached its natural end, not proof
-that every cue succeeded. Skipped cues do not prevent the continuation.
-No rollback or arbitrary asynchronous action chains are provided. Run
+A continuation now requires both natural playback completion and verified
+control-state writes for all unmuted cues, including required duration
+endings and ramp endpoint samples. A refused write, missing target,
+readback mismatch or incomplete (including superseded) ramp suppresses
+the continuation; intentionally muted cues do not count as failures.
+This strengthens the behavior of existing version 11 rules without
+changing their storage format. Other cues may still run after a failure;
+already applied writes are not rolled back. Control-state readback is
+not a guarantee of rendered frames, audible output, or future state.
+No arbitrary asynchronous action chains are provided. Run
 `tests/native/run-tail-trigger.sh build_x86_64/timeline.so` for the
 completion, cancellation, FIFO, stale target and restart probes.
 
@@ -133,9 +140,10 @@ across restarts. Chat, hotkeys, timers, reward rules and OBS lifecycle rules sha
 single visibility actions retain their independent rule behavior. Opening
 the trigger editor, switching collection, entering Studio Mode or shutting
 down stops active sequence playback and clears waiting requests. Cancellation does not undo already
-executed cues. Admission and playback finished logs do not certify the
-effects of every cue; missing targets at execution time are skipped by the
-existing exact-target executor.
+executed cues. Admission and natural playback end remain distinct from verified cue
+completion. Missing targets and refused or mismatched control-state writes
+are recorded as incomplete; the queue still drains, but completion
+follow-ups are suppressed.
 
 ## Native OBS hotkeys
 

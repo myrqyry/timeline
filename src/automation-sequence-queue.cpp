@@ -76,7 +76,10 @@ bool AutomationSequenceQueue::start(const Request &request)
 			if (generation != generation_ || active_ != player)
 				return;
 			blog(LOG_INFO, "[Timeline] Automation sequence playback finished");
-			if (request.finished && canRun_(request.scope))
+			const bool successful = player->automationSucceeded();
+			if (!successful)
+				blog(LOG_WARNING, "[Timeline] Automation sequence incomplete; continuation suppressed");
+			if (successful && request.finished && canRun_(request.scope))
 				request.finished();
 			if (generation != generation_ || active_ != player)
 				return;
