@@ -351,3 +351,32 @@ the consumer, not an authenticated Twitch/Kick session or a shipping
 Chatterino12 producer. Other OBS versions and platforms are not qualified.
 
 Future work: additional event families, more sequence cue types, broader role/permission policies, additional queue policies and producers, history and the visual editor.
+
+
+## Linux native qualification environment
+
+The automation and action-registry probes launch real OBS with a disposable
+HOME. By default they also use Bubblewrap to mount a small allowlisted
+system-plugin directory over the normal system module path **inside the
+test process only**. This keeps unrelated installed third-party plugins
+out of the run. It requires working user namespaces and `bwrap`;
+`OBS_TEST_SYSTEM_PLUGIN_TARGET` can select the actual system module directory
+on a non-default Linux install. The required OBS built-in modules must be
+installed. The production plugin directory is not modified. The scripts
+verify the actual loaded-module inventory and fail on missing test modules,
+unexpected modules, duplicated modules or incomplete inventory. The
+inventory guard has its own test: `tests/native/test-automation-runtime.sh`.
+
+For intentional mixed-plugin integration testing, set
+`OBS_TEST_ALLOW_SYSTEM_PLUGINS=1`. This disables module isolation and inventory
+qualification but retains the test assertions and exit-code checks. Treat
+mixed-plugin results separately; a disposable HOME alone does not prevent
+system modules from loading. The isolated test does not qualify interaction
+with other plugins or the full production configuration.
+
+A recorded mixed-plugin reward probe on 2026-12-03 passed all behavioral
+checks but aborted during shutdown; the saved core reported the failing
+free in `vertical-canvas.so`'s unload path (not proof of the original
+corruption site). Both isolated reward launches exited cleanly with no
+reported OBS allocations leaked. The underlying production heap issue
+remains unresolved; no installed module has been changed.

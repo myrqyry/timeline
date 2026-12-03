@@ -454,3 +454,28 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   and /tmp/timeline-recovery-*.exit. Alternate-branch and counter-specific
   recovery share implementation, not independently probed; no general
   async chaining, arbitrary failure routing or rollback. No install/push.
+
+- Isolated automation qualification (2026-12-03): recovered actual
+  mixed-plugin crash PID 2222351 from systemd coredump; SIGABRT stack
+  libc free -> vertical-canvas.so+0xa6a56 -> obs_module_unload
+  vertical-canvas.so+0x3ff2f -> obs_shutdown. This locates the detected
+  corruption, not necessarily the original corrupting write. All reward
+  assertions passed before that abort. Fresh HOME alone did not isolate
+  system-wide modules; OBS_PLUGINS_PATH experiment added duplicate
+  built-ins without excluding the third-party modules. Reused existing
+  macro-layout bwrap pattern with small copies of allowlisted system
+  built-ins and verified actual loaded-module inventory for every launch.
+  New helper defaults to isolated Linux runtime, fails closed without
+  bwrap or required built-ins; explicit mixed-plugin opt-out. No installed
+  module modified. First allowlist omitted rtmp-services and OBS timed
+  out at startup; corrected before final qualification.
+  GREEN all 10 automation/action-registry run modes, 247 behavioral
+  assertions across 19 OBS launches, all exits 0 and each reports
+  Number of memory leaks: 0 (OBS allocation counter, not sanitizer proof).
+  Six inventory-guard checks passed, actual prior contaminated logs
+  rejected. Logs /tmp/timeline-isolation-final-*.log and .exit files,
+  clean reward root /tmp/timeline-chat-trigger.UksOhM. Captured crash
+  root /tmp/timeline-chat-trigger.8fGzU3 and coredump PID 2222351.
+  Production mixed-plugin corruption root cause remains unresolved.
+  Preexisting frontend callback-removal warnings remain even in clean
+  launches. No production runtime changes, installation or push.
