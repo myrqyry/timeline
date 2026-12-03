@@ -50,6 +50,7 @@ endif()
 set(
   PLUGIN_SOURCES
   src/plugin-main.cpp
+  src/native-action-api.cpp
   src/timeline-dock.cpp
   src/timeline-model.cpp
   src/timeline-scheduler.cpp

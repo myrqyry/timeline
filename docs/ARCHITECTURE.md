@@ -1132,3 +1132,7 @@ only for playing, non-frozen state, within the 100 ms validity window and
 known end marker. Paused and hold states preserve phase. Four beats/bar
 in v1; no absolute tempo map, sample-clock synchronization, external MIDI
 Clock, or sample-accurate cue guarantee.
+
+## In-process automation endpoint
+
+Timeline exposes a bounded, optional native action endpoint for exact scene-item visibility, transform and attached-filter enablement. See [Native action API (v1)](NATIVE_ACTION_API.md) for the ABI, action contract and qualification boundaries.

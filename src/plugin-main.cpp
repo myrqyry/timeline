@@ -7,6 +7,11 @@
 #include <QAction>
 #include <QPointer>
 #include <QTimer>
+#include <QCoreApplication>
+#include <QThread>
+#include <QJsonDocument>
+#include <cstring>
+#include "native-action-api.h"
 #include <mutex>
 #include <memory>
 #include "rhythm-triggers.h"
@@ -24,6 +29,41 @@ static obs_frontend_event_cb g_macroStripEventCb = nullptr;
 static QPointer<QTimer> g_transportTimer;
 static std::mutex g_transportMutex;
 static mqr_musical_transport_v1 g_transport{};
+
+// These lifecycle flags are accessed only on the OBS GUI thread.
+static bool g_nativeActionsFrontendLoaded = false;
+static bool g_nativeActionsReady = false;
+static bool g_nativeActionActive = false;
+
+MODULE_EXPORT bool timeline_native_action_v1(const char *request, size_t requestSize, char *response,
+                                            size_t responseCapacity)
+{
+	if (!QCoreApplication::instance() || QThread::currentThread() != QCoreApplication::instance()->thread() ||
+	    !g_nativeActionsReady || g_nativeActionActive || !request || !response || requestSize == 0 ||
+	    requestSize > 4096 || responseCapacity < 4096)
+		return false;
+	// A synchronous OBS mutation can fire callbacks. Do not allow a nested
+	// consumer to reenter this API before the current action finishes.
+	struct Guard {
+		Guard() { g_nativeActionActive = true; }
+		~Guard() { g_nativeActionActive = false; }
+	} guard;
+	const auto doc = QJsonDocument::fromJson(QByteArray(request, int(requestSize)));
+	QJsonObject result;
+	if (!doc.isObject()) {
+		result = {{"ok", false}, {"error", "invalid-json"}};
+	} else {
+		char *raw = obs_frontend_get_current_scene_collection();
+		const QString collection = raw ? QString::fromUtf8(raw) : QString();
+		bfree(raw);
+		result = NativeActionApi::dispatch(doc.object(), collection);
+	}
+	const auto bytes = QJsonDocument(result).toJson(QJsonDocument::Compact);
+	if (size_t(bytes.size()) >= responseCapacity)
+		return false;
+	std::memcpy(response, bytes.constData(), size_t(bytes.size()) + 1);
+	return true;
+}
 
 static void publishTransport()
 {
@@ -65,6 +105,25 @@ static void macroStripSaveCallback(obs_data_t *save_data, bool saving, void *pri
 static void macroStripFrontendEvent(enum obs_frontend_event event, void *private_data)
 {
 	(void)private_data;
+	switch (event) {
+	case OBS_FRONTEND_EVENT_FINISHED_LOADING:
+		g_nativeActionsFrontendLoaded = true;
+		g_nativeActionsReady = true;
+		break;
+	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED:
+		g_nativeActionsReady = g_nativeActionsFrontendLoaded;
+		break;
+	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING:
+	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP:
+		g_nativeActionsReady = false;
+		break;
+	case OBS_FRONTEND_EVENT_EXIT:
+		g_nativeActionsFrontendLoaded = false;
+		g_nativeActionsReady = false;
+		break;
+	default:
+		break;
+	}
 	if (g_macroStripDock)
 		g_macroStripDock->onFrontendEvent(event);
 	if (event == OBS_FRONTEND_EVENT_EXIT) rhythmTriggers.reset();
@@ -128,6 +187,8 @@ bool obs_module_load(void)
 
 void obs_module_unload(void)
 {
+	g_nativeActionsFrontendLoaded = false;
+	g_nativeActionsReady = false;
 	rhythmTriggers.reset();
 	if (g_transportTimer) {
 		g_transportTimer->stop();

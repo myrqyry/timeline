@@ -81,3 +81,18 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   independent concurrent musical-transport changes. Remaining: real vendor
   interoperability matrix and native production controls; recording chapter
   actions and more complete output coordination.
+
+- Native OBS action endpoint (2026-12-03): first independently implemented
+  Streamer.bot parity slice, optional in-process v1 ABI for scene-item visibility,
+  rotation/position/scale and attached-filter enablement reads/writes. Reuses
+  exact target and transform machinery; bounded caller-owned JSON buffers,
+  GUI-thread admission, frontend/collection lifecycle and reentrancy gates.
+  RED isolated OBS probe confirmed missing export, then missing filter actions.
+  GREEN exact staged module passed 21/21 native checks, including pre-frontend
+  refusal, duplicate placements, wrong collection, invalid requests, filter
+  reparenting and observed state. Strict Qt/libobs suite 149 passed, no skips,
+  plus rhythm-trigger CTest; final adjustment to plugin-main lifecycle was
+  separately covered by the 21-check native module probe. See
+  docs/NATIVE_ACTION_API.md. No production install, push or general workflow
+  engine; no other production consumer yet. Next: typed property and mixer
+  actions, native event-to-action consumer, then general queues and editor.
