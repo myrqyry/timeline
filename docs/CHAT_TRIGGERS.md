@@ -7,7 +7,7 @@ without Streamer.bot, a separate bot process, or a network listener. Supports up
 
 1. In Chatterino12, select the desired Twitch or Kick channel and enable native
    OBS event sharing for that room. Browser overlay access is not required.
-2. Open **Tools > Timeline Chat Trigger**.
+2. Open **Tools > Timeline Automation Triggers**.
 3. Select the provider and enter the channel name, the authorized user's
    provider account ID (not their display name), and an exact command such as
    `!hide`. Commands are case-sensitive and accept no arguments.
@@ -30,6 +30,28 @@ Renames do not change the scene-item UUID binding; a missing placement is
 refused rather than replaced by another source of the same name. The editor
 allows disabling a missing target. A malformed or oversized saved document disables the whole rule set and
 is retained until explicitly replaced.
+
+## Visual workflow editor
+
+The native editor presents each rule as a connected **Trigger → Condition →
+Action** flow. Edit the actual controls directly on each stage; only the
+fields relevant to the selected trigger, comparison and action are shown.
+The rule selector updates its label as the draft changes, including its
+trigger identity, action type and enabled status. Long target names remain
+available in the scene-item selector tooltip. At narrow widths the three
+stages stack vertically inside a scrolling viewport, with Save and Cancel
+remaining outside it. The UI inherits OBS/Qt theme styling.
+
+The visual flow represents the existing fixed execution model, not arbitrary
+graph wiring: one trigger, one optional comparison and one action per rule.
+A saved sequence can contain multiple timed cues. No rule schema changes or
+migration are required for this editor; selecting, adding, removing, saving
+and canceling rules retain their existing behavior.
+
+Run `tests/native/run-workflow-editor.sh build_x86_64/timeline.so` for actual
+OBS UI checks, field switching, wide/narrow layout, draft-label updates and
+execution of a saved rule. It captures the wide and narrow editor screenshots
+in the disposable test home.
 
 ## Reusable saved sequences
 

@@ -322,6 +322,101 @@ static void lifecycleProbe()
 		});
 	});
 }
+static void workflowEditorProbe()
+{
+	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	auto *scene = obs_scene_create("Workflow editor probe");
+	auto *source = obs_source_create("color_source_v3", "Workflow editor target", nullptr, nullptr);
+	auto *item = scene && source ? obs_scene_add(scene, source) : nullptr;
+	auto *menu = main->findChild<QAction *>("timeline-chat-triggers");
+	check("workflow_fixture", item && menu);
+	if (!item || !menu) {
+		main->close();
+		return;
+	}
+	auto target = QString("scene-item:v1:%1:%2:%3")
+			      .arg(QString::fromUtf8(obs_source_get_uuid(obs_scene_get_source(scene))))
+			      .arg(obs_sceneitem_get_id(item))
+			      .arg(QString::fromUtf8(obs_source_get_uuid(source)));
+	QTimer::singleShot(100, main, [=] {
+		auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+		auto *triggerNode = dialog ? dialog->findChild<QWidget *>("automation-trigger-node") : nullptr;
+		auto *conditionNode = dialog ? dialog->findChild<QWidget *>("automation-condition-node") : nullptr;
+		auto *actionNode = dialog ? dialog->findChild<QWidget *>("automation-action-node") : nullptr;
+		auto *trigger = dialog ? dialog->findChild<QComboBox *>("chat-trigger-source") : nullptr;
+		auto *kind = dialog ? dialog->findChild<QComboBox *>("chat-trigger-kind") : nullptr;
+		auto *op = dialog ? dialog->findChild<QComboBox *>("chat-trigger-condition-op") : nullptr;
+		auto *cmd = dialog ? dialog->findChild<QLineEdit *>("chat-trigger-command") : nullptr;
+		auto *timer = dialog ? dialog->findChild<QSpinBox *>("chat-trigger-timer-seconds") : nullptr;
+		auto *path = dialog ? dialog->findChild<QLineEdit *>("chat-trigger-sequence") : nullptr;
+		auto *targetBox = dialog ? dialog->findChild<QComboBox *>("chat-trigger-target") : nullptr;
+		auto *conditionName = dialog ? dialog->findChild<QLineEdit *>("chat-trigger-condition-name") : nullptr;
+		auto *variable = dialog ? dialog->findChild<QLineEdit *>("chat-trigger-variable") : nullptr;
+		const bool found = triggerNode && conditionNode && actionNode && trigger && kind && op && cmd &&
+				   timer && path && targetBox && conditionName && variable;
+		check("workflow_nodes", found);
+		if (!found) {
+			if (dialog)
+				dialog->reject();
+			return;
+		}
+		check("workflow_containment", triggerNode->isAncestorOf(trigger) && conditionNode->isAncestorOf(op) &&
+						      actionNode->isAncestorOf(kind));
+		check("workflow_default_fields", cmd->isVisible() && !timer->isVisible() && targetBox->isVisible() &&
+							 !path->isVisible() && !variable->isVisible() &&
+							 !conditionName->isVisible());
+		trigger->setCurrentIndex(trigger->findData("timer"));
+		kind->setCurrentIndex(kind->findData("timeline"));
+		op->setCurrentIndex(op->findData(">="));
+		QCoreApplication::processEvents();
+		check("workflow_context_fields", !cmd->isVisible() && timer->isVisible() && !targetBox->isVisible() &&
+							 path->isVisible() && conditionName->isVisible());
+		kind->setCurrentIndex(kind->findData("counter"));
+		QCoreApplication::processEvents();
+		check("workflow_counter_fields",
+		      variable->isVisible() && !path->isVisible() && !targetBox->isVisible());
+		trigger->setCurrentIndex(trigger->findData("chat"));
+		kind->setCurrentIndex(kind->findData("visibility"));
+		op->setCurrentIndex(op->findData(""));
+		dialog->findChild<QCheckBox *>("chat-trigger-enabled")->setChecked(true);
+		dialog->findChild<QLineEdit *>("chat-trigger-channel")->setText("room");
+		dialog->findChild<QLineEdit *>("chat-trigger-user")->setText("123");
+		cmd->setText("!hide");
+		targetBox->setCurrentIndex(targetBox->findData(target));
+		QCoreApplication::processEvents();
+		check("workflow_wide_layout",
+		      triggerNode->mapTo(dialog, QPoint()).x() < conditionNode->mapTo(dialog, QPoint()).x() &&
+			      conditionNode->mapTo(dialog, QPoint()).x() < actionNode->mapTo(dialog, QPoint()).x() &&
+			      !cmd->visibleRegion().isEmpty());
+		auto *selector = dialog->findChild<QComboBox *>("chat-trigger-rules");
+		check("workflow_chat_rows_restored",
+		      dialog->findChild<QComboBox *>("chat-trigger-platform")->isVisible() &&
+			      dialog->findChild<QLineEdit *>("chat-trigger-channel")->isVisible());
+		check("workflow_live_rule_label", selector && selector->currentText().contains("!hide") &&
+							  selector->currentText().contains("room"));
+		check("workflow_screenshot", dialog->grab().save(QDir::home().filePath("workflow-editor.png")));
+		dialog->resize(620, 530);
+		QCoreApplication::processEvents();
+		check("workflow_narrow_layout",
+		      triggerNode->mapTo(dialog, QPoint()).y() < conditionNode->mapTo(dialog, QPoint()).y() &&
+			      conditionNode->mapTo(dialog, QPoint()).y() < actionNode->mapTo(dialog, QPoint()).y());
+		check("workflow_narrow_screenshot",
+		      dialog->grab().save(QDir::home().filePath("workflow-editor-narrow.png")));
+		dialog->resize(1060, 560);
+		QCoreApplication::processEvents();
+		check("workflow_wide_restored",
+		      triggerNode->mapTo(dialog, QPoint()).x() < conditionNode->mapTo(dialog, QPoint()).x() &&
+			      conditionNode->mapTo(dialog, QPoint()).x() < actionNode->mapTo(dialog, QPoint()).x());
+		dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+	});
+	menu->trigger();
+	emitChat("workflow-save");
+	QCoreApplication::processEvents();
+	check("workflow_saved_action", !obs_sceneitem_visible(item));
+	obs_scene_release(scene);
+	obs_source_release(source);
+	main->close();
+}
 static void timerProbe()
 {
 	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
@@ -1106,10 +1201,11 @@ static void frontend(enum obs_frontend_event e, void *)
 {
 	if (e == OBS_FRONTEND_EVENT_FINISHED_LOADING)
 		QTimer::singleShot(1800, qApp,
-				   qEnvironmentVariableIsSet("LIFECYCLE_PROBE") ? lifecycleProbe
-				   : qEnvironmentVariableIsSet("REWARD_PROBE")  ? rewardProbe
-				   : qEnvironmentVariableIsSet("TIMER_PROBE")   ? timerProbe
-										: probe);
+				   qEnvironmentVariableIsSet("WORKFLOW_EDITOR_PROBE") ? workflowEditorProbe
+				   : qEnvironmentVariableIsSet("LIFECYCLE_PROBE")     ? lifecycleProbe
+				   : qEnvironmentVariableIsSet("REWARD_PROBE")        ? rewardProbe
+				   : qEnvironmentVariableIsSet("TIMER_PROBE")         ? timerProbe
+										      : probe);
 }
 bool obs_module_load(void)
 {

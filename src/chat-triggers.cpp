@@ -10,6 +10,10 @@
 #include <QDateTime>
 #include <QDialogButtonBox>
 #include <QFormLayout>
+#include <QGroupBox>
+#include <QScrollArea>
+#include <QScreen>
+#include <QResizeEvent>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
@@ -25,6 +29,109 @@
 #include <limits>
 
 namespace {
+// Explicit row containers avoid QFormLayout's wrapped-row visibility and
+// size-hint inconsistencies when switching among trigger/action types.
+class WorkflowNodeForm final : public QVBoxLayout {
+public:
+	explicit WorkflowNodeForm(QWidget *parent) : QVBoxLayout(parent)
+	{
+		setContentsMargins(12, 12, 12, 12);
+		setSpacing(7);
+		setAlignment(Qt::AlignTop);
+	}
+	void addRow(QWidget *field)
+	{
+		addWidget(field);
+		rows.insert(field, field);
+	}
+	void addRow(const QString &title, QWidget *field)
+	{
+		auto *row = makeRow(title);
+		qobject_cast<QLabel *>(row->itemAt(0)->widget())->setBuddy(field);
+		row->addWidget(field);
+		rows.insert(field, row->parentWidget());
+	}
+	void addRow(const QString &title, QLayout *field)
+	{
+		auto *row = makeRow(title);
+		row->addLayout(field);
+		rows.insert(field, row->parentWidget());
+	}
+	void setRowVisible(const void *field, bool visible)
+	{
+		if (auto *row = rows.value(field))
+			row->setVisible(visible);
+	}
+
+private:
+	QVBoxLayout *makeRow(const QString &title)
+	{
+		auto *widget = new QWidget;
+		auto *layout = new QVBoxLayout(widget);
+		layout->setContentsMargins(0, 0, 0, 0);
+		layout->setSpacing(3);
+		auto *label = new QLabel(title);
+		label->setWordWrap(true);
+		layout->addWidget(label);
+		addWidget(widget);
+		return layout;
+	}
+	QHash<const void *, QWidget *> rows;
+};
+// A native widget canvas rather than a second graph/execution model.
+class WorkflowCanvas final : public QScrollArea {
+public:
+	explicit WorkflowCanvas(QWidget *parent) : QScrollArea(parent)
+	{
+		setObjectName("automation-workflow-canvas");
+		setWidgetResizable(true);
+		setFrameShape(QFrame::NoFrame);
+		auto *content = new QWidget;
+		nodes = new QBoxLayout(QBoxLayout::TopToBottom, content);
+		nodes->setContentsMargins(2, 2, 2, 2);
+		nodes->setSpacing(8);
+		nodes->setAlignment(Qt::AlignTop);
+		setWidget(content);
+	}
+	WorkflowNodeForm *addNode(const QString &title, const char *name)
+	{
+		if (nodes->count()) {
+			auto *arrow = new QLabel("↓");
+			arrow->setAlignment(Qt::AlignCenter);
+			auto font = arrow->font();
+			font.setPointSizeF(font.pointSizeF() + 3);
+			arrow->setFont(font);
+			arrow->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+			arrows.append(arrow);
+			nodes->addWidget(arrow);
+		}
+		auto *node = new QGroupBox(title);
+		node->setObjectName(name);
+		auto *form = new WorkflowNodeForm(node);
+		nodes->addWidget(node, 1, Qt::AlignTop);
+		return form;
+	}
+
+protected:
+	void resizeEvent(QResizeEvent *event) override
+	{
+		QScrollArea::resizeEvent(event);
+		const bool wide = viewport()->width() >= 820;
+		nodes->setDirection(wide ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+		for (int i = 0; i < nodes->count(); ++i)
+			nodes->setStretch(i, wide && qobject_cast<QGroupBox *>(nodes->itemAt(i)->widget()) ? 1 : 0);
+		for (auto *arrow : arrows) {
+			arrow->setText(wide ? "→" : "↓");
+			arrow->setAlignment(wide ? Qt::AlignHCenter | Qt::AlignTop : Qt::AlignCenter);
+			arrow->setContentsMargins(0, wide ? 40 : 0, 0, 0);
+			nodes->setAlignment(arrow, wide ? Qt::AlignTop : Qt::AlignHCenter);
+		}
+	}
+
+private:
+	QBoxLayout *nodes = nullptr;
+	QList<QLabel *> arrows;
+};
 constexpr auto variablesKey = "timeline_automation_variables_v1";
 constexpr auto storageKey = "timeline_chat_trigger_v1";
 constexpr int maxRules = 32;
@@ -96,7 +203,7 @@ ChatTriggers::ChatTriggers(Run run)
 		slot.id = obs_hotkey_register_frontend(name.constData(), label.constData(), hotkey, &slot);
 	}
 
-	menu_ = static_cast<QAction *>(obs_frontend_add_tools_menu_qaction("Timeline Chat Trigger"));
+	menu_ = static_cast<QAction *>(obs_frontend_add_tools_menu_qaction("Timeline Automation Triggers"));
 	if (menu_) {
 		menu_->setObjectName("timeline-chat-triggers");
 		connect(menu_, &QAction::triggered, this, [this] { open(); });
@@ -276,7 +383,14 @@ void ChatTriggers::open()
 	QDialog dialog(static_cast<QWidget *>(obs_frontend_get_main_window()));
 	dialog_ = &dialog;
 	dialog.setWindowTitle("Timeline Automation Triggers");
-	auto *form = new QFormLayout(&dialog);
+	auto *outer = new QVBoxLayout(&dialog);
+	auto *header = new QFormLayout;
+	outer->addLayout(header);
+	auto *canvas = new WorkflowCanvas(&dialog);
+	auto *triggerForm = canvas->addNode("1  Trigger", "automation-trigger-node");
+	auto *conditionForm = canvas->addNode("2  Condition", "automation-condition-node");
+	auto *actionForm = canvas->addNode("3  Action", "automation-action-node");
+	outer->addWidget(canvas, 1);
 	QJsonArray drafts = rules_;
 	if (drafts.isEmpty())
 		drafts.append(QJsonObject{});
@@ -291,16 +405,16 @@ void ChatTriggers::open()
 	ruleRow->addWidget(selector, 1);
 	ruleRow->addWidget(add);
 	ruleRow->addWidget(remove);
-	form->addRow("Rule", ruleRow);
+	header->addRow("Rule", ruleRow);
 
 	auto *enabled = new QCheckBox("Enable this trigger");
 	enabled->setObjectName("chat-trigger-enabled");
 
-	form->addRow(enabled);
+	triggerForm->addRow(enabled);
 	auto *hint = new QLabel(
-		"Chat requires Chatterino12 native event sharing and an authorized user ID. For local hotkeys, assign the selected automation slot in OBS Settings > Hotkeys. Actions are suspended in Studio Mode and while editing.");
+		"Edit a rule from trigger to condition to action. Automation is paused while editing or in Studio Mode.");
 	hint->setWordWrap(true);
-	form->addRow(hint);
+	header->addRow(hint);
 	auto *trigger = new QComboBox;
 	trigger->setObjectName("chat-trigger-source");
 	trigger->addItem("Chat command", "chat");
@@ -308,24 +422,24 @@ void ChatTriggers::open()
 	trigger->addItem("Interval timer", "timer");
 	trigger->addItem("Channel reward redemption", "reward");
 	trigger->addItem("OBS lifecycle event", "lifecycle");
-	form->addRow("Trigger", trigger);
+	triggerForm->addRow("Trigger", trigger);
 	auto *lifecycle = new QComboBox;
 	lifecycle->setObjectName("chat-trigger-lifecycle-event");
 	for (const auto &entry : lifecycleEvents)
 		lifecycle->addItem(entry.label, entry.id);
-	form->addRow("OBS event", lifecycle);
+	triggerForm->addRow("OBS event", lifecycle);
 	auto *hotkeySlot = new QComboBox;
 	hotkeySlot->setObjectName("chat-trigger-hotkey-slot");
 	for (int i = 1; i <= int(hotkeys_.size()); ++i)
 		hotkeySlot->addItem(QString("Automation slot %1").arg(i), i);
-	form->addRow("Hotkey slot", hotkeySlot);
+	triggerForm->addRow("Hotkey slot", hotkeySlot);
 
 	auto *platform = new QComboBox;
 	platform->setObjectName("chat-trigger-platform");
 	platform->addItem("Twitch", "twitch");
 	platform->addItem("Kick", "kick");
 
-	form->addRow("Platform", platform);
+	triggerForm->addRow("Platform", platform);
 	auto line = [&](const char *name, int max) {
 		auto *edit = new QLineEdit;
 		edit->setObjectName(name);
@@ -335,19 +449,22 @@ void ChatTriggers::open()
 	auto *channel = line("chat-trigger-channel", 100);
 	auto *user = line("chat-trigger-user", 128);
 	auto *command = line("chat-trigger-command", 64);
-	form->addRow("Channel", channel);
-	form->addRow("Authorized provider user ID", user);
-	form->addRow("Exact command", command);
+	triggerForm->addRow("Channel", channel);
+	triggerForm->addRow("Authorized provider user ID", user);
+	triggerForm->addRow("Exact command", command);
 	auto *rewardId = line("chat-trigger-reward-id", 128);
-	form->addRow("Exact reward ID (any viewer)", rewardId);
+	triggerForm->addRow("Exact reward ID (any viewer)", rewardId);
 	auto *timerName = line("chat-trigger-timer-name", 64);
 	auto *seconds = new QSpinBox;
 	seconds->setObjectName("chat-trigger-timer-seconds");
 	seconds->setRange(2, 86400);
 	seconds->setValue(60);
 	seconds->setSuffix(" s");
-	form->addRow("Timer name", timerName);
-	form->addRow("Interval", seconds);
+	triggerForm->addRow("Timer name", timerName);
+	triggerForm->addRow("Interval", seconds);
+	auto *triggerHint = new QLabel;
+	triggerHint->setWordWrap(true);
+	triggerForm->addRow(triggerHint);
 	auto updateTrigger = [&] {
 		const bool hotkey = trigger->currentData() == "hotkey";
 		const bool timer = trigger->currentData() == "timer";
@@ -362,6 +479,22 @@ void ChatTriggers::open()
 		user->setEnabled(!hotkey && !timer && !reward && !native);
 		command->setEnabled(!hotkey && !timer && !reward && !native);
 		rewardId->setEnabled(reward);
+		triggerForm->setRowVisible(lifecycle, native);
+		triggerForm->setRowVisible(hotkeySlot, hotkey);
+		triggerForm->setRowVisible(timerName, timer);
+		triggerForm->setRowVisible(seconds, timer);
+		triggerForm->setRowVisible(platform, !hotkey && !timer && !native);
+		triggerForm->setRowVisible(channel, !hotkey && !timer && !native);
+		triggerForm->setRowVisible(user, !hotkey && !timer && !reward && !native);
+		triggerForm->setRowVisible(command, !hotkey && !timer && !reward && !native);
+		triggerForm->setRowVisible(rewardId, reward);
+		triggerHint->setText(
+			hotkey  ? "Assign this slot in OBS Settings → Hotkeys."
+			: timer ? "First run occurs after one full interval."
+			: reward
+				? "Any viewer redeeming this exact reward can trigger the action. Enable native event sharing in Chatterino12."
+			: native ? "Completed OBS output event, not a start or stop request."
+				 : "Enable native event sharing for this channel in Chatterino12.");
 	};
 	connect(trigger, &QComboBox::currentIndexChanged, &dialog, [&](int) { updateTrigger(); });
 
@@ -370,7 +503,7 @@ void ChatTriggers::open()
 	kind->addItem("Scene item visibility", "visibility");
 	kind->addItem("Run saved timeline", "timeline");
 	kind->addItem("Update integer variable", "counter");
-	form->addRow("Action type", kind);
+	actionForm->addRow("Action type", kind);
 	auto *path = new QLineEdit;
 	path->setObjectName("chat-trigger-sequence");
 	path->setMaxLength(1024);
@@ -378,12 +511,12 @@ void ChatTriggers::open()
 	auto *fileRow = new QHBoxLayout;
 	fileRow->addWidget(path, 1);
 	fileRow->addWidget(browse);
-	form->addRow("Sequence file", fileRow);
+	actionForm->addRow("Sequence file", fileRow);
 	auto *queue = new QComboBox;
 	queue->setObjectName("chat-trigger-queue");
 	queue->addItem("Refuse if busy", "drop");
 	queue->addItem("Wait in shared queue", "fifo");
-	form->addRow("When sequence busy", queue);
+	actionForm->addRow("When sequence busy", queue);
 
 	connect(browse, &QPushButton::clicked, &dialog, [&] {
 		const auto selected = QFileDialog::getOpenFileName(&dialog, "Choose saved timeline", path->text(),
@@ -394,16 +527,18 @@ void ChatTriggers::open()
 
 	auto *target = new QComboBox;
 	target->setObjectName("chat-trigger-target");
+	target->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+	target->setMinimumContentsLength(18);
 	target->addItem("Select a scene item", QString());
 	for (const auto &entry : MacroParameter::targets())
 		if (SceneItemTarget::isExplicit(entry.sourceUuid))
 			target->addItem(entry.label, entry.sourceUuid);
-	form->addRow("Scene item", target);
+	actionForm->addRow("Scene item", target);
 	auto *visible = new QComboBox;
 	visible->addItem("Hide", false);
 	visible->addItem("Show", true);
 
-	form->addRow("Action", visible);
+	actionForm->addRow("Action", visible);
 	auto *varName = line("chat-trigger-variable", 64);
 	auto *varOp = new QComboBox;
 	varOp->setObjectName("chat-trigger-variable-op");
@@ -416,11 +551,9 @@ void ChatTriggers::open()
 		return box;
 	};
 	auto *amount = spin("chat-trigger-variable-value");
-	auto *variableRow = new QHBoxLayout;
-	variableRow->addWidget(varName, 1);
-	variableRow->addWidget(varOp);
-	variableRow->addWidget(amount);
-	form->addRow("Variable", variableRow);
+	actionForm->addRow("Variable name", varName);
+	actionForm->addRow("Operation", varOp);
+	actionForm->addRow("Value", amount);
 	auto *conditionName = line("chat-trigger-condition-name", 64);
 	auto *conditionOp = new QComboBox;
 	conditionOp->setObjectName("chat-trigger-condition-op");
@@ -428,18 +561,24 @@ void ChatTriggers::open()
 	for (const auto *op : {"==", "!=", ">=", "<=", ">", "<"})
 		conditionOp->addItem(op, op);
 	auto *threshold = spin("chat-trigger-condition-value");
-	auto *conditionRow = new QHBoxLayout;
-	conditionRow->addWidget(conditionName, 1);
-	conditionRow->addWidget(conditionOp);
-	conditionRow->addWidget(threshold);
-	form->addRow("Only if variable", conditionRow);
+	conditionForm->addRow("Comparison", conditionOp);
+	conditionForm->addRow("Variable", conditionName);
+	conditionForm->addRow("Compare to", threshold);
+	auto *gateHint = new QLabel;
+	gateHint->setWordWrap(true);
+	conditionForm->addRow(gateHint);
 	auto *status = new QLabel(variables_.valid() ? QString("Stored variables: %1").arg(variables_.values().size())
 						     : "Stored variables are invalid; variable actions disabled.");
-	form->addRow(status);
+	status->setWordWrap(true);
+	conditionForm->addRow(status);
 	auto updateCondition = [&] {
 		const bool gated = !conditionOp->currentData().toString().isEmpty();
 		conditionName->setEnabled(gated);
 		threshold->setEnabled(gated);
+		conditionForm->setRowVisible(conditionName, gated);
+		conditionForm->setRowVisible(threshold, gated);
+		gateHint->setText(gated ? "True → run action\nFalse or missing value → skip"
+					: "Always run the action when the trigger is admitted.");
 	};
 	connect(conditionOp, &QComboBox::currentIndexChanged, &dialog, [&](int) { updateCondition(); });
 
@@ -454,11 +593,18 @@ void ChatTriggers::open()
 		varName->setEnabled(counter);
 		varOp->setEnabled(counter);
 		amount->setEnabled(counter);
+		actionForm->setRowVisible(fileRow, timeline);
+		actionForm->setRowVisible(queue, timeline);
+		actionForm->setRowVisible(target, !timeline && !counter);
+		actionForm->setRowVisible(visible, !timeline && !counter);
+		actionForm->setRowVisible(varName, counter);
+		actionForm->setRowVisible(varOp, counter);
+		actionForm->setRowVisible(amount, counter);
 	};
 	connect(kind, &QComboBox::currentIndexChanged, &dialog, [&](int) { updateKind(); });
 
 	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
-	form->addRow(buttons);
+	outer->addWidget(buttons);
 	connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 	auto capture = [&]() {
 		QJsonObject result{{"version", 1},
@@ -561,21 +707,48 @@ void ChatTriggers::open()
 		updateCondition();
 		updateKind();
 	};
+	auto ruleLabel = [](const QJsonObject &rule, int i) {
+		QString title;
+		const auto type = rule["trigger"].toString();
+		if (type == "hotkey")
+			title = QString("Hotkey %1").arg(rule["slot"].toInt());
+		else if (type == "timer")
+			title = "Timer: " + rule["timerName"].toString();
+		else if (type == "reward")
+			title = "Reward: " + rule["rewardId"].toString();
+		else if (type == "lifecycle")
+			title = "OBS: " + rule["event"].toString();
+		else
+			title = rule["command"].toString();
+		if (title.isEmpty())
+			title = "New rule";
+		else {
+			if (!rule["channel"].toString().isEmpty())
+				title += " · " + rule["channel"].toString();
+			if (rule["kind"] == "timeline")
+				title += " · Sequence";
+			else if (rule["kind"] == "counter")
+				title += " · Variable";
+			else
+				title += rule["visible"].toBool() ? " · Show" : " · Hide";
+			if (!rule["enabled"].toBool())
+				title += " (disabled)";
+		}
+		return QString::number(i + 1) + ". " + title;
+	};
 	auto refresh = [&]() {
 		const QSignalBlocker blocked(selector);
 		selector->clear();
-		for (int i = 0; i < drafts.size(); ++i) {
-			const auto rule = drafts.at(i).toObject();
-			const auto cmd = rule["trigger"] == "hotkey"   ? QString("Hotkey %1").arg(rule["slot"].toInt())
-					 : rule["trigger"] == "timer"  ? "Timer: " + rule["timerName"].toString()
-					 : rule["trigger"] == "reward" ? "Reward: " + rule["rewardId"].toString()
-					 : rule["trigger"] == "lifecycle" ? "OBS: " + rule["event"].toString()
-									  : rule["command"].toString();
-			selector->addItem(QString::number(i + 1) + ". " +
-					  (cmd.isEmpty() ? "New rule" : cmd + " — " + rule["channel"].toString()));
-		}
+		for (int i = 0; i < drafts.size(); ++i)
+			selector->addItem(ruleLabel(drafts.at(i).toObject(), i));
 		selector->setCurrentIndex(current);
 		add->setEnabled(drafts.size() < maxRules);
+	};
+	auto updateLabel = [&] {
+		if (selector->count() > current && current >= 0) {
+			const QSignalBlocker blocked(selector);
+			selector->setItemText(current, ruleLabel(capture(), current));
+		}
 	};
 	connect(selector, &QComboBox::currentIndexChanged, &dialog, [&](int index) {
 		if (index < 0 || index >= drafts.size() || index == current)
@@ -604,6 +777,13 @@ void ChatTriggers::open()
 	});
 	refresh();
 	load();
+	for (auto *box : {trigger, lifecycle, hotkeySlot, platform, kind, visible})
+		connect(box, &QComboBox::currentIndexChanged, &dialog, [&](int) { updateLabel(); });
+	for (auto *edit : {channel, command, rewardId, timerName})
+		connect(edit, &QLineEdit::textChanged, &dialog, [&](const QString &) { updateLabel(); });
+	connect(enabled, &QCheckBox::toggled, &dialog, [&](bool) { updateLabel(); });
+	connect(target, &QComboBox::currentTextChanged, target, &QWidget::setToolTip);
+	target->setToolTip(target->currentText());
 	connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
 		drafts.replace(current, capture());
 		QJsonArray next;
@@ -645,7 +825,8 @@ void ChatTriggers::open()
 		obs_frontend_save();
 		dialog.accept();
 	});
-	dialog.resize(520, 280);
+	const auto available = dialog.screen()->availableGeometry();
+	dialog.resize(qMin(1060, available.width() - 60), qMin(600, available.height() - 80));
 	dialog.exec();
 	dialog_.clear();
 	resumeInputs();

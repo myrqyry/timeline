@@ -304,3 +304,23 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   but not independently exercised; no network stream started. Lifecycle
   sequence/counter paths, collection/Studio Mode transitions and output
   shutdown event order not separately qualified. No install/push.
+
+- Visual automation workflow editor (2026-12-03): native editable
+  Trigger → Condition → Action cards, contextual field rows, live
+  draft labels, target tooltip, wide horizontal/narrow stacked scrolling
+  layout, OBS theme inheritance. Tools menu renamed Timeline Automation
+  Triggers; stable object names and existing rule schema/runtime retained.
+  RED old module lacked the nodes; subsequent RED live label missing.
+  Screenshot inspection revealed wrapped QFormLayout row geometry issue
+  after trigger switching despite isVisible() passing; replaced node rows
+  with explicit widget containers and inspected corrected wide/narrow
+  screenshots. GREEN 14/14 actual OBS editor checks, including resizing
+  and saved-rule execution. Full regressions 70/70 chat/hotkey, 10/10 timer,
+  10/10 reward, 16/16 recording lifecycle, 48/48 native API, 149/149
+  strict Qt/libobs, rhythm-trigger and 12 variable checks.
+  Evidence /tmp/timeline-workflow-{editor-red,editor-final,refine-red,ctest,chat,action,timer,reward,lifecycle,regression-status}.log
+  and /tmp/timeline-chat-trigger.5VY0rU/home/workflow-editor{,-narrow}.png.
+  Fixed three-stage flow, not free-form node wiring or general branching.
+  Only current Linux OBS theme visually inspected; other themes/platforms
+  and physical keyboard navigation not independently qualified.
+  No install or push.
