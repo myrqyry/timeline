@@ -43,7 +43,7 @@ stages stack vertically inside a scrolling viewport, with Save and Cancel
 remaining outside it. The UI inherits OBS/Qt theme styling.
 
 The visual flow represents the existing fixed execution model, not arbitrary
-graph wiring: one trigger, one optional comparison, a primary action and
+graph wiring: one trigger, an optional condition group, a primary action and
 an optional false-branch action per rule. A saved sequence can contain
 multiple timed cues. Existing rules require no migration; selecting, adding,
 removing, saving and canceling rules retain their existing behavior.
@@ -202,6 +202,17 @@ evaluate their condition when dispatched. Sequence requests evaluate at
 actual start, including after waiting in the FIFO; changing a variable
 while a request waits can prevent it from running. Conditions are not
 continuously evaluated after playback begins.
+
+Use **Comparisons** to choose one to four comparisons. With more than one,
+**Match** selects All (AND) or Any (OR). Each comparison can use a different
+integer variable, operator and threshold. Every referenced value must be
+available and valid before either branch may run: a missing value makes the
+whole group indeterminate, even if another comparison is already true or
+false. Groups are flat (no nested or mixed operators). A queued sequence
+rechecks the entire condition group under the same policy as a single
+comparison. Compound conditions use version 9 rules with a validated
+baseVersion; older builds refuse these rules rather than ignoring terms.
+Single comparisons and existing version 8 branch rules remain compatible.
 
 For a configured comparison, the **If false** section offers Skip (the
 default) or any of the three action types: scene-item visibility, saved

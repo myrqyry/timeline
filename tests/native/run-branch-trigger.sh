@@ -14,8 +14,8 @@ printf '[General]\nFirstRun=true\n' >"$cfg/user.ini"
 for phase in initial restart; do
   args=(BRANCH_PROBE=1)
   [[ "$phase" != restart ]] || args+=(BRANCH_RESTART=1)
-  expected=11
-  [[ "$phase" != restart ]] || expected=2
+  expected=18
+  [[ "$phase" != restart ]] || expected=3
   set +e
   timeout 24s xvfb-run -a -s '-screen 0 1600x1000x24' env HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_CACHE_HOME="$home/.cache" XDG_DATA_HOME="$home/.local/share" LIBGL_ALWAYS_SOFTWARE=1 "${args[@]}" obs --multi --disable-shutdown-check --no-updater >"$root/$phase.log" 2>&1
   rc=$?

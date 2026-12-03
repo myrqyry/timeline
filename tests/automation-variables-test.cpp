@@ -1,5 +1,6 @@
 #include "automation-variables.h"
 #include <QCoreApplication>
+#include <QJsonArray>
 #include <cstdio>
 int main(int argc, char **argv)
 {
@@ -22,6 +23,29 @@ int main(int argc, char **argv)
 	check("comparisons", v.matches(condition(">", 0)) && v.matches(condition(">=", 1)) &&
 				     v.matches(condition("<", 2)) && v.matches(condition("<=", 1)) &&
 				     v.matches(condition("!=", 2)));
+	auto group = [&](const char *mode, const QJsonArray &terms) {
+		return QJsonObject{{"mode", mode}, {"terms", terms}};
+	};
+	check("compound_all_true",
+	      v.evaluate(group("all", {condition(">=", 1), condition("<", 2)})) == std::optional<bool>(true));
+	check("compound_all_false",
+	      v.evaluate(group("all", {condition(">=", 1), condition(">", 2)})) == std::optional<bool>(false));
+	check("compound_any_true",
+	      v.evaluate(group("any", {condition(">", 2), condition("==", 1)})) == std::optional<bool>(true));
+	check("compound_any_false",
+	      v.evaluate(group("any", {condition(">", 2), condition("==", 3)})) == std::optional<bool>(false));
+	auto missing = condition("==", 0);
+	missing["name"] = "missing";
+	check("compound_missing_all", !v.evaluate(group("all", {condition(">", 2), missing})).has_value());
+	check("compound_missing_any", !v.evaluate(group("any", {condition("==", 1), missing})).has_value());
+	check("compound_nested_refused",
+	      !v.evaluate(group("all", {condition("==", 1), group("any", {condition("==", 1), condition("==", 2)})}))
+		       .has_value());
+	check("compound_empty_refused", !AutomationVariables::validCondition(group("all", {})));
+	check("compound_one_refused", !AutomationVariables::validCondition(group("all", {condition("==", 1)})));
+	check("compound_overlimit", !AutomationVariables::validCondition(
+					    group("any", {condition("==", 1), condition("==", 1), condition("==", 1),
+							  condition("==", 1), condition("==", 1)})));
 	check("set", v.update("points", "set", AutomationVariables::limit));
 	check("overflow_refused",
 	      !v.update("points", "add", 1) && v.matches(condition("==", AutomationVariables::limit)));

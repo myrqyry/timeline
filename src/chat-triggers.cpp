@@ -264,6 +264,21 @@ bool ChatTriggers::validRule(const QJsonObject &rule)
 	const auto platform = rule["platform"].toString();
 	const auto target = rule["target"].toString();
 	const auto version = rule["version"].toInt(-1);
+	if (version == 9) {
+		const int baseVersion = rule["baseVersion"].toInt(-1);
+		const auto condition = rule["condition"].toObject();
+		if (baseVersion < 3 || baseVersion > 7 || !condition.contains("terms") ||
+		    !AutomationVariables::validCondition(condition) ||
+		    (rule.contains("otherwise") &&
+		     (!rule["otherwise"].isObject() || !validAlternateAction(rule["otherwise"].toObject()))))
+			return false;
+		auto base = rule;
+		base["version"] = baseVersion;
+		base["condition"] = condition["terms"].toArray().first().toObject();
+		base.remove("baseVersion");
+		base.remove("otherwise");
+		return validRule(base);
+	}
 	if (version == 8) {
 		const int baseVersion = rule["baseVersion"].toInt(-1);
 		if (baseVersion < 3 || baseVersion > 7 || !rule["condition"].isObject() ||
@@ -305,7 +320,7 @@ bool ChatTriggers::validRule(const QJsonObject &rule)
 	}
 	if (rule.contains("condition") &&
 	    ((version != 3 && version != 4 && version != 5 && version != 6 && version != 7) ||
-	     !rule["condition"].isObject() || !AutomationVariables::validCondition(rule["condition"].toObject())))
+	     !rule["condition"].isObject() || !AutomationVariables::validComparison(rule["condition"].toObject())))
 		return false;
 	if ((version == 3 || version == 4 || version == 5 || version == 6 || version == 7) && rule["kind"] == "counter")
 		return AutomationVariables::validName(rule["name"].toString()) &&
@@ -666,6 +681,39 @@ void ChatTriggers::open()
 	conditionForm->addRow("Comparison", conditionOp);
 	conditionForm->addRow("Variable", conditionName);
 	conditionForm->addRow("Compare to", threshold);
+	auto *termCount = new QSpinBox;
+	termCount->setObjectName("automation-condition-count");
+	termCount->setRange(1, AutomationVariables::maxTerms);
+	conditionForm->addRow("Comparisons", termCount);
+	auto *mode = new QComboBox;
+	mode->setObjectName("automation-condition-mode");
+	mode->addItem("All (AND)", "all");
+	mode->addItem("Any (OR)", "any");
+	conditionForm->addRow("Match", mode);
+	struct ExtraTerm {
+		QGroupBox *box;
+		QLineEdit *name;
+		QComboBox *op;
+		QSpinBox *value;
+	};
+	std::array<ExtraTerm, AutomationVariables::maxTerms - 1> extra{};
+	for (size_t i = 0; i < extra.size(); ++i) {
+		const auto suffix = QByteArray::number(i + 2);
+		auto *box = new QGroupBox(QString("Comparison %1").arg(i + 2));
+		auto *form = new WorkflowNodeForm(box);
+		auto *name = line(("automation-condition-name-" + suffix).constData(), 64);
+		auto *op = new QComboBox;
+		op->setObjectName("automation-condition-op-" + suffix);
+		for (int j = 1; j < conditionOp->count(); ++j)
+			op->addItem(conditionOp->itemText(j), conditionOp->itemData(j));
+		auto *value = spin(("automation-condition-value-" + suffix).constData());
+		form->addRow("Variable", name);
+		form->addRow("Comparison", op);
+		form->addRow("Compare to", value);
+		conditionForm->addRow(box);
+		extra[i] = {box, name, op, value};
+	}
+
 	auto *gateHint = new QLabel;
 	gateHint->setWordWrap(true);
 	conditionForm->addRow(gateHint);
@@ -679,6 +727,11 @@ void ChatTriggers::open()
 		threshold->setEnabled(gated);
 		conditionForm->setRowVisible(conditionName, gated);
 		conditionForm->setRowVisible(threshold, gated);
+		conditionForm->setRowVisible(termCount, gated);
+		conditionForm->setRowVisible(mode, gated && termCount->value() > 1);
+		for (size_t i = 0; i < extra.size(); ++i)
+			conditionForm->setRowVisible(extra[i].box, gated && int(i) + 2 <= termCount->value());
+
 		actionForm->setRowVisible(alternate, gated);
 		qobject_cast<QGroupBox *>(actionForm->parentWidget())
 			->setTitle(gated ? "3  If true / If false" : "3  Action");
@@ -687,6 +740,7 @@ void ChatTriggers::open()
 			      : "Always run the action when the trigger is admitted.");
 	};
 	connect(conditionOp, &QComboBox::currentIndexChanged, &dialog, [&](int) { updateCondition(); });
+	connect(termCount, &QSpinBox::valueChanged, &dialog, [&](int) { updateCondition(); });
 
 	auto updateKind = [&] {
 		const bool timeline = kind->currentData() == "timeline";
@@ -795,6 +849,17 @@ void ChatTriggers::open()
 			result["version"] = 8;
 			result["otherwise"] = other;
 		}
+		if (result.contains("condition") && termCount->value() > 1) {
+			QJsonArray terms{result["condition"].toObject()};
+			for (int i = 0; i < termCount->value() - 1; ++i)
+				terms.append(QJsonObject{{"name", extra[i].name->text().trimmed()},
+							 {"op", extra[i].op->currentData().toString()},
+							 {"value", extra[i].value->value()}});
+			if (!result.contains("baseVersion"))
+				result["baseVersion"] = result["version"].toInt();
+			result["version"] = 9;
+			result["condition"] = QJsonObject{{"mode", mode->currentData().toString()}, {"terms", terms}};
+		}
 		return result;
 	};
 	auto load = [&]() {
@@ -823,7 +888,17 @@ void ChatTriggers::open()
 		varName->setText(rule["name"].toString());
 		varOp->setCurrentIndex(qMax(0, varOp->findData(rule["operation"].toString())));
 		amount->setValue(rule["amount"].toInt());
-		const auto condition = rule["condition"].toObject();
+		const auto storedCondition = rule["condition"].toObject();
+		const auto terms = storedCondition["terms"].toArray();
+		const auto condition = terms.isEmpty() ? storedCondition : terms.first().toObject();
+		termCount->setValue(terms.isEmpty() ? 1 : terms.size());
+		mode->setCurrentIndex(storedCondition["mode"] == "any" ? 1 : 0);
+		for (size_t i = 0; i < extra.size(); ++i) {
+			const auto term = int(i) + 1 < terms.size() ? terms.at(int(i) + 1).toObject() : QJsonObject{};
+			extra[i].name->setText(term["name"].toString());
+			extra[i].op->setCurrentIndex(qMax(0, extra[i].op->findData(term["op"].toString())));
+			extra[i].value->setValue(term["value"].toInt());
+		}
 		conditionName->setText(condition["name"].toString());
 		conditionOp->setCurrentIndex(qMax(0, conditionOp->findData(condition["op"].toString())));
 		threshold->setValue(condition["value"].toInt());
@@ -867,6 +942,8 @@ void ChatTriggers::open()
 				title += " · Variable";
 			else
 				title += rule["visible"].toBool() ? " · Show" : " · Hide";
+			if (rule["condition"].toObject().contains("terms"))
+				title += rule["condition"].toObject()["mode"] == "all" ? " · AND" : " · OR";
 			if (rule.contains("otherwise"))
 				title += " · If/else";
 			if (!rule["enabled"].toBool())
@@ -920,6 +997,8 @@ void ChatTriggers::open()
 	for (auto *edit : {channel, command, rewardId, timerName})
 		connect(edit, &QLineEdit::textChanged, &dialog, [&](const QString &) { updateLabel(); });
 	connect(enabled, &QCheckBox::toggled, &dialog, [&](bool) { updateLabel(); });
+	connect(termCount, &QSpinBox::valueChanged, &dialog, [&](int) { updateLabel(); });
+	connect(mode, &QComboBox::currentIndexChanged, &dialog, [&](int) { updateLabel(); });
 	connect(target, &QComboBox::currentTextChanged, target, &QWidget::setToolTip);
 	target->setToolTip(target->currentText());
 	connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {

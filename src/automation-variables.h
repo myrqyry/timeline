@@ -1,6 +1,7 @@
 #pragma once
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonArray>
 #include <QRegularExpression>
 #include <cmath>
 #include <optional>
@@ -21,16 +22,43 @@ public:
 		const double n = value.toDouble();
 		return value.isDouble() && std::isfinite(n) && n >= -limit && n <= limit && std::floor(n) == n;
 	}
-	static bool validCondition(const QJsonObject &condition)
+	static bool validComparison(const QJsonObject &condition)
 	{
 		const auto op = condition["op"].toString();
-		return validName(condition["name"].toString()) && validNumber(condition["value"]) &&
+		return condition.size() == 3 && validName(condition["name"].toString()) &&
+		       validNumber(condition["value"]) &&
 		       (op == "==" || op == "!=" || op == ">=" || op == "<=" || op == ">" || op == "<");
+	}
+	static constexpr int maxTerms = 4;
+	static bool validCondition(const QJsonObject &condition)
+	{
+		if (!condition.contains("terms"))
+			return validComparison(condition);
+		const auto terms = condition["terms"].toArray();
+		if (condition.size() != 2 || (condition["mode"] != "all" && condition["mode"] != "any") ||
+		    terms.size() < 2 || terms.size() > maxTerms)
+			return false;
+		for (const auto &term : terms)
+			if (!term.isObject() || !validComparison(term.toObject()))
+				return false;
+		return true;
 	}
 	std::optional<bool> evaluate(const QJsonObject &condition) const
 	{
 		if (!validCondition(condition) || !valid_)
 			return std::nullopt;
+		if (condition.contains("terms")) {
+			const bool all = condition["mode"] == "all";
+			bool result = all;
+			for (const auto &term : condition["terms"].toArray()) {
+				const auto value = evaluate(term.toObject());
+				// Deliberately fail closed even if another term determines the result.
+				if (!value.has_value())
+					return std::nullopt;
+				result = all ? result && *value : result || *value;
+			}
+			return result;
+		}
 		const auto v = values_.value(condition["name"].toString());
 		if (!validNumber(v))
 			return std::nullopt;

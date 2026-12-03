@@ -364,6 +364,10 @@ static void branchProbe()
 		emitChat("restart-branch", "room", "123", "live", "!branch");
 		QCoreApplication::processEvents();
 		check("branch_persisted", !obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+		obs_sceneitem_set_visible(item, true);
+		emitChat("restart-compound", "room", "123", "live", "!compoundall");
+		QCoreApplication::processEvents();
+		check("compound_persisted", !obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
 		finish();
 		return;
 	}
@@ -439,6 +443,34 @@ static void branchProbe()
 		otherwise->setCurrentIndex(otherwise->findData("counter"));
 		dialog->findChild<QLineEdit *>("automation-else-variable")->setText("alternate");
 		dialog->findChild<QSpinBox *>("automation-else-amount")->setValue(7);
+		auto configureCompound = [&](const char *cmd, const char *modeName, const char *secondName,
+					     int firstValue) {
+			configureGated(cmd, "points", firstValue);
+			auto *count = dialog->findChild<QSpinBox *>("automation-condition-count");
+			auto *mode = dialog->findChild<QComboBox *>("automation-condition-mode");
+			count->setValue(2);
+			mode->setCurrentIndex(mode->findData(modeName));
+			dialog->findChild<QLineEdit *>("automation-condition-name-2")->setText(secondName);
+			auto *op2 = dialog->findChild<QComboBox *>("automation-condition-op-2");
+			op2->setCurrentIndex(op2->findData(">="));
+			dialog->findChild<QSpinBox *>("automation-condition-value-2")->setValue(7);
+			otherwise->setCurrentIndex(otherwise->findData("visibility"));
+			elseTarget->setCurrentIndex(elseTarget->findData(target(other)));
+		};
+		configureCompound("!compoundall", "all", "alternate", 2);
+		dialog->resize(1060, 820);
+		QCoreApplication::processEvents();
+		QCoreApplication::processEvents();
+
+		check("compound_editor",
+		      dialog->findChild<QLineEdit *>("automation-condition-name-2")->isVisible() &&
+			      dialog->findChild<QComboBox *>("automation-condition-mode")->isVisible());
+		check("compound_row_rendered",
+		      !dialog->findChild<QLineEdit *>("automation-condition-name-2")->visibleRegion().isEmpty() &&
+			      !dialog->findChild<QSpinBox *>("automation-condition-value-2")->visibleRegion().isEmpty());
+		check("compound_screenshot", dialog->grab().save(QDir::home().filePath("automation-compound.png")));
+		configureCompound("!compoundany", "any", "alternate", 3);
+		configureCompound("!compoundmissing", "any", "absent", 1);
 		configureGated("!verifyalt", "alternate", 7);
 		auto *box = dialog->findChild<QComboBox *>("chat-trigger-target");
 		box->setCurrentIndex(box->findData(target(other)));
@@ -465,6 +497,18 @@ static void branchProbe()
 		QCoreApplication::processEvents();
 		check("branch_false_counter", obs_sceneitem_visible(item) && !obs_sceneitem_visible(other));
 		obs_sceneitem_set_visible(other, true);
+		emitChat("compound-false", "room", "123", "live", "!compoundall");
+		QCoreApplication::processEvents();
+		check("compound_all_false_branch", obs_sceneitem_visible(item) && !obs_sceneitem_visible(other));
+		obs_sceneitem_set_visible(other, true);
+		emitChat("compound-any", "room", "123", "live", "!compoundany");
+		QCoreApplication::processEvents();
+		check("compound_any_true_branch", !obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+		obs_sceneitem_set_visible(item, true);
+		emitChat("compound-missing", "room", "123", "live", "!compoundmissing");
+		QCoreApplication::processEvents();
+		check("compound_missing_skips", obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+		obs_sceneitem_set_visible(other, true);
 		emitChat("false-sequence", "room", "123", "live", "!branchseq");
 		QCoreApplication::processEvents();
 		QTimer::singleShot(800, main, [=] {
@@ -483,6 +527,11 @@ static void branchProbe()
 					emitChat("true-branch", "room", "123", "live", "!branch");
 					QCoreApplication::processEvents();
 					check("branch_true_only",
+					      !obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+					obs_sceneitem_set_visible(item, true);
+					emitChat("compound-true", "room", "123", "live", "!compoundall");
+					QCoreApplication::processEvents();
+					check("compound_all_true_branch",
 					      !obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
 					finish();
 				});

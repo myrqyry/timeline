@@ -347,3 +347,20 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   Fixed topology, single comparison and two action branches, not arbitrary
   graph wiring; branch producer integration exercised via chat fixtures,
   not independently for all producer types. No installation or push.
+
+- Compound automation conditions (2026-12-03): one to four comparisons,
+  flat All/Any groups, strict leaf validation, all operands must be
+  available even if another term determines the Boolean result.
+  Reuse existing tri-state branch and queued-sequence recheck semantics.
+  Version 9 with validated baseVersion; existing single and v8 rules
+  remain compatible. Contextual condition editor controls and rule labels.
+  RED 4 new Boolean result checks failed on old implementation; GREEN
+  25/25 variable tests, 21/21 branch/compound OBS checks over two launches,
+  including AND false/true, OR true, missing group refusal, restart
+  persistence and rendered second comparison. Screenshot inspected.
+  All existing integration scripts and CTest passed (149 Qt/libobs,
+  rhythm, variables). Evidence /tmp/timeline-compound-{red,unit,final,ctest}.log,
+  /tmp/timeline-compound-*.exit and /tmp/timeline-chat-trigger.v60Nnn.
+  Flat groups only; no nested/mixed Boolean trees. Compound-specific
+  queued sequence behavior shares verified recheck path but not separately
+  exercised with a changing second term. No install or push.
