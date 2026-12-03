@@ -110,3 +110,19 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   /tmp/timeline-action-registry.JF9kvO/obs.log. No production consumer, install,
   push or generalized workflow runtime. List pagination is live; path/color/
   list controls and arbitrary scripts are not exposed by this slice.
+
+- Native chat command trigger (2026-12-03): production Timeline Tools dialog
+  and opt-in per-collection rule consuming Chatterino12's versioned signal;
+  one exact command and explicit provider/channel/user ID to an exact
+  scene-item show/hide action through the native action API. Queued GUI
+  dispatch, generation cancellation on edit/collection switch, cooldown,
+  bounded dedupe and live-message freshness checks; no chat-supplied
+  executable values. RED actual OBS probe found no Tools action. GREEN
+  12/12 native UI/signal/action checks plus 2/2 restart checks (saved rule
+  loaded and changed real scene-item visibility); existing action registry
+  48/48 and strict Qt/libobs 149 passed, rhythm-trigger passed. Evidence
+  /tmp/timeline-chat-trigger.ws6jmo/{obs,restart}.log,
+  /tmp/timeline-chat-action-regression.log and /tmp/timeline-chat-ctest.log.
+  Synthetic native producer exercised the actual consumer; authenticated
+  provider delivery, Studio Mode and collection-switch edge cases not
+  separately probed. No production install or push. See docs/CHAT_TRIGGERS.md.

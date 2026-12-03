@@ -1,0 +1,39 @@
+#pragma once
+#include <obs-frontend-api.h>
+#include <obs.h>
+#include <QAction>
+#include <QDialog>
+#include <QElapsedTimer>
+#include <QJsonObject>
+#include <QObject>
+#include <QPointer>
+#include <QQueue>
+#include <QSet>
+#include <functional>
+
+class ChatTriggers final : public QObject {
+public:
+	using Run = std::function<bool(const QJsonObject &)>;
+	explicit ChatTriggers(Run run);
+	~ChatTriggers() override;
+
+private:
+	void open();
+	void invalidate();
+	void receive(calldata_t *data);
+	static void signal(void *ptr, const char *name, calldata_t *data);
+	static void frontend(enum obs_frontend_event event, void *ptr);
+	static void save(obs_data_t *data, bool saving, void *ptr);
+	static bool validRule(const QJsonObject &rule);
+	Run run_;
+	QPointer<QAction> menu_;
+	QPointer<QDialog> dialog_;
+	QJsonObject rule_;
+	QByteArray invalidSaved_;
+	QElapsedTimer clock_;
+	QQueue<QString> seenOrder_;
+	QSet<QString> seen_;
+	qint64 lastDispatch_ = -1000;
+	quint64 generation_ = 0;
+	bool ready_ = false, loaded_ = false, pending_ = false;
+};

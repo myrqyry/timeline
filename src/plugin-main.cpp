@@ -12,6 +12,7 @@
 #include <QJsonDocument>
 #include <cstring>
 #include "native-action-api.h"
+#include "chat-triggers.h"
 #include <mutex>
 #include <memory>
 #include "rhythm-triggers.h"
@@ -24,6 +25,7 @@
 
 static QPointer<TimelineDock> g_timelineDock;
 static std::unique_ptr<mqr::RhythmTriggers> rhythmTriggers;
+static std::unique_ptr<ChatTriggers> chatTriggers;
 static QPointer<MacroStripDock> g_macroStripDock;
 static obs_frontend_event_cb g_macroStripEventCb = nullptr;
 static QPointer<QTimer> g_transportTimer;
@@ -146,6 +148,12 @@ bool obs_module_load(void)
     rhythmTriggers=std::make_unique<mqr::RhythmTriggers>("timeline_rhythm_triggers_v1","Timeline Rhythm Triggers",
         []{return QList<QPair<QString,QString>>{{"start","Start from beginning"},{"stop","Stop and rewind"}};},
         [](const QString& action){return g_timelineDock&&g_timelineDock->runRhythmTrigger(action);});
+	chatTriggers = std::make_unique<ChatTriggers>([](const QJsonObject &request) {
+		const auto bytes = QJsonDocument(request).toJson(QJsonDocument::Compact);
+		char result[4096]{};
+		return timeline_native_action_v1(bytes.constData(), size_t(bytes.size()), result, sizeof result) &&
+		       QJsonDocument::fromJson(result).object()["ok"].toBool();
+	});
 	// Heartbeat includes stopped/paused states; consumers expire a stalled UI.
 	g_transportTimer = new QTimer(g_timelineDock);
 	g_transportTimer->setTimerType(Qt::PreciseTimer);
@@ -187,6 +195,7 @@ bool obs_module_load(void)
 
 void obs_module_unload(void)
 {
+	chatTriggers.reset();
 	g_nativeActionsFrontendLoaded = false;
 	g_nativeActionsReady = false;
 	rhythmTriggers.reset();

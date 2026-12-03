@@ -1,0 +1,171 @@
+#include <obs-module.h>
+#include <obs-frontend-api.h>
+#include <QApplication>
+#include <QAction>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDateTime>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLineEdit>
+#include <QMainWindow>
+#include <QPushButton>
+#include <QTimer>
+
+OBS_DECLARE_MODULE()
+static void check(const char *name, bool pass)
+{
+	blog(pass ? LOG_INFO : LOG_ERROR, "CHATTRIG %s=%d", name, pass);
+}
+static void emitChat(const QString &id, const QString &channel = "room", const QString &user = "123",
+		     const QString &origin = "live", const QString &command = "!hide")
+{
+	auto now = QDateTime::currentMSecsSinceEpoch();
+	QJsonObject identity{{"id", user}, {"platform", "twitch"}};
+	QJsonObject message{{"id", id},         {"platform", "twitch"}, {"channelName", channel},
+			    {"user", identity}, {"text", command},      {"timestamp", now}};
+	QJsonObject event{{"type", "message"}, {"platform", "twitch"}, {"channelName", channel}, {"origin", origin},
+			  {"id", id},          {"user", identity},     {"message", message},     {"timestamp", now}};
+	auto bytes = QJsonDocument(event).toJson(QJsonDocument::Compact);
+	calldata_t data;
+	calldata_init(&data);
+	calldata_set_int(&data, "sequence", 1);
+	calldata_set_string(&data, "type", "message");
+	calldata_set_string(&data, "platform", "twitch");
+	calldata_set_string(&data, "channel", qPrintable(channel));
+	calldata_set_string(&data, "json", bytes.constData());
+	signal_handler_signal(obs_get_signal_handler(), "chatterino7_chat_event_v1", &data);
+	calldata_free(&data);
+}
+static void probe()
+{
+	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	if (qEnvironmentVariableIsSet("CHAT_TRIGGER_RESTART")) {
+		auto *sceneSource = obs_get_source_by_name("Chat trigger probe");
+		auto *scene = sceneSource ? obs_scene_from_source(sceneSource) : nullptr;
+		auto *item = scene ? obs_scene_find_sceneitem_by_id(scene, 1) : nullptr;
+		auto *other = scene ? obs_scene_find_sceneitem_by_id(scene, 2) : nullptr;
+		check("restart_fixtures", item && other);
+		if (item && other) {
+			obs_sceneitem_set_visible(item, true);
+			emitChat("restart");
+			QCoreApplication::processEvents();
+			check("restart_saved_rule", !obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+		}
+		if (sceneSource)
+			obs_source_release(sceneSource);
+		main->close();
+		return;
+	}
+	auto *scene = obs_scene_create("Chat trigger probe");
+	auto *source = obs_source_create("color_source_v3", "Chat target", nullptr, nullptr);
+	auto *item = scene && source ? obs_scene_add(scene, source) : nullptr;
+	auto *other = scene && source ? obs_scene_add(scene, source) : nullptr;
+	check("fixtures", item && other);
+	auto *menu = main->findChild<QAction *>("timeline-chat-triggers");
+	check("menu", menu != nullptr);
+	if (!menu || !item || !other) {
+		if (scene)
+			obs_scene_release(scene);
+		if (source)
+			obs_source_release(source);
+		main->close();
+		return;
+	}
+	emitChat("before-enable");
+	QCoreApplication::processEvents();
+	check("disabled_default", obs_sceneitem_visible(item));
+	const QString target = QString("scene-item:v1:%1:%2:%3")
+				       .arg(QString::fromUtf8(obs_source_get_uuid(obs_scene_get_source(scene))))
+				       .arg(obs_sceneitem_get_id(item))
+				       .arg(QString::fromUtf8(obs_source_get_uuid(source)));
+	QTimer::singleShot(100, main, [target] {
+		auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+		if (!dialog) {
+			check("editor", false);
+			return;
+		}
+		auto *enabled = dialog->findChild<QCheckBox *>("chat-trigger-enabled");
+		auto *channel = dialog->findChild<QLineEdit *>("chat-trigger-channel");
+		auto *user = dialog->findChild<QLineEdit *>("chat-trigger-user");
+		auto *command = dialog->findChild<QLineEdit *>("chat-trigger-command");
+		auto *targetBox = dialog->findChild<QComboBox *>("chat-trigger-target");
+		auto *buttons = dialog->findChild<QDialogButtonBox *>();
+		bool found = enabled && channel && user && command && targetBox && buttons &&
+			     targetBox->findData(target) >= 0;
+		check("editor", found);
+		if (!found) {
+			dialog->reject();
+			return;
+		}
+		enabled->setChecked(true);
+		channel->setText("room");
+		user->setText("123");
+		command->setText("!hide");
+		targetBox->setCurrentIndex(targetBox->findData(target));
+		buttons->button(QDialogButtonBox::Save)->click();
+	});
+	menu->trigger();
+	emitChat("wrong-channel", "elsewhere");
+	emitChat("wrong-user", "room", "999");
+	emitChat("replay", "room", "123", "replay");
+	emitChat("wrong-command", "room", "123", "live", "!hide other");
+	QCoreApplication::processEvents();
+	check("nonmatching_refused", obs_sceneitem_visible(item));
+	emitChat("good");
+	check("queued_not_inline", obs_sceneitem_visible(item));
+	QCoreApplication::processEvents();
+	check("live_action", !obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+	obs_sceneitem_set_visible(item, true);
+	QTimer::singleShot(1250, main, [=] {
+		emitChat("good");
+		QCoreApplication::processEvents();
+		check("duplicate_refused", obs_sceneitem_visible(item));
+		emitChat("fresh");
+		QCoreApplication::processEvents();
+		check("fresh_action", !obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+		obs_sceneitem_set_visible(item, true);
+		emitChat("cooldown");
+		QCoreApplication::processEvents();
+		check("cooldown_refused", obs_sceneitem_visible(item));
+		QTimer::singleShot(1250, main, [=] {
+			emitChat("pending-before-edit");
+			QTimer::singleShot(100, main, [] {
+				if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget())) {
+					emitChat("during-edit");
+					dialog->reject();
+				}
+			});
+			menu->trigger();
+			QCoreApplication::processEvents();
+			check("editing_cancels_pending", obs_sceneitem_visible(item));
+			emitChat("after-edit");
+			QCoreApplication::processEvents();
+			check("cancel_keeps_rule", !obs_sceneitem_visible(item));
+			obs_sceneitem_set_visible(item, true);
+			obs_frontend_save();
+			obs_scene_release(scene);
+			obs_source_release(source);
+			main->close();
+		});
+	});
+}
+static void frontend(enum obs_frontend_event e, void *)
+{
+	if (e == OBS_FRONTEND_EVENT_FINISHED_LOADING)
+		QTimer::singleShot(1800, qApp, probe);
+}
+bool obs_module_load(void)
+{
+	signal_handler_add(
+		obs_get_signal_handler(),
+		"void chatterino7_chat_event_v1(int sequence, string type, string platform, string channel, string json)");
+	obs_frontend_add_event_callback(frontend, nullptr);
+	return true;
+}
+void obs_module_unload(void)
+{
+	obs_frontend_remove_event_callback(frontend, nullptr);
+}

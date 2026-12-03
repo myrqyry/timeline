@@ -1136,3 +1136,7 @@ Clock, or sample-accurate cue guarantee.
 ## In-process automation endpoint
 
 Timeline exposes a bounded, optional native action endpoint for exact scene-item visibility, transform and attached-filter enablement. See [Native action API (v1)](NATIVE_ACTION_API.md) for the ABI, action contract and qualification boundaries.
+
+## Native chat triggers
+
+An opt-in scene-collection command can consume Chatterino12 events and invoke the native action endpoint. See [Native chat command trigger](CHAT_TRIGGERS.md).
