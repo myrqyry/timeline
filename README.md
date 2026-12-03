@@ -32,6 +32,17 @@ source. Enable **Timeline** and **Macro Strip** in the Docks menu.
 Use Timeline for scheduled cues and Macro Strip for immediate control;
 both share the same action executor.
 
+For unattended collection-local rules, open **Tools > Timeline Automation
+Triggers**. The native Trigger → Condition → Action editor supports chat
+commands, OBS hotkeys, interval timers, channel reward redemptions and OBS
+output lifecycle events. Rules can set visibility, update integer variables
+or run a validated saved sequence. See [native automation triggers](docs/CHAT_TRIGGERS.md)
+for setup, event authorization, limits and tested behavior, and the
+[versioned native action API](docs/NATIVE_ACTION_API.md) for integrations.
+Real recording start/stop and controlled chat/reward events are qualified;
+authenticated reward delivery and live streaming/replay lifecycle events
+remain separately unqualified.
+
 ## Timeline
 
 Build reusable sequences without leaving OBS.
