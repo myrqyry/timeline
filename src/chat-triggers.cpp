@@ -78,6 +78,115 @@ private:
 	}
 	QHash<const void *, QWidget *> rows;
 };
+constexpr int maxFollowups = 3;
+class FollowupEditor final : public QGroupBox {
+public:
+	FollowupEditor(const QByteArray &prefix, const QComboBox *targets) : QGroupBox("Then (in order)")
+	{
+		auto *form = new WorkflowNodeForm(this);
+		count = new QSpinBox;
+		count->setObjectName(prefix + "-count");
+		count->setRange(0, maxFollowups);
+		form->addRow("Additional actions", count);
+		for (int i = 0; i < maxFollowups; ++i) {
+			auto &r = rows[i];
+			const auto key = prefix + "-" + QByteArray::number(i + 1) + "-";
+			r.box = new QGroupBox(QString("Action %1").arg(i + 2));
+			auto *row = new WorkflowNodeForm(r.box);
+			r.kind = new QComboBox;
+			r.kind->setObjectName(key + "kind");
+			r.kind->addItem("Scene item visibility", "visibility");
+			r.kind->addItem("Update integer variable", "counter");
+			row->addRow("Action type", r.kind);
+			r.target = new QComboBox;
+			r.target->setObjectName(key + "target");
+			r.target->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+			r.target->setMinimumContentsLength(18);
+			for (int j = 0; j < targets->count(); ++j)
+				r.target->addItem(targets->itemText(j), targets->itemData(j));
+			row->addRow("Scene item", r.target);
+			r.visible = new QComboBox;
+			r.visible->setObjectName(key + "visible");
+			r.visible->addItem("Hide", false);
+			r.visible->addItem("Show", true);
+			row->addRow("Action", r.visible);
+			r.name = new QLineEdit;
+			r.name->setObjectName(key + "name");
+			r.name->setMaxLength(64);
+			row->addRow("Variable name", r.name);
+			r.op = new QComboBox;
+			r.op->setObjectName(key + "op");
+			r.op->addItem("Set", "set");
+			r.op->addItem("Add", "add");
+			row->addRow("Operation", r.op);
+			r.value = new QSpinBox;
+			r.value->setObjectName(key + "value");
+			r.value->setRange(-AutomationVariables::limit, AutomationVariables::limit);
+			row->addRow("Value", r.value);
+			auto update = [row, &r] {
+				const bool counter = r.kind->currentData() == "counter";
+				row->setRowVisible(r.target, !counter);
+				row->setRowVisible(r.visible, !counter);
+				row->setRowVisible(r.name, counter);
+				row->setRowVisible(r.op, counter);
+				row->setRowVisible(r.value, counter);
+			};
+			connect(r.kind, &QComboBox::currentIndexChanged, this, [update](int) { update(); });
+			update();
+			form->addRow(r.box);
+		}
+		auto update = [this] {
+			for (int i = 0; i < maxFollowups; ++i)
+				rows[i].box->setVisible(i < count->value());
+		};
+		connect(count, &QSpinBox::valueChanged, this, [update](int) { update(); });
+		update();
+	}
+	QJsonArray actions() const
+	{
+		QJsonArray result;
+		for (int i = 0; i < count->value(); ++i) {
+			const auto &r = rows[i];
+			if (r.kind->currentData() == "counter")
+				result.append(QJsonObject{{"kind", "counter"},
+							  {"name", r.name->text().trimmed()},
+							  {"operation", r.op->currentData().toString()},
+							  {"amount", r.value->value()}});
+			else
+				result.append(QJsonObject{{"kind", "visibility"},
+							  {"target", r.target->currentData().toString()},
+							  {"visible", r.visible->currentData().toBool()}});
+		}
+		return result;
+	}
+	void load(const QJsonArray &actions)
+	{
+		count->setValue(qMin(int(actions.size()), maxFollowups));
+		for (int i = 0; i < maxFollowups; ++i) {
+			auto &r = rows[i];
+			const auto a = i < actions.size() ? actions.at(i).toObject() : QJsonObject{};
+			r.kind->setCurrentIndex(a["kind"] == "counter" ? 1 : 0);
+			const auto target = a["target"].toString();
+			if (!target.isEmpty() && r.target->findData(target) < 0)
+				r.target->addItem("Unavailable saved target", target);
+			r.target->setCurrentIndex(qMax(0, r.target->findData(target)));
+			r.visible->setCurrentIndex(a["visible"].toBool() ? 1 : 0);
+			r.name->setText(a["name"].toString());
+			r.op->setCurrentIndex(a["operation"] == "add" ? 1 : 0);
+			r.value->setValue(a["amount"].toInt());
+		}
+	}
+	QSpinBox *count;
+
+private:
+	struct Row {
+		QGroupBox *box;
+		QComboBox *kind, *target, *visible, *op;
+		QLineEdit *name;
+		QSpinBox *value;
+	};
+	std::array<Row, maxFollowups> rows{};
+};
 // A native widget canvas rather than a second graph/execution model.
 class WorkflowCanvas final : public QScrollArea {
 public:
@@ -185,6 +294,29 @@ bool actionAvailable(const QJsonObject &action)
 	}
 	return SceneItemTarget::exists(action["target"].toString());
 }
+bool validFollowups(const QJsonValue &value)
+{
+	if (!value.isArray())
+		return false;
+	const auto actions = value.toArray();
+	if (actions.isEmpty() || actions.size() > maxFollowups)
+		return false;
+	for (const auto &step : actions)
+		if (!step.isObject() || step.toObject()["kind"] == "timeline" || !validAlternateAction(step.toObject()))
+			return false;
+	return true;
+}
+bool followupsAvailable(const QJsonObject &rule, const char *key)
+{
+	if (!rule.contains(key))
+		return true;
+	if (!validFollowups(rule[key]))
+		return false;
+	for (const auto &step : rule[key].toArray())
+		if (!actionAvailable(step.toObject()))
+			return false;
+	return true;
+}
 QString matchKey(const QJsonObject &rule)
 {
 	if (rule["trigger"] == "hotkey")
@@ -264,6 +396,27 @@ bool ChatTriggers::validRule(const QJsonObject &rule)
 	const auto platform = rule["platform"].toString();
 	const auto target = rule["target"].toString();
 	const auto version = rule["version"].toInt(-1);
+	if (version == 10) {
+		const int previous = rule["previousVersion"].toInt(-1);
+		if (previous < 1 || previous > 9 || (!rule.contains("then") && !rule.contains("otherwiseThen")))
+			return false;
+		if (rule.contains("then") &&
+		    ((rule.contains("kind") && rule["kind"] != "visibility" && rule["kind"] != "counter") ||
+		     !validFollowups(rule["then"])))
+			return false;
+		if (rule.contains("otherwiseThen") &&
+		    (!rule["otherwise"].isObject() || rule["otherwise"].toObject()["kind"] == "timeline" ||
+		     !validFollowups(rule["otherwiseThen"])))
+			return false;
+		auto base = rule;
+		base["version"] = previous;
+		base.remove("previousVersion");
+		base.remove("then");
+		base.remove("otherwiseThen");
+		return validRule(base);
+	}
+	if (rule.contains("previousVersion") || rule.contains("then") || rule.contains("otherwiseThen"))
+		return false;
 	if (version == 9) {
 		const int baseVersion = rule["baseVersion"].toInt(-1);
 		const auto condition = rule["condition"].toObject();
@@ -611,6 +764,8 @@ void ChatTriggers::open()
 	actionForm->addRow("Variable name", varName);
 	actionForm->addRow("Operation", varOp);
 	actionForm->addRow("Value", amount);
+	auto *thenEditor = new FollowupEditor("automation-then", target);
+	actionForm->addRow(thenEditor);
 	// Optional false branch uses the same action vocabulary and exact targets.
 	auto *alternate = new QGroupBox("If false");
 	alternate->setObjectName("automation-else-node");
@@ -659,6 +814,8 @@ void ChatTriggers::open()
 	elseForm->addRow("Variable name", elseName);
 	elseForm->addRow("Operation", elseOp);
 	elseForm->addRow("Value", elseAmount);
+	auto *elseThenEditor = new FollowupEditor("automation-else-then", target);
+	elseForm->addRow(elseThenEditor);
 	auto updateElse = [&] {
 		const auto selected = elseKind->currentData().toString();
 		elseForm->setRowVisible(elseTarget, selected == "visibility");
@@ -668,6 +825,7 @@ void ChatTriggers::open()
 		elseForm->setRowVisible(elseName, selected == "counter");
 		elseForm->setRowVisible(elseOp, selected == "counter");
 		elseForm->setRowVisible(elseAmount, selected == "counter");
+		elseForm->setRowVisible(elseThenEditor, selected == "counter" || selected == "visibility");
 	};
 	connect(elseKind, &QComboBox::currentIndexChanged, &dialog, [&](int) { updateElse(); });
 	actionForm->addRow(alternate);
@@ -760,6 +918,7 @@ void ChatTriggers::open()
 		actionForm->setRowVisible(varName, counter);
 		actionForm->setRowVisible(varOp, counter);
 		actionForm->setRowVisible(amount, counter);
+		actionForm->setRowVisible(thenEditor, !timeline);
 	};
 	connect(kind, &QComboBox::currentIndexChanged, &dialog, [&](int) { updateKind(); });
 
@@ -860,6 +1019,16 @@ void ChatTriggers::open()
 			result["version"] = 9;
 			result["condition"] = QJsonObject{{"mode", mode->currentData().toString()}, {"terms", terms}};
 		}
+		const auto then = thenEditor->actions();
+		const auto elseThen = elseThenEditor->actions();
+		if (kind->currentData() != "timeline" && !then.isEmpty())
+			result["then"] = then;
+		if (result.contains("otherwise") && elseKind->currentData() != "timeline" && !elseThen.isEmpty())
+			result["otherwiseThen"] = elseThen;
+		if (result.contains("then") || result.contains("otherwiseThen")) {
+			result["previousVersion"] = result["version"].toInt();
+			result["version"] = 10;
+		}
 		return result;
 	};
 	auto load = [&]() {
@@ -914,6 +1083,8 @@ void ChatTriggers::open()
 		elseName->setText(other["name"].toString());
 		elseOp->setCurrentIndex(other["operation"] == "add" ? 1 : 0);
 		elseAmount->setValue(other["amount"].toInt());
+		thenEditor->load(rule["then"].toArray());
+		elseThenEditor->load(rule["otherwiseThen"].toArray());
 		updateElse();
 		updateCondition();
 		updateKind();
@@ -946,6 +1117,8 @@ void ChatTriggers::open()
 				title += rule["condition"].toObject()["mode"] == "all" ? " · AND" : " · OR";
 			if (rule.contains("otherwise"))
 				title += " · If/else";
+			if (rule.contains("then") || rule.contains("otherwiseThen"))
+				title += " · Multi-action";
 			if (!rule["enabled"].toBool())
 				title += " (disabled)";
 		}
@@ -998,6 +1171,8 @@ void ChatTriggers::open()
 		connect(edit, &QLineEdit::textChanged, &dialog, [&](const QString &) { updateLabel(); });
 	connect(enabled, &QCheckBox::toggled, &dialog, [&](bool) { updateLabel(); });
 	connect(termCount, &QSpinBox::valueChanged, &dialog, [&](int) { updateLabel(); });
+	connect(thenEditor->count, &QSpinBox::valueChanged, &dialog, [&](int) { updateLabel(); });
+	connect(elseThenEditor->count, &QSpinBox::valueChanged, &dialog, [&](int) { updateLabel(); });
 	connect(mode, &QComboBox::currentIndexChanged, &dialog, [&](int) { updateLabel(); });
 	connect(target, &QComboBox::currentTextChanged, target, &QWidget::setToolTip);
 	target->setToolTip(target->currentText());
@@ -1011,13 +1186,14 @@ void ChatTriggers::open()
 			    rule["channel"].toString().isEmpty() && rule["user"].toString().isEmpty() &&
 			    rule["command"].toString().isEmpty() && rule["target"].toString().isEmpty() &&
 			    rule["path"].toString().isEmpty() && rule["name"].toString().isEmpty() &&
-			    !rule.contains("condition"))
+			    !rule.contains("condition") && !rule.contains("then"))
 				continue;
 			const auto key = matchKey(rule);
 			const bool available =
 				!rule["enabled"].toBool() ||
 				(actionAvailable(rule) &&
-				 (!rule.contains("otherwise") || actionAvailable(rule["otherwise"].toObject())));
+				 (!rule.contains("otherwise") || actionAvailable(rule["otherwise"].toObject())) &&
+				 followupsAvailable(rule, "then") && followupsAvailable(rule, "otherwiseThen"));
 			if (!validRule(rule) || keys.contains(key) || !available) {
 				current = i;
 				refresh();
@@ -1173,6 +1349,59 @@ void ChatTriggers::dispatch(int index, const QJsonObject &rule)
 				const auto decision = variables_.evaluate(rule["condition"].toObject());
 				return decision && *decision == expected;
 			};
+			const auto followups = rule[expected ? "then" : "otherwiseThen"].toArray();
+			if (!followups.isEmpty()) {
+				if (!condition())
+					return;
+				QJsonArray chain{action};
+				for (const auto &step : followups)
+					chain.append(step);
+				// Check all current targets and simulate ordered writes before mutating OBS.
+				auto simulated = variables_;
+				auto updateVariable = [](AutomationVariables &store, const QJsonObject &step) {
+					return store.update(step["name"].toString(), step["operation"].toString(),
+							    step["amount"]);
+				};
+				for (const auto &entry : chain) {
+					const auto step = entry.toObject();
+					if (step["kind"] == "counter" ? !updateVariable(simulated, step)
+								      : !actionAvailable(step)) {
+						blog(LOG_WARNING,
+						     "[Timeline] Automation action chain refused in preflight");
+						return;
+					}
+				}
+				bool changed = false;
+				int completed = 0;
+				auto sameScope = [&] {
+					return generation == generation_ && ready_ && !dialog_ &&
+					       !obs_frontend_preview_program_mode_active() && current == collection();
+				};
+				for (const auto &entry : chain) {
+					if (!sameScope())
+						break;
+					const auto step = entry.toObject();
+					bool ok = false;
+					if (step["kind"] == "counter") {
+						ok = updateVariable(variables_, step);
+						changed |= ok;
+					} else {
+						ok = run_(QJsonObject{{"action", "scene-item.visibility.set"},
+								      {"collection", current},
+								      {"target", step["target"]},
+								      {"value", step["visible"]}});
+					}
+					if (!ok)
+						break;
+					++completed;
+				}
+				if (changed && sameScope())
+					obs_frontend_save();
+				blog(completed == chain.size() ? LOG_INFO : LOG_WARNING,
+				     "[Timeline] Automation action chain: %d/%d steps applied", completed,
+				     int(chain.size()));
+				return;
+			}
 			if (action["kind"] == "counter") {
 				const bool ok = condition() &&
 						variables_.update(action["name"].toString(),

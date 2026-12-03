@@ -322,6 +322,148 @@ static void lifecycleProbe()
 		});
 	});
 }
+static void actionChainProbe()
+{
+	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	const bool restart = qEnvironmentVariableIsSet("CHAIN_RESTART");
+	auto *source = restart ? obs_get_source_by_name("Chain target")
+			       : obs_source_create("color_source_v3", "Chain target", nullptr, nullptr);
+	auto *sceneSource = restart ? obs_get_source_by_name("Chain scene") : nullptr;
+	auto *scene = restart ? (sceneSource ? obs_scene_from_source(sceneSource) : nullptr)
+			      : obs_scene_create("Chain scene");
+	auto *item = scene && source
+			     ? (restart ? obs_scene_find_sceneitem_by_id(scene, 1) : obs_scene_add(scene, source))
+			     : nullptr;
+	auto *other = scene && source
+			      ? (restart ? obs_scene_find_sceneitem_by_id(scene, 2) : obs_scene_add(scene, source))
+			      : nullptr;
+	auto *menu = main->findChild<QAction *>("timeline-chat-triggers");
+	check("chain_fixture", item && other && menu);
+	if (!item || !other || !menu) {
+		main->close();
+		return;
+	}
+	auto target = [=](obs_sceneitem_t *i) {
+		return QString("scene-item:v1:%1:%2:%3")
+			.arg(QString::fromUtf8(obs_source_get_uuid(obs_scene_get_source(scene))))
+			.arg(obs_sceneitem_get_id(i))
+			.arg(QString::fromUtf8(obs_source_get_uuid(source)));
+	};
+	auto finish = [=] {
+		obs_frontend_save();
+		if (restart)
+			obs_source_release(sceneSource);
+		else
+			obs_scene_release(scene);
+		obs_source_release(source);
+		main->close();
+	};
+	obs_sceneitem_set_visible(item, true);
+	obs_sceneitem_set_visible(other, true);
+	if (restart) {
+		emitChat("chain-restart", "room", "123", "live", "!chain");
+		QCoreApplication::processEvents();
+		check("chain_persisted", !obs_sceneitem_visible(item) && !obs_sceneitem_visible(other));
+		obs_sceneitem_set_visible(other, true);
+		obs_sceneitem_remove(item);
+		emitChat("chain-stale-target", "room", "123", "live", "!missingtarget");
+		QCoreApplication::processEvents();
+		check("chain_stale_tail_refused", obs_sceneitem_visible(other));
+		finish();
+		return;
+	}
+	QTimer::singleShot(100, main, [=] {
+		auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+		auto *count = dialog ? dialog->findChild<QSpinBox *>("automation-then-count") : nullptr;
+		const bool found = count && count->maximum() >= 3;
+		check("chain_editor", found);
+		if (!found) {
+			if (dialog)
+				dialog->reject();
+			return;
+		}
+		auto *add = dialog->findChild<QPushButton *>("chat-trigger-add");
+		auto *kind = dialog->findChild<QComboBox *>("chat-trigger-kind");
+		auto *box = dialog->findChild<QComboBox *>("chat-trigger-target");
+		auto configure = [&](const char *cmd) {
+			dialog->findChild<QCheckBox *>("chat-trigger-enabled")->setChecked(true);
+			dialog->findChild<QLineEdit *>("chat-trigger-channel")->setText("room");
+			dialog->findChild<QLineEdit *>("chat-trigger-user")->setText("123");
+			dialog->findChild<QLineEdit *>("chat-trigger-command")->setText(cmd);
+		};
+		auto step = [&](const char *prefix, int n, const char *type, const QString &id, const char *op,
+				int amount) {
+			QString key = QString("automation-%1-%2-").arg(prefix).arg(n);
+			auto *k = dialog->findChild<QComboBox *>(key + "kind");
+			k->setCurrentIndex(k->findData(type));
+			if (QString(type) == "counter") {
+				dialog->findChild<QLineEdit *>(key + "name")->setText(id);
+				auto *o = dialog->findChild<QComboBox *>(key + "op");
+				o->setCurrentIndex(o->findData(op));
+				dialog->findChild<QSpinBox *>(key + "value")->setValue(amount);
+			} else {
+				auto *t = dialog->findChild<QComboBox *>(key + "target");
+				t->setCurrentIndex(t->findData(id));
+			}
+		};
+		configure("!chain");
+		box->setCurrentIndex(box->findData(target(item)));
+		count->setValue(3);
+		step("then", 1, "counter", "score", "set", 5);
+		step("then", 2, "counter", "score", "add", 3);
+		step("then", 3, "visibility", target(other), "", 0);
+		QCoreApplication::processEvents();
+		check("chain_fields", dialog->findChild<QComboBox *>("automation-then-3-target")->isVisible());
+		check("chain_screenshot", dialog->grab().save(QDir::home().filePath("automation-chain.png")));
+		add->click();
+		configure("!verify");
+		box->setCurrentIndex(box->findData(target(item)));
+		auto *op = dialog->findChild<QComboBox *>("chat-trigger-condition-op");
+		op->setCurrentIndex(op->findData("=="));
+		dialog->findChild<QLineEdit *>("chat-trigger-condition-name")->setText("score");
+		dialog->findChild<QSpinBox *>("chat-trigger-condition-value")->setValue(8);
+		add->click();
+		configure("!overflow");
+		box->setCurrentIndex(box->findData(target(item)));
+		count->setValue(1);
+		step("then", 1, "counter", "score", "add", 1000000000);
+		add->click();
+		configure("!falsechain");
+		box->setCurrentIndex(box->findData(target(item)));
+		op->setCurrentIndex(op->findData("=="));
+		dialog->findChild<QLineEdit *>("chat-trigger-condition-name")->setText("score");
+		dialog->findChild<QSpinBox *>("chat-trigger-condition-value")->setValue(99);
+		auto *alt = dialog->findChild<QComboBox *>("automation-else-kind");
+		alt->setCurrentIndex(alt->findData("visibility"));
+		auto *altTarget = dialog->findChild<QComboBox *>("automation-else-target");
+		altTarget->setCurrentIndex(altTarget->findData(target(other)));
+		dialog->findChild<QSpinBox *>("automation-else-then-count")->setValue(1);
+		step("else-then", 1, "visibility", target(item), "", 0);
+		add->click();
+		configure("!missingtarget");
+		box->setCurrentIndex(box->findData(target(other)));
+		count->setValue(1);
+		step("then", 1, "visibility", target(item), "", 0);
+		dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+	});
+	menu->trigger();
+	emitChat("chain-one", "room", "123", "live", "!chain");
+	QCoreApplication::processEvents();
+	check("chain_both_hidden", !obs_sceneitem_visible(item) && !obs_sceneitem_visible(other));
+	obs_sceneitem_set_visible(item, true);
+	obs_sceneitem_set_visible(other, true);
+	emitChat("chain-verify", "room", "123", "live", "!verify");
+	QCoreApplication::processEvents();
+	check("chain_counter_order", !obs_sceneitem_visible(item));
+	obs_sceneitem_set_visible(item, true);
+	emitChat("chain-overflow", "room", "123", "live", "!overflow");
+	QCoreApplication::processEvents();
+	check("chain_preflight_refusal", obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+	emitChat("chain-false", "room", "123", "live", "!falsechain");
+	QCoreApplication::processEvents();
+	check("chain_false_branch", !obs_sceneitem_visible(item) && !obs_sceneitem_visible(other));
+	finish();
+}
 static void branchProbe()
 {
 	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
@@ -1418,7 +1560,8 @@ static void frontend(enum obs_frontend_event e, void *)
 {
 	if (e == OBS_FRONTEND_EVENT_FINISHED_LOADING)
 		QTimer::singleShot(1800, qApp,
-				   qEnvironmentVariableIsSet("BRANCH_PROBE")            ? branchProbe
+				   qEnvironmentVariableIsSet("CHAIN_PROBE")             ? actionChainProbe
+				   : qEnvironmentVariableIsSet("BRANCH_PROBE")          ? branchProbe
 				   : qEnvironmentVariableIsSet("WORKFLOW_EDITOR_PROBE") ? workflowEditorProbe
 				   : qEnvironmentVariableIsSet("LIFECYCLE_PROBE")       ? lifecycleProbe
 				   : qEnvironmentVariableIsSet("REWARD_PROBE")          ? rewardProbe

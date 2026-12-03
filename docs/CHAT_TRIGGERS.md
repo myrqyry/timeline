@@ -44,7 +44,7 @@ remaining outside it. The UI inherits OBS/Qt theme styling.
 
 The visual flow represents the existing fixed execution model, not arbitrary
 graph wiring: one trigger, an optional condition group, a primary action and
-an optional false-branch action per rule. A saved sequence can contain
+an optional false-branch action per rule, each with optional ordered immediate follow-ups. A saved sequence can contain
 multiple timed cues. Existing rules require no migration; selecting, adding,
 removing, saving and canceling rules retain their existing behavior.
 
@@ -52,6 +52,35 @@ Run `tests/native/run-workflow-editor.sh build_x86_64/timeline.so` for actual
 OBS UI checks, field switching, wide/narrow layout, draft-label updates and
 execution of a saved rule. It captures the wide and narrow editor screenshots
 in the disposable test home.
+
+## Ordered immediate actions
+
+For a visibility or integer-variable action, use **Then (in order)** to
+configure up to three additional actions on that branch. Both the primary
+and optional false branch can have their own ordered chain of up to four
+total actions. Visibility actions use exact scene-item identities; variable
+actions use the existing collection-local integer store. Conditions choose
+the branch once before the chain, not after each individual step.
+
+Before any write, the runtime checks every scene-item target and simulates
+the ordered variable updates on a copy of the store. An unavailable target,
+overflow or capacity violation refuses the chain without applying any of
+its actions. Actual writes then run in order on the GUI thread. A changed
+collection, invalidated generation or failed write stops remaining actions;
+already applied writes are not rolled back. Successful variable mutations
+request the usual OBS save while the original scope remains valid.
+This is preflight and fail-stop execution, not a transactional rollback.
+
+Saved timeline playback remains a separate asynchronous action; it cannot
+be mixed into these immediate chains. This avoids claiming sequence
+completion when a request has only been admitted to the FIFO. Version 10
+rules retain the previous rule version in previousVersion and add then
+and/or otherwiseThen lists. Older builds reject the new format; existing
+rules require no migration.
+
+Run `tests/native/run-chain-trigger.sh build_x86_64/timeline.so` for the
+editor, ordered visibility/counter effects, false-branch execution,
+overflow preflight, removed-target refusal and restart persistence checks.
 
 ## Reusable saved sequences
 

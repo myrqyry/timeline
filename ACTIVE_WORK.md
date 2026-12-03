@@ -364,3 +364,23 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   Flat groups only; no nested/mixed Boolean trees. Compound-specific
   queued sequence behavior shares verified recheck path but not separately
   exercised with a changing second term. No install or push.
+
+- Ordered immediate action chains (2026-12-03): confirmed prior compound
+  checkpoint 78df0d9 and database entry; added optional three follow-ups
+  per primary/false branch (four total steps per chain). Exact visibility
+  and integer Set/Add, ordered variable-store simulation and all-target
+  preflight before writes; same-scope generation checks before each actual
+  write, stop on refusal, no rollback or asynchronous sequence mixing.
+  Native on-face Then editor, v10 wrapper retaining previousVersion;
+  prior versions remain compatible. RED old editor/chain effects absent.
+  GREEN 11/11 actual OBS checks over two launches: four ordered actions,
+  counter order, alternate branch, overflow preflight, persisted chain,
+  removed tail target refusing the first mutation. Evidence
+  /tmp/timeline-chain-{red,green,final,ctest}.log and
+  /tmp/timeline-chain-*.exit, /tmp/timeline-chat-trigger.bxntPB.
+  All existing native suites passed (70 chat/hotkey, 48 actions, 10 timer,
+  10 reward, 16 lifecycle, 14 editor, 21 branch), 149 Qt/libobs, rhythm,
+  25 variable checks. Current editor uses bounded ordered groups rather
+  than arbitrary graphs; sequence completion chaining, runtime partial
+  failure injection and rollback remain unqualified/not supported.
+  No production install or push.
