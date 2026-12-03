@@ -39,9 +39,15 @@ can reference that file, and multiple rules can reference the same file.
 The unattended sequence loader accepts only an absolute local file path,
 an object-format Timeline document with looping explicitly disabled, an end
 time of at most 60 seconds, 1–128 uniquely identified cues, and a file size of
-at most 256 KiB. Only exact scene-item visibility and attached-filter
-enable/disable cues are currently accepted; duration endings must be valid
-and within the timeline. Legacy name-based targets, nested timelines, media,
+at most 256 KiB. Exact scene-item visibility, attached-filter enable/disable and single
+Set Parameter Value cues are accepted. Visibility/filter duration endings
+must be valid and within the timeline. Parameter cues use the existing typed
+MacroParameter binding and live schema, including transform, mixer and
+supported scalar/text source or attached-filter properties. Values must be
+within the live range; text is bounded to 512 UTF-8 bytes. Point cues only:
+parameter ramps remain unavailable for unattended playback. The parameter
+schema is checked again at cue execution; unavailable or out-of-range
+values are skipped rather than deliberately clamped. Legacy name-based targets, nested timelines, media,
 hotkeys and arbitrary actions are refused. The document is validated at
 configuration and again at each start; edits to the local file take effect
 on the next invocation if still valid. The exact validated snapshot is played

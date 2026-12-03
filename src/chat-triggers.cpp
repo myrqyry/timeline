@@ -323,7 +323,7 @@ void ChatTriggers::open()
 				load();
 				QMessageBox::warning(
 					&dialog, "Invalid trigger",
-					"Each rule needs a valid channel, provider user ID, exact command and target. Enabled targets must exist; sequence files must contain only bounded, exact visibility/filter cues with looping off. Duplicate commands for the same identity are not allowed.");
+					"Each rule needs a valid channel, provider user ID, exact command and target. Enabled targets must exist; sequence files must contain only bounded, exact visibility/filter/parameter cues with looping off. Duplicate commands for the same identity are not allowed.");
 				return;
 			}
 			keys.insert(key);

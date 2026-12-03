@@ -161,3 +161,19 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   acceptance is implemented but not separately exercised in this probe.
   Other sequence types, generic event queue and live provider qualification
   remain open. No production install or push.
+
+- Typed point cues in unattended sequences (2026-12-03): reuse existing
+  MacroParameter value serialization and OBS executor, with bounded payloads,
+  exact identity, live schema and range validation at file admission and
+  again at execution. Accept transform, mixer and supported scalar/text
+  source or attached-filter settings; reject parameter ramps for now.
+  RED native chat probe rejected new transform cue. GREEN 36/36 native
+  chat/sequence checks across three isolated OBS launches, including real
+  exact-placement rotation, actual color source width and rejection of a
+  modified out-of-range sequence before other cues fired. Native action
+  regression 48/48; strict Qt/libobs 149/149 plus rhythm-trigger.
+  Evidence /tmp/timeline-param-sequence-{red,final,ctest,action}.log,
+  /tmp/timeline-chat-trigger.06vS2P. Mixer/text/filter point cues are
+  supported but not independently qualified through sequence playback.
+  No production install or push. Next: bounded ramp support and explicit
+  conditional/queue semantics; no full Streamer.bot parity claim.

@@ -48,6 +48,7 @@ signals:
 
 private:
 	bool loadDocument(const QJsonDocument &doc, const QString &filePath);
+	bool automation = false;
 	QString currentPath;
 	TimelineModel *model;
 	TimelineScheduler *scheduler;

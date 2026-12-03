@@ -7,7 +7,40 @@
 #include <QSet>
 #include "scene-item-target.h"
 #include "filter-target.h"
+#include "macro-parameter.h"
+#include <QUuid>
 
+namespace {
+bool canonicalUuid(const QString &id)
+{
+	return !QUuid(id).isNull() && QUuid(id).toString(QUuid::WithoutBraces) == id;
+}
+
+bool validAutomationValue(const MacroParameter::DefinedValue &value)
+{
+	const auto &binding = value.binding;
+	if (binding.key.size() > 256 || binding.key.contains(QChar::Null) || binding.sourceUuid.contains(QChar::Null))
+		return false;
+	if (binding.domain == "transform") {
+		if (!binding.filterUuid.isEmpty() || binding.sourceUuid.size() > 256)
+			return false;
+	} else {
+		if (!canonicalUuid(binding.sourceUuid) ||
+		    (!binding.filterUuid.isEmpty() && !canonicalUuid(binding.filterUuid)))
+			return false;
+		OBSSourceAutoRelease parent(obs_get_source_by_uuid(binding.sourceUuid.toUtf8().constData()));
+		if (!parent || obs_obj_is_private(parent) || obs_source_removed(parent))
+			return false;
+	}
+	const auto spec = MacroParameter::describe(binding);
+	if (!spec)
+		return false;
+	if (binding.type == MacroParameterType::Text)
+		return value.value.toString().toUtf8().size() <= 512 && !value.value.toString().contains(QChar::Null);
+	const double number = value.value.toDouble();
+	return std::isfinite(number) && number >= spec->min && number <= spec->max;
+}
+} // namespace
 HeadlessTimeline::HeadlessTimeline(QObject *parent) : QObject(parent)
 {
 	blog(LOG_INFO, "[Timeline] HeadlessTimeline created");
@@ -16,7 +49,18 @@ HeadlessTimeline::HeadlessTimeline(QObject *parent) : QObject(parent)
 	executor = new ObsExecutor(this);
 
 	// Connect scheduler to executor
-	connect(scheduler, &TimelineScheduler::eventStarted, executor, &ObsExecutor::executeEventStart);
+	connect(scheduler, &TimelineScheduler::eventStarted, this, [this](const TimelineEvent &evt) {
+		if (automation && evt.type == TimelineEventType::SetParameterValue) {
+			if (const auto value = MacroParameter::decodeValue(evt.data.toString());
+			    value && validAutomationValue(*value)) {
+				executor->executeEventStart(evt);
+			} else {
+				blog(LOG_WARNING, "[Timeline] Automation parameter refused by live schema");
+			}
+			return;
+		}
+		executor->executeEventStart(evt);
+	});
 	connect(scheduler, &TimelineScheduler::eventEnded, executor, &ObsExecutor::executeEventEnd);
 	connect(scheduler, &TimelineScheduler::parameterProgress, executor, &ObsExecutor::executeParameterProgress);
 
@@ -49,6 +93,7 @@ bool HeadlessTimeline::loadFromFile(const QString &filePath)
 		blog(LOG_WARNING, "[Timeline] Headless timeline load failed: %s", qPrintable(error));
 		return false;
 	}
+	automation = false;
 	return loadDocument(doc, filePath);
 }
 
@@ -84,7 +129,8 @@ bool HeadlessTimeline::readAutomationFile(const QString &filePath, QJsonDocument
 		const double time = cue["time"].toDouble(-1);
 		const auto type = static_cast<TimelineEventType>(cue["type"].toInt(-1));
 		const auto target = cue["data"].toString();
-		if (id.isEmpty() || ids.contains(id) || time < 0 || time >= end * 1000 || target.size() > 256 ||
+		if (id.isEmpty() || ids.contains(id) || time < 0 || time >= end * 1000 ||
+		    target.size() > (type == TimelineEventType::SetParameterValue ? 4096 : 256) ||
 		    target.contains(QChar::Null) || (cue.contains("hasDuration") && !cue["hasDuration"].isBool()) ||
 		    (cue.contains("muted") && !cue["muted"].isBool()))
 			return false;
@@ -95,6 +141,10 @@ bool HeadlessTimeline::readAutomationFile(const QString &filePath, QJsonDocument
 		} else if (type == TimelineEventType::FilterEnable || type == TimelineEventType::FilterDisable) {
 			OBSSourceAutoRelease filter(FilterTarget::resolve(target));
 			if (!filter)
+				return false;
+		} else if (type == TimelineEventType::SetParameterValue) {
+			const auto value = MacroParameter::decodeValue(target);
+			if (!value || cue["hasDuration"].toBool() || !validAutomationValue(*value))
 				return false;
 		} else {
 			return false;
@@ -113,7 +163,10 @@ bool HeadlessTimeline::readAutomationFile(const QString &filePath, QJsonDocument
 bool HeadlessTimeline::loadAutomationFile(const QString &filePath)
 {
 	QJsonDocument doc;
-	return readAutomationFile(filePath, doc) && loadDocument(doc, filePath);
+	if (!readAutomationFile(filePath, doc))
+		return false;
+	automation = true;
+	return loadDocument(doc, filePath);
 }
 
 bool HeadlessTimeline::loadDocument(const QJsonDocument &doc, const QString &filePath)

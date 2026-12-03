@@ -231,9 +231,56 @@ static void probe()
 				dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
 			});
 			menu->trigger();
+			// Edit the approved local file after saving the rule. The new cue
+			// must be accepted by the same unattended admission path.
+			auto extended = events;
+			const auto parameter = QString::fromUtf8(QJsonDocument(QJsonObject{{"version", 1},
+											   {"sourceUuid", target},
+											   {"filterUuid", ""},
+											   {"domain", "transform"},
+											   {"key", "rotation"},
+											   {"type", "float"},
+											   {"value", 90}})
+									 .toJson(QJsonDocument::Compact));
+			extended.append(QJsonObject{{"id", "rotate"},
+						    {"time", 0},
+						    {"type", 14},
+						    {"data", parameter},
+						    {"color", "#ffffff"}});
+			const auto width = QString::fromUtf8(
+				QJsonDocument(
+					QJsonObject{{"version", 1},
+						    {"sourceUuid", QString::fromUtf8(obs_source_get_uuid(source))},
+						    {"filterUuid", ""},
+						    {"domain", ""},
+						    {"key", "width"},
+						    {"type", "int"},
+						    {"value", 640}})
+					.toJson(QJsonDocument::Compact));
+			extended.append(QJsonObject{{"id", "width"},
+						    {"time", 0},
+						    {"type", 14},
+						    {"data", width},
+						    {"color", "#ffffff"}});
+			QFile extendedFile(path);
+			check("parameter_fixture",
+			      extendedFile.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+				      extendedFile.write(
+					      QJsonDocument(QJsonObject{{"events", extended},
+									{"settings", QJsonObject{{"loop", false},
+												 {"endTime", 1.1}}}})
+						      .toJson()) > 0);
+			extendedFile.close();
 			emitChat("sequence-run", "room", "123", "live", "!sequence");
 			QTimer::singleShot(250, main, [=] {
 				check("sequence_first", !obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+				obs_transform_info first{}, second{};
+				obs_sceneitem_get_info2(item, &first);
+				obs_sceneitem_get_info2(other, &second);
+				check("sequence_rotation", first.rot == 90 && second.rot == 0);
+				auto *settings = obs_source_get_settings(source);
+				check("sequence_width", obs_data_get_int(settings, "width") == 640);
+				obs_data_release(settings);
 				QTimer::singleShot(900, main, [=] {
 					check("sequence_second",
 					      !obs_sceneitem_visible(item) && !obs_sceneitem_visible(other));
@@ -301,15 +348,26 @@ static void probe()
 									check("name_refused",
 									      obs_sceneitem_visible(item) &&
 										      obs_sceneitem_visible(other));
-									QFile restore(path);
-									check("restore_fixture",
-									      restore.open(QIODevice::WriteOnly |
+									auto bad = extended;
+									auto cue = bad.at(2).toObject();
+									auto data =
+										QJsonDocument::fromJson(
+											cue["data"].toString().toUtf8())
+											.object();
+									data["value"] = 99999;
+									cue["data"] = QString::fromUtf8(
+										QJsonDocument(data).toJson(
+											QJsonDocument::Compact));
+									bad.replace(2, cue);
+									QFile badFile(path);
+									check("range_fixture",
+									      badFile.open(QIODevice::WriteOnly |
 											   QIODevice::Truncate) &&
-										      restore.write(
+										      badFile.write(
 											      QJsonDocument(
 												      QJsonObject{
 													      {"events",
-													       events},
+													       bad},
 													      {"settings",
 													       QJsonObject{
 														       {"loop",
@@ -317,11 +375,38 @@ static void probe()
 														       {"endTime",
 															1.1}}}})
 												      .toJson()) > 0);
-									restore.close();
-									obs_frontend_save();
-									obs_scene_release(scene);
-									obs_source_release(source);
-									main->close();
+									badFile.close();
+									emitChat("range-refused", "room", "123", "live",
+										 "!sequence");
+									QTimer::singleShot(1300, main, [=] {
+										check("range_refused",
+										      obs_sceneitem_visible(item) &&
+											      obs_sceneitem_visible(
+												      other));
+										QFile restore(path);
+										check("restore_fixture",
+										      restore.open(
+											      QIODevice::WriteOnly |
+											      QIODevice::Truncate) &&
+											      restore.write(
+												      QJsonDocument(
+													      QJsonObject{
+														      {"events",
+														       extended},
+														      {"settings",
+														       QJsonObject{
+															       {"loop",
+																false},
+															       {"endTime",
+																1.1}}}})
+													      .toJson()) >
+												      0);
+										restore.close();
+										obs_frontend_save();
+										obs_scene_release(scene);
+										obs_source_release(source);
+										main->close();
+									});
 								});
 							});
 						});
