@@ -18,7 +18,7 @@ set -e
 echo "OBS_EXIT=$rc"
 grep CHATTRIG "$root/obs.log" || true
 [[ "$rc" == 0 ]]
-[[ $(grep -c 'CHATTRIG .*=[1]$' "$root/obs.log") == 12 ]]
+[[ $(grep -c 'CHATTRIG .*=[1]$' "$root/obs.log") == 14 ]]
 ! grep -q 'CHATTRIG .*=[0]$' "$root/obs.log"
 
 # Verify the exact saved binding is loaded by a second actual OBS process.
@@ -29,5 +29,42 @@ set -e
 echo "RESTART_EXIT=$rc"
 grep CHATTRIG "$root/restart.log" || true
 [[ "$rc" == 0 ]]
-[[ $(grep -c 'CHATTRIG .*=[1]$' "$root/restart.log") == 2 ]]
+[[ $(grep -c 'CHATTRIG .*=[1]$' "$root/restart.log") == 3 ]]
 ! grep -q 'CHATTRIG .*=[0]$' "$root/restart.log"
+
+# Simulate the previous released storage shape using the original rule's data.
+# This edits only the disposable test collection, never a user collection.
+python3 - "$cfg/basic/scenes" <<'PY2'
+import json, pathlib, sys
+paths=list(pathlib.Path(sys.argv[1]).glob("*.json"))
+matches=[]
+for path in paths:
+    doc=json.loads(path.read_text())
+    raw=doc.get("modules",{}).get("timeline_chat_trigger_v1")
+    if raw:
+        matches.append((path,doc,json.loads(raw)))
+assert len(matches)==1
+path,doc,stored=matches[0]
+assert stored["version"]==2 and len(stored["rules"])==2
+rule=next(r for r in stored["rules"] if r["command"]=="!hide")
+assert rule["version"]==1
+doc["modules"]["timeline_chat_trigger_v1"]=json.dumps(rule)
+path.write_text(json.dumps(doc))
+PY2
+set +e
+timeout 24s xvfb-run -a -s '-screen 0 1600x1000x24' env HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_CACHE_HOME="$home/.cache" XDG_DATA_HOME="$home/.local/share" LIBGL_ALWAYS_SOFTWARE=1 CHAT_TRIGGER_RESTART=1 CHAT_TRIGGER_LEGACY=1 obs --multi --disable-shutdown-check --no-updater >"$root/legacy.log" 2>&1
+rc=$?
+set -e
+echo "LEGACY_EXIT=$rc"
+grep CHATTRIG "$root/legacy.log" || true
+[[ "$rc" == 0 ]]
+[[ $(grep -c 'CHATTRIG .*=[1]$' "$root/legacy.log") == 3 ]]
+! grep -q 'CHATTRIG .*=[0]$' "$root/legacy.log"
+python3 - "$cfg/basic/scenes" <<'PY2'
+import json,pathlib,sys
+docs=[json.loads(p.read_text()) for p in pathlib.Path(sys.argv[1]).glob("*.json")]
+stored=[json.loads(d["modules"]["timeline_chat_trigger_v1"]) for d in docs if d.get("modules",{}).get("timeline_chat_trigger_v1")]
+assert len(stored)==1 and stored[0]["version"]==2 and len(stored[0]["rules"])==1
+assert stored[0]["rules"][0]["command"]=="!hide"
+print("Legacy migration saved with the v2 envelope")
+PY2

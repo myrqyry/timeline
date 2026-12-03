@@ -5,6 +5,8 @@
 #include <QDialog>
 #include <QElapsedTimer>
 #include <QJsonObject>
+#include <QJsonArray>
+#include <QHash>
 #include <QObject>
 #include <QPointer>
 #include <QQueue>
@@ -28,12 +30,13 @@ private:
 	Run run_;
 	QPointer<QAction> menu_;
 	QPointer<QDialog> dialog_;
-	QJsonObject rule_;
+	QJsonArray rules_;
 	QByteArray invalidSaved_;
 	QElapsedTimer clock_;
 	QQueue<QString> seenOrder_;
 	QSet<QString> seen_;
-	qint64 lastDispatch_ = -1000;
+	QHash<int, qint64> lastDispatch_;
+	QSet<int> pending_;
 	quint64 generation_ = 0;
-	bool ready_ = false, loaded_ = false, pending_ = false;
+	bool ready_ = false, loaded_ = false;
 };

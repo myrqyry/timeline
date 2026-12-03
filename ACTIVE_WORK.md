@@ -126,3 +126,19 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   Synthetic native producer exercised the actual consumer; authenticated
   provider delivery, Studio Mode and collection-switch edge cases not
   separately probed. No production install or push. See docs/CHAT_TRIGGERS.md.
+
+- Multi-rule native chat triggers (2026-12-03): expanded the single-rule
+  editor to 32 per-collection rules with add/select/remove, staged edits,
+  unique provider/channel/user/command matching and independent cooldown
+  and pending dispatch per rule. Generation-checked queued work, scoped
+  event dedupe, fail-closed invalid document retention. Previous v1 saved
+  rule migrates into the v2 rule list at the same storage key. RED isolated
+  OBS showed missing multi-rule editor and independent command dispatch.
+  GREEN 20/20 native checks across three OBS launches, including two rules
+  firing independently, restart persistence and actual v1 migration.
+  Existing native action regression 48/48, strict Qt/libobs 149 passes,
+  rhythm-trigger passed. Evidence /tmp/timeline-multirule-{red,final,ctest,action}.log
+  and /tmp/timeline-chat-trigger.8b8rpU. Still one show/hide action per
+  rule; synthetic producer, no live authenticated provider qualification.
+  No production installation or push. Next: reusable action sequences and
+  general event execution rather than expanding bespoke command handlers.

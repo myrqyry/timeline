@@ -50,9 +50,20 @@ static void probe()
 		check("restart_fixtures", item && other);
 		if (item && other) {
 			obs_sceneitem_set_visible(item, true);
+			obs_sceneitem_set_visible(other, true);
 			emitChat("restart");
 			QCoreApplication::processEvents();
 			check("restart_saved_rule", !obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+			if (!qEnvironmentVariableIsSet("CHAT_TRIGGER_LEGACY")) {
+				emitChat("restart-second", "room", "123", "live", "!other");
+				QCoreApplication::processEvents();
+				check("restart_second_rule", !obs_sceneitem_visible(other));
+			} else {
+				emitChat("legacy-other", "room", "123", "live", "!other");
+				QCoreApplication::processEvents();
+				check("legacy_only_one_rule", obs_sceneitem_visible(other));
+				obs_frontend_save();
+			}
 		}
 		if (sceneSource)
 			obs_source_release(sceneSource);
@@ -81,7 +92,11 @@ static void probe()
 				       .arg(QString::fromUtf8(obs_source_get_uuid(obs_scene_get_source(scene))))
 				       .arg(obs_sceneitem_get_id(item))
 				       .arg(QString::fromUtf8(obs_source_get_uuid(source)));
-	QTimer::singleShot(100, main, [target] {
+	const QString otherTarget = QString("scene-item:v1:%1:%2:%3")
+					    .arg(QString::fromUtf8(obs_source_get_uuid(obs_scene_get_source(scene))))
+					    .arg(obs_sceneitem_get_id(other))
+					    .arg(QString::fromUtf8(obs_source_get_uuid(source)));
+	QTimer::singleShot(100, main, [target, otherTarget] {
 		auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
 		if (!dialog) {
 			check("editor", false);
@@ -105,6 +120,16 @@ static void probe()
 		user->setText("123");
 		command->setText("!hide");
 		targetBox->setCurrentIndex(targetBox->findData(target));
+		auto *add = dialog->findChild<QPushButton *>("chat-trigger-add");
+		check("multi_editor", add != nullptr);
+		if (add) {
+			add->click();
+			enabled->setChecked(true);
+			channel->setText("room");
+			user->setText("123");
+			command->setText("!other");
+			targetBox->setCurrentIndex(targetBox->findData(otherTarget));
+		}
 		buttons->button(QDialogButtonBox::Save)->click();
 	});
 	menu->trigger();
@@ -118,6 +143,10 @@ static void probe()
 	check("queued_not_inline", obs_sceneitem_visible(item));
 	QCoreApplication::processEvents();
 	check("live_action", !obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+	emitChat("second-command", "room", "123", "live", "!other");
+	QCoreApplication::processEvents();
+	check("independent_cooldown", !obs_sceneitem_visible(other));
+	obs_sceneitem_set_visible(other, true);
 	obs_sceneitem_set_visible(item, true);
 	QTimer::singleShot(1250, main, [=] {
 		emitChat("good");

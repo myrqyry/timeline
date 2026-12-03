@@ -11,6 +11,9 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPushButton>
+#include <QHBoxLayout>
+#include <QSignalBlocker>
 #include <QRegularExpression>
 #include <QThread>
 #include <util/bmem.h>
@@ -18,7 +21,14 @@
 
 namespace {
 constexpr auto storageKey = "timeline_chat_trigger_v1";
+constexpr int maxRules = 32;
 constexpr auto eventName = "chatterino7_chat_event_v1";
+QString matchKey(const QJsonObject &rule)
+{
+	return QString::fromUtf8(
+		QJsonDocument(QJsonArray{rule["platform"], rule["channel"], rule["user"], rule["command"]})
+			.toJson(QJsonDocument::Compact));
+}
 QString collection()
 {
 	char *raw = obs_frontend_get_current_scene_collection();
@@ -70,7 +80,8 @@ void ChatTriggers::invalidate()
 	++generation_;
 	seen_.clear();
 	seenOrder_.clear();
-	lastDispatch_ = -1000;
+	lastDispatch_.clear();
+	pending_.clear();
 }
 void ChatTriggers::open()
 {
@@ -82,14 +93,31 @@ void ChatTriggers::open()
 	}
 	// An event already queued before editing must not run after the dialog closes.
 	++generation_;
+	pending_.clear();
 	const auto generation = generation_;
 	QDialog dialog(static_cast<QWidget *>(obs_frontend_get_main_window()));
 	dialog_ = &dialog;
-	dialog.setWindowTitle("Timeline Chat Trigger");
+	dialog.setWindowTitle("Timeline Chat Triggers");
 	auto *form = new QFormLayout(&dialog);
+	QJsonArray drafts = rules_;
+	if (drafts.isEmpty())
+		drafts.append(QJsonObject{});
+	int current = 0;
+	auto *selector = new QComboBox;
+	selector->setObjectName("chat-trigger-rules");
+	auto *add = new QPushButton("Add");
+	add->setObjectName("chat-trigger-add");
+	auto *remove = new QPushButton("Remove");
+	remove->setObjectName("chat-trigger-remove");
+	auto *ruleRow = new QHBoxLayout;
+	ruleRow->addWidget(selector, 1);
+	ruleRow->addWidget(add);
+	ruleRow->addWidget(remove);
+	form->addRow("Rule", ruleRow);
+
 	auto *enabled = new QCheckBox("Enable this command");
 	enabled->setObjectName("chat-trigger-enabled");
-	enabled->setChecked(rule_["enabled"].toBool());
+
 	form->addRow(enabled);
 	auto *hint = new QLabel(
 		"Requires Chatterino12 native OBS event sharing for this channel. Only the specified provider user ID can run the exact command. Actions are suspended in Studio Mode and while editing.");
@@ -98,17 +126,17 @@ void ChatTriggers::open()
 	auto *platform = new QComboBox;
 	platform->addItem("Twitch", "twitch");
 	platform->addItem("Kick", "kick");
-	platform->setCurrentIndex(qMax(0, platform->findData(rule_["platform"].toString())));
+
 	form->addRow("Platform", platform);
-	auto line = [&](const char *name, const char *key, int max) {
-		auto *edit = new QLineEdit(rule_[key].toString());
+	auto line = [&](const char *name, int max) {
+		auto *edit = new QLineEdit;
 		edit->setObjectName(name);
 		edit->setMaxLength(max);
 		return edit;
 	};
-	auto *channel = line("chat-trigger-channel", "channel", 100);
-	auto *user = line("chat-trigger-user", "user", 128);
-	auto *command = line("chat-trigger-command", "command", 64);
+	auto *channel = line("chat-trigger-channel", 100);
+	auto *user = line("chat-trigger-user", 128);
+	auto *command = line("chat-trigger-command", 64);
 	form->addRow("Channel", channel);
 	form->addRow("Authorized provider user ID", user);
 	form->addRow("Exact command", command);
@@ -118,39 +146,106 @@ void ChatTriggers::open()
 	for (const auto &entry : MacroParameter::targets())
 		if (SceneItemTarget::isExplicit(entry.sourceUuid))
 			target->addItem(entry.label, entry.sourceUuid);
-	const auto savedTarget = rule_["target"].toString();
-	if (!savedTarget.isEmpty() && target->findData(savedTarget) < 0)
-		target->addItem("Unavailable saved target", savedTarget);
-	target->setCurrentIndex(qMax(0, target->findData(savedTarget)));
 	form->addRow("Scene item", target);
 	auto *visible = new QComboBox;
 	visible->addItem("Hide", false);
 	visible->addItem("Show", true);
-	visible->setCurrentIndex(rule_["visible"].toBool() ? 1 : 0);
+
 	form->addRow("Action", visible);
 	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
 	form->addRow(buttons);
 	connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-	connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
-		QJsonObject next{{"version", 1},
-				 {"enabled", enabled->isChecked()},
-				 {"platform", platform->currentData().toString()},
-				 {"channel", channel->text().trimmed().toLower()},
-				 {"user", user->text().trimmed()},
-				 {"command", command->text()},
-				 {"target", target->currentData().toString()},
-				 {"visible", visible->currentData().toBool()}};
-		if (enabled->isChecked() && (!validRule(next) || !SceneItemTarget::exists(next["target"].toString()))) {
-			QMessageBox::warning(
-				&dialog, "Invalid trigger",
-				"Enter a valid channel, provider user ID, exact !command and available scene item.");
+	auto capture = [&]() {
+		return QJsonObject{{"version", 1},
+				   {"enabled", enabled->isChecked()},
+				   {"platform", platform->currentData().toString()},
+				   {"channel", channel->text().trimmed().toLower()},
+				   {"user", user->text().trimmed()},
+				   {"command", command->text()},
+				   {"target", target->currentData().toString()},
+				   {"visible", visible->currentData().toBool()}};
+	};
+	auto load = [&]() {
+		const auto rule = drafts.at(current).toObject();
+		enabled->setChecked(rule["enabled"].toBool());
+		platform->setCurrentIndex(qMax(0, platform->findData(rule["platform"].toString())));
+		channel->setText(rule["channel"].toString());
+		user->setText(rule["user"].toString());
+		command->setText(rule["command"].toString());
+		const auto saved = rule["target"].toString();
+		if (!saved.isEmpty() && target->findData(saved) < 0)
+			target->addItem("Unavailable saved target", saved);
+		target->setCurrentIndex(qMax(0, target->findData(saved)));
+		visible->setCurrentIndex(rule["visible"].toBool() ? 1 : 0);
+	};
+	auto refresh = [&]() {
+		const QSignalBlocker blocked(selector);
+		selector->clear();
+		for (int i = 0; i < drafts.size(); ++i) {
+			const auto rule = drafts.at(i).toObject();
+			const auto cmd = rule["command"].toString();
+			selector->addItem(QString::number(i + 1) + ". " +
+					  (cmd.isEmpty() ? "New rule" : cmd + " — " + rule["channel"].toString()));
+		}
+		selector->setCurrentIndex(current);
+		add->setEnabled(drafts.size() < maxRules);
+	};
+	connect(selector, &QComboBox::currentIndexChanged, &dialog, [&](int index) {
+		if (index < 0 || index >= drafts.size() || index == current)
 			return;
+		drafts.replace(current, capture());
+		current = index;
+		refresh();
+		load();
+	});
+	connect(add, &QPushButton::clicked, &dialog, [&] {
+		if (drafts.size() >= maxRules)
+			return;
+		drafts.replace(current, capture());
+		drafts.append(QJsonObject{});
+		current = drafts.size() - 1;
+		refresh();
+		load();
+	});
+	connect(remove, &QPushButton::clicked, &dialog, [&] {
+		drafts.removeAt(current);
+		if (drafts.isEmpty())
+			drafts.append(QJsonObject{});
+		current = qMin(current, int(drafts.size()) - 1);
+		refresh();
+		load();
+	});
+	refresh();
+	load();
+	connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+		drafts.replace(current, capture());
+		QJsonArray next;
+		QSet<QString> keys;
+		for (int i = 0; i < drafts.size(); ++i) {
+			const auto rule = drafts.at(i).toObject();
+			if (!rule["enabled"].toBool() && rule["channel"].toString().isEmpty() &&
+			    rule["user"].toString().isEmpty() && rule["command"].toString().isEmpty() &&
+			    rule["target"].toString().isEmpty())
+				continue;
+			const auto key = matchKey(rule);
+			if (!validRule(rule) || keys.contains(key) ||
+			    (rule["enabled"].toBool() && !SceneItemTarget::exists(rule["target"].toString()))) {
+				current = i;
+				refresh();
+				load();
+				QMessageBox::warning(
+					&dialog, "Invalid trigger",
+					"Each rule needs a valid channel, provider user ID, exact command and target. Enabled targets must exist. Duplicate commands for the same identity are not allowed.");
+				return;
+			}
+			keys.insert(key);
+			next.append(rule);
 		}
 		if (!ready_ || generation != generation_) {
 			dialog.reject();
 			return;
 		}
-		rule_ = validRule(next) ? next : QJsonObject{};
+		rules_ = next;
 		invalidSaved_.clear();
 		invalidate();
 		obs_frontend_save();
@@ -169,7 +264,7 @@ void ChatTriggers::signal(void *ptr, const char *name, calldata_t *data)
 }
 void ChatTriggers::receive(calldata_t *data)
 {
-	if (!ready_ || dialog_ || !rule_["enabled"].toBool() || obs_frontend_preview_program_mode_active())
+	if (!ready_ || dialog_ || rules_.isEmpty() || obs_frontend_preview_program_mode_active())
 		return;
 	const char *raw = nullptr;
 	if (!calldata_get_string(data, "json", &raw) || !raw)
@@ -182,25 +277,39 @@ void ChatTriggers::receive(calldata_t *data)
 	const auto event = QJsonDocument::fromJson(QByteArray(raw, int(length))).object();
 	const auto message = event["message"].toObject();
 	const auto user = message["user"].toObject();
-	const auto platform = rule_["platform"].toString();
-	const auto channel = rule_["channel"].toString();
+	const auto platform = event["platform"].toString();
+	const auto channel = event["channelName"].toString();
 	const auto id = event["id"].toString();
 	const auto timestamp = event["timestamp"];
 	const double age = double(QDateTime::currentMSecsSinceEpoch()) - timestamp.toDouble();
-	if (event["type"] != "message" || event["origin"] != "live" || event["platform"] != platform ||
-	    event["channelName"] != channel || message["platform"] != platform || message["channelName"] != channel ||
-	    user["platform"] != platform || user["id"] != rule_["user"] ||
-	    event["user"].toObject()["id"] != user["id"] || message["text"] != rule_["command"] || id.isEmpty() ||
-	    id.size() > 256 || message["id"] != id || !timestamp.isDouble() || age < -5000 || age > 30000 ||
-	    seen_.contains(id))
+	if (event["type"] != "message" || event["origin"] != "live" || message["platform"] != platform ||
+	    message["channelName"] != channel || user["platform"] != platform ||
+	    event["user"].toObject()["id"] != user["id"] || id.isEmpty() || id.size() > 256 || message["id"] != id ||
+	    !timestamp.isDouble() || age < -5000 || age > 30000)
 		return;
-	// Bound remembered IDs and pending dispatch. Never substitute chat text for
-	// an executable action, target or parameter. No retries or chat replies.
+	int index = -1;
+	QJsonObject rule;
+	for (int i = 0; i < rules_.size(); ++i) {
+		const auto candidate = rules_.at(i).toObject();
+		if (candidate["enabled"].toBool() && candidate["platform"] == platform &&
+		    candidate["channel"] == channel && candidate["user"] == user["id"] &&
+		    candidate["command"] == message["text"]) {
+			index = i;
+			rule = candidate;
+			break;
+		}
+	}
+	if (index < 0)
+		return;
+	const auto identity =
+		QString::fromUtf8(QJsonDocument(QJsonArray{platform, channel, id}).toJson(QJsonDocument::Compact));
+	if (seen_.contains(identity))
+		return;
 	if (seenOrder_.size() >= 512)
 		seen_.remove(seenOrder_.dequeue());
-	seen_.insert(id);
-	seenOrder_.enqueue(id);
-	if (pending_ || clock_.elapsed() - lastDispatch_ < 1000)
+	seen_.insert(identity);
+	seenOrder_.enqueue(identity);
+	if (pending_.contains(index) || clock_.elapsed() - lastDispatch_.value(index, -1000) < 1000)
 		return;
 	const auto current = collection();
 	if (current.isEmpty())
@@ -208,17 +317,18 @@ void ChatTriggers::receive(calldata_t *data)
 	const auto generation = generation_;
 	const QJsonObject request{{"action", "scene-item.visibility.set"},
 				  {"collection", current},
-				  {"target", rule_["target"]},
-				  {"value", rule_["visible"]}};
-	pending_ = true;
+				  {"target", rule["target"]},
+				  {"value", rule["visible"]}};
+	pending_.insert(index);
 	QMetaObject::invokeMethod(
 		this,
-		[this, generation, request] {
-			pending_ = false;
-			if (!ready_ || generation != generation_ || dialog_ ||
-			    obs_frontend_preview_program_mode_active())
+		[this, generation, request, index] {
+			if (generation != generation_)
 				return;
-			lastDispatch_ = clock_.elapsed();
+			pending_.remove(index);
+			if (!ready_ || dialog_ || obs_frontend_preview_program_mode_active())
+				return;
+			lastDispatch_.insert(index, clock_.elapsed());
 			const bool ok = run_(request);
 			blog(ok ? LOG_INFO : LOG_WARNING, "[Timeline] Chat trigger %s", ok ? "applied" : "refused");
 		},
@@ -229,23 +339,45 @@ void ChatTriggers::save(obs_data_t *data, bool saving, void *ptr)
 	auto &self = *static_cast<ChatTriggers *>(ptr);
 	if (saving) {
 		const auto bytes = self.invalidSaved_.isEmpty()
-					   ? QJsonDocument(self.rule_).toJson(QJsonDocument::Compact)
+					   ? QJsonDocument(QJsonObject{{"version", 2}, {"rules", self.rules_}})
+						     .toJson(QJsonDocument::Compact)
 					   : self.invalidSaved_;
 		obs_data_set_string(data, storageKey, bytes.constData());
 		return;
 	}
 	self.invalidate();
-	self.rule_ = {};
+	self.rules_ = {};
 	self.invalidSaved_.clear();
 	const char *raw = obs_data_get_string(data, storageKey);
 	if (!raw || !*raw)
 		return;
 	const QByteArray bytes(raw);
-	if (bytes.size() <= 4096) {
-		const auto obj = QJsonDocument::fromJson(bytes).object();
-		if (validRule(obj)) {
-			self.rule_ = obj;
+	if (bytes.size() <= 65536) {
+		const auto doc = QJsonDocument::fromJson(bytes);
+		const auto obj = doc.object();
+		if (doc.isObject() && obj.isEmpty())
 			return;
+		if (validRule(obj)) {
+			self.rules_.append(obj);
+			return;
+		}
+		if (obj["version"] == 2 && obj["rules"].isArray()) {
+			const auto rules = obj["rules"].toArray();
+			bool valid = rules.size() <= maxRules;
+			QSet<QString> keys;
+			for (const auto &entry : rules) {
+				const auto rule = entry.toObject();
+				const auto key = matchKey(rule);
+				if (!validRule(rule) || keys.contains(key)) {
+					valid = false;
+					break;
+				}
+				keys.insert(key);
+			}
+			if (valid) {
+				self.rules_ = rules;
+				return;
+			}
 		}
 	}
 	self.invalidSaved_ = bytes;
