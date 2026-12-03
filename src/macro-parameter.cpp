@@ -22,7 +22,8 @@ using Fader = std::unique_ptr<obs_fader_t, decltype(&obs_fader_destroy)>;
 const QList<MacroParameter::Spec> &transformSpecs()
 {
 	using Type = MacroParameterType;
-	static const QList<MacroParameter::Spec> specs{{"position-x", "Transform / Position X", " px", Type::Float, -16384, 16384, 0.5, "transform"},
+	static const QList<MacroParameter::Spec> specs{
+		{"position-x", "Transform / Position X", " px", Type::Float, -16384, 16384, 0.5, "transform"},
 		{"position-y", "Transform / Position Y", " px", Type::Float, -16384, 16384, 0.5, "transform"},
 		{"rotation", "Transform / Rotation", "°", Type::Float, -3600, 3600, 0.1, "transform"},
 		{"scale-x", "Transform / Scale X", {}, Type::Float, -16, 16, 0.001, "transform"},
@@ -453,16 +454,20 @@ QList<Target> targets()
 			auto *ctx = static_cast<Context *>(opaque);
 			const QString name = QString::fromUtf8(obs_source_get_name(source));
 			ctx->add(source, name);
-			SceneItemTarget::visit(obs_group_or_scene_from_source(source), name,
-					       [&](obs_scene_t *owner, obs_sceneitem_t *item, const QString &,
-						   const QString &path) {
-						       ctx->add(obs_sceneitem_get_source(item), path);
-						       const auto itemKey = SceneItemTarget::key(owner, item);
-						       if (!ctx->seen.contains(itemKey)) {
-							       ctx->seen.insert(itemKey);
-							       ctx->out.append({itemKey, {}, path + " / Transform (#" + QString::number(obs_sceneitem_get_id(item)) + ")"});
-						       }
-					       });
+			SceneItemTarget::visit(
+				obs_group_or_scene_from_source(source), name,
+				[&](obs_scene_t *owner, obs_sceneitem_t *item, const QString &, const QString &path) {
+					ctx->add(obs_sceneitem_get_source(item), path);
+					const auto itemKey = SceneItemTarget::key(owner, item);
+					if (!ctx->seen.contains(itemKey)) {
+						ctx->seen.insert(itemKey);
+						ctx->out.append({itemKey,
+								 {},
+								 path + " / Transform (#" +
+									 QString::number(obs_sceneitem_get_id(item)) +
+									 ")"});
+					}
+				});
 			return true;
 		},
 		&ctx);

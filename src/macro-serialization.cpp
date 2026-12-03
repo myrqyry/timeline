@@ -132,7 +132,8 @@ bool MacroSerialization::fromJsonDocument(const QJsonDocument &doc, MacroButtonM
 	QList<MacroButton> buttons;
 	const auto validType = [](int type) {
 		return (type >= 0 && type <= static_cast<int>(TimelineEventType::SetParameterValue)) ||
-		       type == static_cast<int>(TimelineEventType::SourceAction) || type == static_cast<int>(TimelineEventType::AitumAction);
+		       type == static_cast<int>(TimelineEventType::SourceAction) ||
+		       type == static_cast<int>(TimelineEventType::AitumAction);
 	};
 	for (const auto val : array) {
 		const QJsonObject obj = val.toObject();

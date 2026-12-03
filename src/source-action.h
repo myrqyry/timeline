@@ -79,7 +79,8 @@ inline bool attached(obs_source_t *parent, obs_source_t *filter)
 }
 inline QList<Binding> descriptors(obs_source_t *source, obs_source_t *parent = nullptr)
 {
-	if (parent ? !attached(parent, source) : (!usable(source) || obs_source_get_type(source) == OBS_SOURCE_TYPE_FILTER))
+	if (parent ? !attached(parent, source)
+		   : (!usable(source) || obs_source_get_type(source) == OBS_SOURCE_TYPE_FILTER))
 		return {};
 	calldata_t call;
 	calldata_init(&call);
@@ -181,13 +182,16 @@ inline Resolved resolve(const Binding &b)
 			const Binding &binding;
 			Source result;
 		} match{b, {}};
-		obs_source_enum_filters(parent.get(), [](obs_source_t *, obs_source_t *filter, void *p) {
-			auto &m = *static_cast<Match *>(p);
-			if (!m.result && filterUsable(filter) &&
-			    QString::fromUtf8(obs_source_get_uuid(filter)) == m.binding.uuid)
-				if (auto *ref = obs_source_get_ref(filter))
-					m.result = Source(ref, obs_source_release);
-		}, &match);
+		obs_source_enum_filters(
+			parent.get(),
+			[](obs_source_t *, obs_source_t *filter, void *p) {
+				auto &m = *static_cast<Match *>(p);
+				if (!m.result && filterUsable(filter) &&
+				    QString::fromUtf8(obs_source_get_uuid(filter)) == m.binding.uuid)
+					if (auto *ref = obs_source_get_ref(filter))
+						m.result = Source(ref, obs_source_release);
+			},
+			&match);
 		source = std::move(match.result);
 	} else {
 		source = Source(obs_get_source_by_uuid(b.uuid.toUtf8().constData()), obs_source_release);

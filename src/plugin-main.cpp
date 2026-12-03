@@ -39,7 +39,7 @@ static bool g_nativeActionActive = false;
 static bool g_frontendExited = false;
 
 MODULE_EXPORT bool timeline_native_action_v1(const char *request, size_t requestSize, char *response,
-                                            size_t responseCapacity)
+					     size_t responseCapacity)
 {
 	if (!QCoreApplication::instance() || QThread::currentThread() != QCoreApplication::instance()->thread() ||
 	    !g_nativeActionsReady || g_nativeActionActive || !request || !response || requestSize == 0 ||
@@ -154,9 +154,13 @@ bool obs_module_load(void)
 	PluginIntegrations::instance().refreshLoadedModules();
 	g_timelineDock = new TimelineDock();
 	obs_frontend_add_dock_by_id("timeline_dock", "Timeline", g_timelineDock);
-    rhythmTriggers=std::make_unique<mqr::RhythmTriggers>("timeline_rhythm_triggers_v1","Timeline Rhythm Triggers",
-        []{return QList<QPair<QString,QString>>{{"start","Start from beginning"},{"stop","Stop and rewind"}};},
-        [](const QString& action){return g_timelineDock&&g_timelineDock->runRhythmTrigger(action);});
+	rhythmTriggers = std::make_unique<mqr::RhythmTriggers>(
+		"timeline_rhythm_triggers_v1", "Timeline Rhythm Triggers",
+		[] {
+			return QList<QPair<QString, QString>>{{"start", "Start from beginning"},
+							      {"stop", "Stop and rewind"}};
+		},
+		[](const QString &action) { return g_timelineDock && g_timelineDock->runRhythmTrigger(action); });
 	chatTriggers = std::make_unique<ChatTriggers>([](const QJsonObject &request) {
 		const auto bytes = QJsonDocument(request).toJson(QJsonDocument::Compact);
 		char result[4096]{};

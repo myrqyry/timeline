@@ -1112,9 +1112,14 @@ void TimelineDock::onGridModeChanged(int index)
 
 mqr_musical_transport_v1 TimelineDock::musicalTransportSnapshot() const
 {
-	return {os_gettime_ns(), std::max(0.0, scheduler->getCurrentTime()),
-		std::max(0.0, scheduler->getEndTime()), bpm, uint32_t(scheduler->isPlaying()),
-		uint32_t(scheduler->isFrozen()), 4, 0};
+	return {os_gettime_ns(),
+		std::max(0.0, scheduler->getCurrentTime()),
+		std::max(0.0, scheduler->getEndTime()),
+		bpm,
+		uint32_t(scheduler->isPlaying()),
+		uint32_t(scheduler->isFrozen()),
+		4,
+		0};
 }
 
 void TimelineDock::onBpmChanged(double value)
@@ -1814,19 +1819,19 @@ void TimelineDock::onRecordAutomationClicked()
 
 bool TimelineDock::runRhythmTrigger(const QString &action)
 {
-    if (frontendExited || !scheduler || automationRecorder.active() || loadingTimeline || configLoadFailed || isDragging ||
-        draggingPlayhead || draggingEndMarker)
-        return false;
-    if (action == "start" && !scheduler->isPlaying()) {
-        scheduler->restart();
-        onPlayClicked();
-        return scheduler->isPlaying();
-    }
-    if (action == "stop" && scheduler->isPlaying()) {
-        onStopClicked();
-        return !scheduler->isPlaying();
-    }
-    return false;
+	if (frontendExited || !scheduler || automationRecorder.active() || loadingTimeline || configLoadFailed ||
+	    isDragging || draggingPlayhead || draggingEndMarker)
+		return false;
+	if (action == "start" && !scheduler->isPlaying()) {
+		scheduler->restart();
+		onPlayClicked();
+		return scheduler->isPlaying();
+	}
+	if (action == "stop" && scheduler->isPlaying()) {
+		onStopClicked();
+		return !scheduler->isPlaying();
+	}
+	return false;
 }
 
 void TimelineDock::onPlayClicked()
