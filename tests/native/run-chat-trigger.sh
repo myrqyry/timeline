@@ -18,7 +18,7 @@ set -e
 echo "OBS_EXIT=$rc"
 grep CHATTRIG "$root/obs.log" || true
 [[ "$rc" == 0 ]]
-[[ $(grep -c 'CHATTRIG .*=[1]$' "$root/obs.log") == 42 ]]
+[[ $(grep -c 'CHATTRIG .*=[1]$' "$root/obs.log") == 45 ]]
 ! grep -q 'CHATTRIG .*=[0]$' "$root/obs.log"
 
 # Verify the exact saved binding is loaded by a second actual OBS process.
@@ -29,7 +29,7 @@ set -e
 echo "RESTART_EXIT=$rc"
 grep CHATTRIG "$root/restart.log" || true
 [[ "$rc" == 0 ]]
-[[ $(grep -c 'CHATTRIG .*=[1]$' "$root/restart.log") == 10 ]]
+[[ $(grep -c 'CHATTRIG .*=[1]$' "$root/restart.log") == 13 ]]
 ! grep -q 'CHATTRIG .*=[0]$' "$root/restart.log"
 
 # Simulate the previous released storage shape using the original rule's data.
@@ -45,7 +45,7 @@ for path in paths:
         matches.append((path,doc,json.loads(raw)))
 assert len(matches)==1
 path,doc,stored=matches[0]
-assert stored["version"]==2 and len(stored["rules"])==4
+assert stored["version"]==2 and len(stored["rules"])==6
 rule=next(r for r in stored["rules"] if r["command"]=="!hide")
 assert rule["version"]==1
 doc["modules"]["timeline_chat_trigger_v1"]=json.dumps(rule)

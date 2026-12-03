@@ -38,12 +38,12 @@ void AutomationSequenceQueue::pruneExpired()
 }
 
 AutomationSequenceQueue::Admission AutomationSequenceQueue::submit(const QString &path, const QString &scope,
-								   bool allowQueue)
+								   bool allowQueue, std::function<bool()> condition)
 {
 	if (scope.isEmpty() || !canRun_(scope))
 		return Admission::Refused;
 	pruneExpired();
-	const Request request{path, scope, clock_.elapsed() + maxWaitMs};
+	const Request request{path, scope, clock_.elapsed() + maxWaitMs, std::move(condition)};
 	if (active_ || !waiting_.isEmpty()) {
 		if (!allowQueue || waiting_.size() >= maxWaiting)
 			return Admission::Refused;
@@ -55,7 +55,8 @@ AutomationSequenceQueue::Admission AutomationSequenceQueue::submit(const QString
 
 bool AutomationSequenceQueue::start(const Request &request)
 {
-	if (!canRun_(request.scope) || request.expires <= clock_.elapsed())
+	if (!canRun_(request.scope) || request.expires <= clock_.elapsed() ||
+	    (request.condition && !request.condition()))
 		return false;
 	auto *player = new HeadlessTimeline(this);
 	// Validate at actual start, not when a request entered the queue.

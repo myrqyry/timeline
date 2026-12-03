@@ -211,3 +211,22 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   stress-tested; authenticated producer, external trigger integrations,
   variables/conditions and general workflow orchestration remain open.
   No production install or push.
+
+- Persistent variables and conditional native automation (2026-12-03):
+  collection-local integer variables with Set/Add, 128-name capacity,
+  +/-1e9 bounds, strict types, missing-value fail-closed comparisons,
+  malformed document retention, OBS collection save on successful update.
+  Rule editor supports a variable action and one optional comparison for
+  direct actions, variable writes and sequences. Conditions are evaluated
+  at dispatch or actual sequence start (including dequeue); v3 rule shape
+  prevents older builds ignoring new conditions. RED old module lacked
+  variable editor and gated dispatch. GREEN 61/61 native chat/sequence
+  checks over three isolated OBS launches, including missing gate refusal,
+  successful counter-gated action, restart persistence and changed
+  condition while waiting preventing queued execution. Twelve variable
+  unit checks, 48/48 native action API, strict Qt/libobs 149/149 plus
+  rhythm-trigger. Evidence /tmp/timeline-vars-{red,final,unit,ctest,action}.log
+  and /tmp/timeline-chat-trigger.QZEz7C. Integer-only collection scope,
+  no per-viewer variables, nested branching or independent transaction
+  durability; synthetic producer, collection switch not independently
+  exercised. No production install or push.

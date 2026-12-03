@@ -72,6 +72,34 @@ executed cues. Admission and playback finished logs do not certify the
 effects of every cue; missing targets at execution time are skipped by the
 existing exact-target executor.
 
+## Persistent variables and conditions
+
+Select **Update integer variable** as the action type. Enter a case-sensitive
+variable name (letters, digits and underscores, starting with a letter or
+underscore), choose Set or Add, and enter an integer. Add initializes a
+missing name to zero before applying the delta. For example, a command
+`!count` can add 2 to `points`; a different command can run a sequence only
+if `points >= 2`. To reset a counter, configure a Set action with value 0.
+
+Any rule can use **Only if variable** to select a comparison (==, !=, >=,
+<=, >, <), or Always to disable gating. Missing or invalid variables never
+satisfy a comparison, including !=. Direct actions and variable mutations
+evaluate their condition when dispatched. Sequence requests evaluate at
+actual start, including after waiting in the FIFO; changing a variable
+while a request waits can prevent it from running. Conditions are not
+continuously evaluated after playback begins.
+
+Variables are shared by rules in the active scene collection, not by
+all collections or individual viewers. At most 128 names and integer
+values between -1,000,000,000 and 1,000,000,000 are supported. Overflow
+and excess new names are refused without modifying the existing store.
+Successful writes request OBS scene-collection saving; this is normal OBS
+persistence, not a separately durable transactional database. Invalid
+stored variable documents are preserved and variable operations fail
+closed. New gated and variable rules use version 3; older versions of
+the plugin may refuse the entire rule document containing these rules.
+Existing ungated rule documents remain compatible with this build. No chat-supplied text is used as a variable name or value.
+
 ## Execution boundary
 
 The consumer listens to `chatterino7_chat_event_v1` without a build-time
@@ -97,11 +125,11 @@ queue, external authorization service or reliable event-delivery protocol.
 
 Run `tests/native/run-chat-trigger.sh build_x86_64/timeline.so` on Linux OBS32.
 The test stages Timeline and a separate synthetic producer module in a
-disposable OBS home. It opens the actual Tools dialog, saves two direct rules and two sequence rules,
+disposable OBS home. It opens the actual Tools dialog, saves direct, variable, gated and sequence rules,
 publishes the Chatterino12 signal shape, observes actual libobs scene-item
 visibility, verifies independent cooldowns, timed sequence cues and
 cancellation, rejects modified loop/name-target files, verifies FIFO order, default refusal, cancellation of waiting work,
-file revalidation at dequeue and all four saved rules after restarting OBS, and loads a legacy v1 document in a third launch to verify
+file and condition revalidation at dequeue, persistent counters and saved rules after restarting OBS, and loads a legacy v1 document in a third launch to verify
 backward migration. This verifies
 the consumer, not an authenticated Twitch/Kick session or a shipping
 Chatterino12 producer. Other OBS versions and platforms are not qualified.

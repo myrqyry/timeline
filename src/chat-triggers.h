@@ -13,6 +13,7 @@
 #include <QSet>
 #include <functional>
 #include "automation-sequence-queue.h"
+#include "automation-variables.h"
 
 class ChatTriggers final : public QObject {
 public:
@@ -32,6 +33,7 @@ private:
 	QPointer<QAction> menu_;
 	QPointer<QDialog> dialog_;
 	AutomationSequenceQueue sequences_;
+	AutomationVariables variables_;
 	QJsonArray rules_;
 	QByteArray invalidSaved_;
 	QElapsedTimer clock_;

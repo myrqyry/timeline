@@ -17,12 +17,14 @@
 #include <QPushButton>
 #include <QHBoxLayout>
 #include <QSignalBlocker>
+#include <QSpinBox>
 #include <QRegularExpression>
 #include <QThread>
 #include <util/bmem.h>
 #include <cstring>
 
 namespace {
+constexpr auto variablesKey = "timeline_automation_variables_v1";
 constexpr auto storageKey = "timeline_chat_trigger_v1";
 constexpr int maxRules = 32;
 constexpr auto eventName = "chatterino7_chat_event_v1";
@@ -84,13 +86,22 @@ bool ChatTriggers::validRule(const QJsonObject &rule)
 			    command.match(rule["command"].toString()).hasMatch();
 	if (!common)
 		return false;
-	if (rule["version"] == 2 && rule["kind"] == "timeline") {
+	const auto version = rule["version"].toInt(-1);
+	if (rule.contains("condition") && (version != 3 || !rule["condition"].isObject() ||
+					   !AutomationVariables::validCondition(rule["condition"].toObject())))
+		return false;
+	if (version == 3 && rule["kind"] == "counter")
+		return AutomationVariables::validName(rule["name"].toString()) &&
+		       (rule["operation"] == "set" || rule["operation"] == "add") &&
+		       AutomationVariables::validNumber(rule["amount"]);
+	if ((version == 2 || version == 3) && rule["kind"] == "timeline") {
 		const auto path = rule["path"].toString();
 		return path.size() <= 1024 && !path.contains(QChar::Null) && QFileInfo(path).isAbsolute() &&
 		       (!rule.contains("busy") || rule["busy"] == "drop" || rule["busy"] == "fifo");
 	}
-	return rule["version"] == 1 && SceneItemTarget::isExplicit(target) && target.size() <= 256 &&
-	       !target.contains(QChar::Null) && rule["visible"].isBool();
+	return (version == 1 || (version == 3 && rule["kind"] == "visibility")) &&
+	       SceneItemTarget::isExplicit(target) && target.size() <= 256 && !target.contains(QChar::Null) &&
+	       rule["visible"].isBool();
 }
 void ChatTriggers::invalidate()
 {
@@ -163,6 +174,7 @@ void ChatTriggers::open()
 	kind->setObjectName("chat-trigger-kind");
 	kind->addItem("Scene item visibility", "visibility");
 	kind->addItem("Run saved timeline", "timeline");
+	kind->addItem("Update integer variable", "counter");
 	form->addRow("Action type", kind);
 	auto *path = new QLineEdit;
 	path->setObjectName("chat-trigger-sequence");
@@ -197,13 +209,56 @@ void ChatTriggers::open()
 	visible->addItem("Show", true);
 
 	form->addRow("Action", visible);
+	auto *varName = line("chat-trigger-variable", 64);
+	auto *varOp = new QComboBox;
+	varOp->setObjectName("chat-trigger-variable-op");
+	varOp->addItem("Set", "set");
+	varOp->addItem("Add", "add");
+	auto spin = [](const char *name) {
+		auto *box = new QSpinBox;
+		box->setObjectName(name);
+		box->setRange(-AutomationVariables::limit, AutomationVariables::limit);
+		return box;
+	};
+	auto *amount = spin("chat-trigger-variable-value");
+	auto *variableRow = new QHBoxLayout;
+	variableRow->addWidget(varName, 1);
+	variableRow->addWidget(varOp);
+	variableRow->addWidget(amount);
+	form->addRow("Variable", variableRow);
+	auto *conditionName = line("chat-trigger-condition-name", 64);
+	auto *conditionOp = new QComboBox;
+	conditionOp->setObjectName("chat-trigger-condition-op");
+	conditionOp->addItem("Always", "");
+	for (const auto *op : {"==", "!=", ">=", "<=", ">", "<"})
+		conditionOp->addItem(op, op);
+	auto *threshold = spin("chat-trigger-condition-value");
+	auto *conditionRow = new QHBoxLayout;
+	conditionRow->addWidget(conditionName, 1);
+	conditionRow->addWidget(conditionOp);
+	conditionRow->addWidget(threshold);
+	form->addRow("Only if variable", conditionRow);
+	auto *status = new QLabel(variables_.valid() ? QString("Stored variables: %1").arg(variables_.values().size())
+						     : "Stored variables are invalid; variable actions disabled.");
+	form->addRow(status);
+	auto updateCondition = [&] {
+		const bool gated = !conditionOp->currentData().toString().isEmpty();
+		conditionName->setEnabled(gated);
+		threshold->setEnabled(gated);
+	};
+	connect(conditionOp, &QComboBox::currentIndexChanged, &dialog, [&](int) { updateCondition(); });
+
 	auto updateKind = [&] {
 		const bool timeline = kind->currentData() == "timeline";
 		path->setEnabled(timeline);
 		queue->setEnabled(timeline);
 		browse->setEnabled(timeline);
-		target->setEnabled(!timeline);
-		visible->setEnabled(!timeline);
+		const bool counter = kind->currentData() == "counter";
+		target->setEnabled(!timeline && !counter);
+		visible->setEnabled(!timeline && !counter);
+		varName->setEnabled(counter);
+		varOp->setEnabled(counter);
+		amount->setEnabled(counter);
 	};
 	connect(kind, &QComboBox::currentIndexChanged, &dialog, [&](int) { updateKind(); });
 
@@ -227,6 +282,22 @@ void ChatTriggers::open()
 			result.remove("target");
 			result.remove("visible");
 		}
+		if (kind->currentData() == "counter") {
+			result["version"] = 3;
+			result["kind"] = "counter";
+			result["name"] = varName->text().trimmed();
+			result["operation"] = varOp->currentData().toString();
+			result["amount"] = amount->value();
+			result.remove("target");
+			result.remove("visible");
+		}
+		if (!conditionOp->currentData().toString().isEmpty()) {
+			result["version"] = 3;
+			result["kind"] = kind->currentData().toString();
+			result["condition"] = QJsonObject{{"name", conditionName->text().trimmed()},
+							  {"op", conditionOp->currentData().toString()},
+							  {"value", threshold->value()}};
+		}
 		return result;
 	};
 	auto load = [&]() {
@@ -241,9 +312,17 @@ void ChatTriggers::open()
 			target->addItem("Unavailable saved target", saved);
 		target->setCurrentIndex(qMax(0, target->findData(saved)));
 		visible->setCurrentIndex(rule["visible"].toBool() ? 1 : 0);
-		kind->setCurrentIndex(rule["kind"] == "timeline" ? 1 : 0);
+		kind->setCurrentIndex(qMax(0, kind->findData(rule["kind"].toString())));
 		path->setText(rule["path"].toString());
 		queue->setCurrentIndex(rule["busy"] == "fifo" ? 1 : 0);
+		varName->setText(rule["name"].toString());
+		varOp->setCurrentIndex(qMax(0, varOp->findData(rule["operation"].toString())));
+		amount->setValue(rule["amount"].toInt());
+		const auto condition = rule["condition"].toObject();
+		conditionName->setText(condition["name"].toString());
+		conditionOp->setCurrentIndex(qMax(0, conditionOp->findData(condition["op"].toString())));
+		threshold->setValue(condition["value"].toInt());
+		updateCondition();
 		updateKind();
 	};
 	auto refresh = [&]() {
@@ -293,12 +372,13 @@ void ChatTriggers::open()
 			const auto rule = drafts.at(i).toObject();
 			if (!rule["enabled"].toBool() && rule["channel"].toString().isEmpty() &&
 			    rule["user"].toString().isEmpty() && rule["command"].toString().isEmpty() &&
-			    rule["target"].toString().isEmpty() && rule["path"].toString().isEmpty())
+			    rule["target"].toString().isEmpty() && rule["path"].toString().isEmpty() &&
+			    rule["name"].toString().isEmpty() && !rule.contains("condition"))
 				continue;
 			const auto key = matchKey(rule);
 			QJsonDocument sequenceDoc;
 			const bool available =
-				!rule["enabled"].toBool() ||
+				!rule["enabled"].toBool() || rule["kind"] == "counter" ||
 				(rule["kind"] == "timeline"
 					 ? HeadlessTimeline::readAutomationFile(rule["path"].toString(), sequenceDoc)
 					 : SceneItemTarget::exists(rule["target"].toString()));
@@ -308,7 +388,7 @@ void ChatTriggers::open()
 				load();
 				QMessageBox::warning(
 					&dialog, "Invalid trigger",
-					"Each rule needs a valid channel, provider user ID, exact command and target. Enabled targets must exist; sequence files must contain only bounded, exact visibility/filter/parameter cues with looping off. Duplicate commands for the same identity are not allowed.");
+					"Each rule needs a valid channel, provider user ID, exact command and target. Enabled targets must exist; sequence files must contain only bounded, exact visibility/filter/parameter cues with looping off. Variable names must be identifiers; conditions need a comparison and integer. Duplicate commands for the same identity are not allowed.");
 				return;
 			}
 			keys.insert(key);
@@ -404,10 +484,23 @@ void ChatTriggers::receive(calldata_t *data)
 			lastDispatch_.insert(index, clock_.elapsed());
 			if (request["collection"] != collection())
 				return;
+			const auto condition = [this, rule] {
+				return !rule.contains("condition") || variables_.matches(rule["condition"].toObject());
+			};
+			if (rule["kind"] == "counter") {
+				const bool ok = condition() &&
+						variables_.update(rule["name"].toString(), rule["operation"].toString(),
+								  rule["amount"]);
+				if (ok)
+					obs_frontend_save();
+				blog(ok ? LOG_INFO : LOG_WARNING, "[Timeline] Automation variable %s",
+				     ok ? "updated" : "refused");
+				return;
+			}
 			if (rule["kind"] == "timeline") {
 				const auto admitted = sequences_.submit(rule["path"].toString(),
 									request["collection"].toString(),
-									rule["busy"] == "fifo");
+									rule["busy"] == "fifo", condition);
 				using Admission = AutomationSequenceQueue::Admission;
 				blog(admitted == Admission::Refused ? LOG_WARNING : LOG_INFO,
 				     "[Timeline] Chat trigger sequence %s",
@@ -415,7 +508,7 @@ void ChatTriggers::receive(calldata_t *data)
 				     : admitted == Admission::Started ? "admitted"
 								      : "refused");
 			} else {
-				const bool ok = run_(request);
+				const bool ok = condition() && run_(request);
 				blog(ok ? LOG_INFO : LOG_WARNING, "[Timeline] Chat trigger %s",
 				     ok ? "applied" : "refused");
 			}
@@ -431,10 +524,12 @@ void ChatTriggers::save(obs_data_t *data, bool saving, void *ptr)
 						     .toJson(QJsonDocument::Compact)
 					   : self.invalidSaved_;
 		obs_data_set_string(data, storageKey, bytes.constData());
+		obs_data_set_string(data, variablesKey, self.variables_.serialize().constData());
 		return;
 	}
 	self.invalidate();
 	self.rules_ = {};
+	self.variables_.load(QByteArray(obs_data_get_string(data, variablesKey)));
 	self.invalidSaved_.clear();
 	const char *raw = obs_data_get_string(data, storageKey);
 	if (!raw || !*raw)

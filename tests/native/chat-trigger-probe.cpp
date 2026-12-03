@@ -13,6 +13,7 @@
 #include <QMainWindow>
 #include <QPushButton>
 #include <QTimer>
+#include <QSpinBox>
 #include <QFile>
 #include <QDir>
 #include <QJsonArray>
@@ -59,6 +60,10 @@ static void probe()
 			QCoreApplication::processEvents();
 			check("restart_saved_rule", !obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
 			if (!qEnvironmentVariableIsSet("CHAT_TRIGGER_LEGACY")) {
+				emitChat("gate-after-restart", "room", "123", "live", "!gate");
+				QCoreApplication::processEvents();
+				check("counter_persisted", !obs_sceneitem_visible(other));
+				obs_sceneitem_set_visible(other, true);
 				emitChat("restart-second", "room", "123", "live", "!other");
 				QCoreApplication::processEvents();
 				check("restart_second_rule", !obs_sceneitem_visible(other));
@@ -86,6 +91,11 @@ static void probe()
 					QTimer::singleShot(300, main, [=] {
 						check("busy_default_dropped",
 						      obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+						QFile originalFile(QDir::home().filePath("queued.json"));
+						const auto original = originalFile.open(QIODevice::ReadOnly)
+									      ? originalFile.readAll()
+									      : QByteArray{};
+						originalFile.close();
 						emitChat("invalid-queue-first", "room", "123", "live", "!sequence");
 						QTimer::singleShot(250, main, [=] {
 							emitChat("invalid-queue-second", "room", "123", "live",
@@ -101,8 +111,32 @@ static void probe()
 							check("queue_revalidated_at_start",
 							      !obs_sceneitem_visible(item) &&
 								      !obs_sceneitem_visible(other));
-							obs_source_release(sceneSource);
-							main->close();
+							QFile restore(QDir::home().filePath("queued.json"));
+							check("condition_queue_fixture",
+							      !original.isEmpty() &&
+								      restore.open(QIODevice::WriteOnly |
+										   QIODevice::Truncate) &&
+								      restore.write(original) == original.size());
+							restore.close();
+							obs_sceneitem_set_visible(item, true);
+							obs_sceneitem_set_visible(other, true);
+							emitChat("condition-queue-first", "room", "123", "live",
+								 "!sequence");
+							QTimer::singleShot(250, main, [=] {
+								emitChat("condition-queue-second", "room", "123",
+									 "live", "!queued");
+								QCoreApplication::processEvents();
+								emitChat("change-while-waiting", "room", "123", "live",
+									 "!count");
+								QCoreApplication::processEvents();
+							});
+							QTimer::singleShot(2500, main, [=] {
+								check("condition_rechecked_at_start",
+								      !obs_sceneitem_visible(item) &&
+									      !obs_sceneitem_visible(other));
+								obs_source_release(sceneSource);
+								main->close();
+							});
 						});
 					});
 				});
@@ -179,9 +213,45 @@ static void probe()
 			command->setText("!other");
 			targetBox->setCurrentIndex(targetBox->findData(otherTarget));
 		}
+		auto *kind = dialog->findChild<QComboBox *>("chat-trigger-kind");
+		auto *name = dialog->findChild<QLineEdit *>("chat-trigger-variable");
+		auto *operation = dialog->findChild<QComboBox *>("chat-trigger-variable-op");
+		auto *amount = dialog->findChild<QSpinBox *>("chat-trigger-variable-value");
+		auto *condition = dialog->findChild<QComboBox *>("chat-trigger-condition-op");
+		auto *conditionName = dialog->findChild<QLineEdit *>("chat-trigger-condition-name");
+		auto *threshold = dialog->findChild<QSpinBox *>("chat-trigger-condition-value");
+		const bool variableEditor = add && kind && name && operation && amount && condition && conditionName &&
+					    threshold && kind->findData("counter") >= 0 &&
+					    operation->findData("add") >= 0 && condition->findData(">=") >= 0;
+		check("variable_editor", variableEditor);
+		if (variableEditor) {
+			auto configure = [&](const QString &cmd) {
+				add->click();
+				enabled->setChecked(true);
+				channel->setText("room");
+				user->setText("123");
+				command->setText(cmd);
+			};
+			configure("!count");
+			kind->setCurrentIndex(kind->findData("counter"));
+			name->setText("points");
+			operation->setCurrentIndex(operation->findData("add"));
+			amount->setValue(2);
+			configure("!gate");
+			kind->setCurrentIndex(kind->findData("visibility"));
+			targetBox->setCurrentIndex(targetBox->findData(otherTarget));
+			condition->setCurrentIndex(condition->findData(">="));
+			conditionName->setText("points");
+			threshold->setValue(2);
+		}
 		buttons->button(QDialogButtonBox::Save)->click();
 	});
 	menu->trigger();
+	emitChat("missing-variable", "room", "123", "live", "!gate");
+	QCoreApplication::processEvents();
+	check("missing_condition_refused", obs_sceneitem_visible(other));
+	emitChat("increment", "room", "123", "live", "!count");
+	QCoreApplication::processEvents();
 	emitChat("wrong-channel", "elsewhere");
 	emitChat("wrong-user", "room", "999");
 	emitChat("replay", "room", "123", "replay");
@@ -198,6 +268,10 @@ static void probe()
 	obs_sceneitem_set_visible(other, true);
 	obs_sceneitem_set_visible(item, true);
 	QTimer::singleShot(1250, main, [=] {
+		emitChat("gate-after-increment", "room", "123", "live", "!gate");
+		QCoreApplication::processEvents();
+		check("counter_condition_applied", !obs_sceneitem_visible(other));
+		obs_sceneitem_set_visible(other, true);
 		emitChat("good");
 		QCoreApplication::processEvents();
 		check("duplicate_refused", obs_sceneitem_visible(item));
@@ -291,6 +365,14 @@ static void probe()
 					kind->setCurrentIndex(kind->findData("timeline"));
 					pathEdit->setText(queuedPath);
 					queue->setCurrentIndex(queue->findData("fifo"));
+					auto *op = dialog->findChild<QComboBox *>("chat-trigger-condition-op");
+					if (op) {
+						op->setCurrentIndex(op->findData("=="));
+						dialog->findChild<QLineEdit *>("chat-trigger-condition-name")
+							->setText("points");
+						dialog->findChild<QSpinBox *>("chat-trigger-condition-value")
+							->setValue(2);
+					}
 				}
 				dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
 			});
