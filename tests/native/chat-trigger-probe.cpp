@@ -1864,6 +1864,33 @@ static void probe()
 		});
 	});
 }
+static void rhythmPersistenceProbe()
+{
+	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	QAction *menu = nullptr;
+	for (auto *action : main->findChildren<QAction *>())
+		if (action->text() == "Timeline Rhythm Triggers") {
+			menu = action;
+			break;
+		}
+	check("rhythm_menu", menu != nullptr);
+	if (menu && qEnvironmentVariableIsSet("RHYTHM_EDIT")) {
+		QTimer::singleShot(100, main, [] {
+			auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+			check("rhythm_editor", dialog != nullptr);
+			if (!dialog)
+				return;
+			auto *buttons = dialog->findChild<QDialogButtonBox *>();
+			if (qEnvironmentVariableIsSet("RHYTHM_REPLACE"))
+				buttons->button(QDialogButtonBox::Save)->click();
+			else
+				dialog->reject();
+		});
+		menu->trigger();
+	}
+	obs_frontend_save();
+	main->close();
+}
 static bool frontendExited = false;
 static void frontend(enum obs_frontend_event e, void *)
 {
@@ -1871,14 +1898,15 @@ static void frontend(enum obs_frontend_event e, void *)
 		frontendExited = true;
 	if (e == OBS_FRONTEND_EVENT_FINISHED_LOADING)
 		QTimer::singleShot(1800, qApp,
-				   qEnvironmentVariableIsSet("TAIL_PROBE")              ? sequenceTailProbe
-				   : qEnvironmentVariableIsSet("CHAIN_PROBE")           ? actionChainProbe
-				   : qEnvironmentVariableIsSet("BRANCH_PROBE")          ? branchProbe
-				   : qEnvironmentVariableIsSet("WORKFLOW_EDITOR_PROBE") ? workflowEditorProbe
-				   : qEnvironmentVariableIsSet("LIFECYCLE_PROBE")       ? lifecycleProbe
-				   : qEnvironmentVariableIsSet("REWARD_PROBE")          ? rewardProbe
-				   : qEnvironmentVariableIsSet("TIMER_PROBE")           ? timerProbe
-											: probe);
+				   qEnvironmentVariableIsSet("RHYTHM_PERSISTENCE_PROBE") ? rhythmPersistenceProbe
+				   : qEnvironmentVariableIsSet("TAIL_PROBE")             ? sequenceTailProbe
+				   : qEnvironmentVariableIsSet("CHAIN_PROBE")            ? actionChainProbe
+				   : qEnvironmentVariableIsSet("BRANCH_PROBE")           ? branchProbe
+				   : qEnvironmentVariableIsSet("WORKFLOW_EDITOR_PROBE")  ? workflowEditorProbe
+				   : qEnvironmentVariableIsSet("LIFECYCLE_PROBE")        ? lifecycleProbe
+				   : qEnvironmentVariableIsSet("REWARD_PROBE")           ? rewardProbe
+				   : qEnvironmentVariableIsSet("TIMER_PROBE")            ? timerProbe
+											 : probe);
 }
 bool obs_module_load(void)
 {

@@ -502,3 +502,12 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   /tmp/timeline-chat-trigger.IJRBjo. No claim of original vertical-canvas
   heap corruption fix, no sanitizer qualification, active-playback
   shutdown not separately stress-tested. No production install/push.
+
+- PR #11 P1 rhythm configuration preservation (2026-12-03): actual OBS
+  RED malformed payload overwritten on ordinary collection save. Keep
+  rejected bytes verbatim, disable all rejected rules, validate entire
+  version-1 object before activating, warn in editor and label Save as
+  explicit replacement. Cancel preserves payload. Eight isolated OBS
+  launches covered malformed, oversized, future version, invalid entry,
+  Cancel, explicit replacement and valid round trip (all passed).
+  Evidence /tmp/timeline-rhythm-persistence-{red,green}.log.
