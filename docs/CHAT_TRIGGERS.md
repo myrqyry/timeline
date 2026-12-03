@@ -72,6 +72,26 @@ executed cues. Admission and playback finished logs do not certify the
 effects of every cue; missing targets at execution time are skipped by the
 existing exact-target executor.
 
+## Native OBS hotkeys
+
+Choose **OBS hotkey** as the rule's Trigger, then select one of eight
+automation slots. Assign a physical key or combination in OBS Settings >
+Hotkeys under **Timeline Automation: Slot 1** through **Slot 8**.
+These are normal OBS frontend hotkeys with stable registration names;
+the key assignments are OBS-managed, while the slot-to-rule association
+is stored with the active scene collection. Reordering rules does not
+reassign a slot. A slot can have at most one configured rule per collection,
+including disabled rules. Unassigned and disabled slots do nothing.
+
+Hotkeys use the same direct visibility actions, saved sequences, FIFO,
+integer variables and conditions as chat. The native hotkey callback
+only accepts press notifications, bounds pending callbacks to one per
+slot, and queues onto the GUI thread before reading rule data. A generation
+fence drops notifications spanning editor/collection/Studio Mode changes.
+Existing per-rule cooldowns also apply. No Chatterino12 session is needed
+for hotkey rules. The hotkey rule format is version 4; older plugin builds
+may refuse rule documents containing these rules.
+
 ## Persistent variables and conditions
 
 Select **Update integer variable** as the action type. Enter a case-sensitive
@@ -118,19 +138,20 @@ The native action endpoint rechecks the current collection and exact target
 and reads the visibility state back for direct actions. Logs distinguish
 applied/refused and sequence admission/finish, and
 do not log the chat body or account ID. The cache is session/configuration
-scoped, not durable exactly-once delivery. This is not a generic workflow
-queue, external authorization service or reliable event-delivery protocol.
+scoped, not durable exactly-once delivery. This is not an external authorization service or reliable event-delivery protocol.
 
 ## Validation
 
 Run `tests/native/run-chat-trigger.sh build_x86_64/timeline.so` on Linux OBS32.
-The test stages Timeline and a separate synthetic producer module in a
+The test stages Timeline and a separate synthetic producer/probe module in a
 disposable OBS home. It opens the actual Tools dialog, saves direct, variable, gated and sequence rules,
 publishes the Chatterino12 signal shape, observes actual libobs scene-item
 visibility, verifies independent cooldowns, timed sequence cues and
 cancellation, rejects modified loop/name-target files, verifies FIFO order, default refusal, cancellation of waiting work,
 file and condition revalidation at dequeue, persistent counters and saved rules after restarting OBS, and loads a legacy v1 document in a third launch to verify
-backward migration. This verifies
+backward migration. It also drives OBS native routed hotkey callbacks,
+checks visibility, cross-producer FIFO execution and editing cancellation.
+Physical OS key capture is not independently verified. This verifies
 the consumer, not an authenticated Twitch/Kick session or a shipping
 Chatterino12 producer. Other OBS versions and platforms are not qualified.
 

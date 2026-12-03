@@ -230,3 +230,19 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   no per-viewer variables, nested branching or independent transaction
   durability; synthetic producer, collection switch not independently
   exercised. No production install or push.
+
+- OBS native automation hotkeys (2026-12-03): eight stable frontend hotkey
+  registration slots, explicit per-collection rule association, duplicate
+  slot validation, version 4 local-trigger rule format. Shared dispatch,
+  variables, conditions and sequence FIFO; atomically fenced GUI-thread
+  handoff with at most one callback pending per slot, release ignored.
+  RED old module lacked registration/editor and visibility action. GREEN
+  70/70 native chat/automation checks over three isolated OBS launches:
+  routed hotkey dispatch and persisted slot, unassigned no-op, deferred
+  execution, editing cancellation, release rejection, cross-producer
+  chat-to-hotkey FIFO, legacy migration. Native action regression 48/48,
+  strict Qt/libobs 149/149, rhythm-trigger and 12 variable unit checks.
+  Evidence /tmp/timeline-hotkeys-{red,final,ctest,action}.log and
+  /tmp/timeline-chat-trigger.A2SLxt. Actual OS key capture, collection switch
+  and Studio Mode transitions not independently probed. Synthetic chat
+  producer; additional event families remain open. No install or push.

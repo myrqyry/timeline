@@ -12,6 +12,8 @@
 #include <QQueue>
 #include <QSet>
 #include <functional>
+#include <atomic>
+#include <array>
 #include "automation-sequence-queue.h"
 #include "automation-variables.h"
 
@@ -25,6 +27,19 @@ private:
 	void open();
 	void invalidate();
 	void receive(calldata_t *data);
+	void dispatch(int index, const QJsonObject &rule);
+	void suspendHotkeys();
+	void resumeHotkeys();
+	static void hotkey(void *ptr, obs_hotkey_id id, obs_hotkey_t *key, bool pressed);
+	struct HotkeySlot {
+		ChatTriggers *owner = nullptr;
+		int slot = 0;
+		obs_hotkey_id id = OBS_INVALID_HOTKEY_ID;
+		std::atomic<bool> pending{false};
+	};
+	std::array<HotkeySlot, 8> hotkeys_;
+	// Odd = suspended; even = accepting. Every transition invalidates old callbacks.
+	std::atomic<quint64> hotkeyEpoch_{1};
 	static void signal(void *ptr, const char *name, calldata_t *data);
 	static void frontend(enum obs_frontend_event event, void *ptr);
 	static void save(obs_data_t *data, bool saving, void *ptr);

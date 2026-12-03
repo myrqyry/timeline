@@ -44,6 +44,32 @@ static void emitChat(const QString &id, const QString &channel = "room", const Q
 	signal_handler_signal(obs_get_signal_handler(), "chatterino7_chat_event_v1", &data);
 	calldata_free(&data);
 }
+static obs_hotkey_id automationHotkey(int slot)
+{
+	struct Search {
+		QByteArray name;
+		obs_hotkey_id id = OBS_INVALID_HOTKEY_ID;
+	} search{QString("Timeline.Automation.%1").arg(slot).toUtf8()};
+	obs_enum_hotkeys(
+		[](void *data, obs_hotkey_id id, obs_hotkey_t *key) {
+			auto &s = *static_cast<Search *>(data);
+			if (s.name == obs_hotkey_get_name(key)) {
+				s.id = id;
+				return false;
+			}
+			return true;
+		},
+		&search);
+	return search.id;
+}
+static void pressAutomation(int slot)
+{
+	const auto id = automationHotkey(slot);
+	if (id != OBS_INVALID_HOTKEY_ID) {
+		obs_hotkey_trigger_routed_callback(id, true);
+		obs_hotkey_trigger_routed_callback(id, false);
+	}
+}
 static void probe()
 {
 	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
@@ -60,6 +86,11 @@ static void probe()
 			QCoreApplication::processEvents();
 			check("restart_saved_rule", !obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
 			if (!qEnvironmentVariableIsSet("CHAT_TRIGGER_LEGACY")) {
+				pressAutomation(1);
+				QCoreApplication::processEvents();
+				QCoreApplication::processEvents();
+				check("hotkey_rule_persisted", !obs_sceneitem_visible(other));
+				obs_sceneitem_set_visible(other, true);
 				emitChat("gate-after-restart", "room", "123", "live", "!gate");
 				QCoreApplication::processEvents();
 				check("counter_persisted", !obs_sceneitem_visible(other));
@@ -73,7 +104,7 @@ static void probe()
 				QTimer::singleShot(250, main, [=] {
 					check("queue_first_running",
 					      !obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
-					emitChat("restart-queued", "room", "123", "live", "!queued");
+					pressAutomation(2);
 					QTimer::singleShot(500, main, [=] {
 						check("queue_not_parallel",
 						      !obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
@@ -244,9 +275,30 @@ static void probe()
 			conditionName->setText("points");
 			threshold->setValue(2);
 		}
+		auto *trigger = dialog->findChild<QComboBox *>("chat-trigger-source");
+		auto *slot = dialog->findChild<QComboBox *>("chat-trigger-hotkey-slot");
+		const bool hotkeyEditor = trigger && slot && trigger->findData("hotkey") >= 0 && slot->findData(1) >= 0;
+		check("hotkey_editor", hotkeyEditor);
+		if (hotkeyEditor) {
+			add->click();
+			enabled->setChecked(true);
+			trigger->setCurrentIndex(trigger->findData("hotkey"));
+			slot->setCurrentIndex(slot->findData(1));
+			targetBox->setCurrentIndex(targetBox->findData(otherTarget));
+		}
 		buttons->button(QDialogButtonBox::Save)->click();
 	});
 	menu->trigger();
+	check("hotkey_registered", automationHotkey(1) != OBS_INVALID_HOTKEY_ID);
+	pressAutomation(8);
+	QCoreApplication::processEvents();
+	check("unbound_hotkey_refused", obs_sceneitem_visible(other));
+	pressAutomation(1);
+	check("hotkey_not_inline", obs_sceneitem_visible(other));
+	QCoreApplication::processEvents();
+	QCoreApplication::processEvents();
+	check("hotkey_visibility", !obs_sceneitem_visible(other));
+	obs_sceneitem_set_visible(other, true);
 	emitChat("missing-variable", "room", "123", "live", "!gate");
 	QCoreApplication::processEvents();
 	check("missing_condition_refused", obs_sceneitem_visible(other));
@@ -284,15 +336,30 @@ static void probe()
 		check("cooldown_refused", obs_sceneitem_visible(item));
 		QTimer::singleShot(1250, main, [=] {
 			emitChat("pending-before-edit");
+			pressAutomation(1);
 			QTimer::singleShot(100, main, [] {
 				if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget())) {
 					emitChat("during-edit");
+					pressAutomation(1);
 					dialog->reject();
 				}
 			});
 			menu->trigger();
 			QCoreApplication::processEvents();
 			check("editing_cancels_pending", obs_sceneitem_visible(item));
+			QCoreApplication::processEvents();
+			check("hotkey_editing_cancels_pending", obs_sceneitem_visible(other));
+			const auto id = automationHotkey(1);
+			if (id != OBS_INVALID_HOTKEY_ID)
+				obs_hotkey_trigger_routed_callback(id, false);
+			QCoreApplication::processEvents();
+			QCoreApplication::processEvents();
+			check("hotkey_release_ignored", obs_sceneitem_visible(other));
+			pressAutomation(1);
+			QCoreApplication::processEvents();
+			QCoreApplication::processEvents();
+			check("hotkey_after_edit", !obs_sceneitem_visible(other));
+			obs_sceneitem_set_visible(other, true);
 			emitChat("after-edit");
 			QCoreApplication::processEvents();
 			check("cancel_keeps_rule", !obs_sceneitem_visible(item));
@@ -373,6 +440,17 @@ static void probe()
 						dialog->findChild<QSpinBox *>("chat-trigger-condition-value")
 							->setValue(2);
 					}
+				}
+				auto *trigger = dialog->findChild<QComboBox *>("chat-trigger-source");
+				auto *slot = dialog->findChild<QComboBox *>("chat-trigger-hotkey-slot");
+				if (trigger && slot) {
+					add->click();
+					dialog->findChild<QCheckBox *>("chat-trigger-enabled")->setChecked(true);
+					trigger->setCurrentIndex(trigger->findData("hotkey"));
+					slot->setCurrentIndex(slot->findData(2));
+					kind->setCurrentIndex(kind->findData("timeline"));
+					pathEdit->setText(queuedPath);
+					queue->setCurrentIndex(queue->findData("fifo"));
 				}
 				dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
 			});
