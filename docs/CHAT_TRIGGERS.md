@@ -1,8 +1,7 @@
-# Native chat command trigger
+# Native automation triggers
 
 Timeline can consume Chatterino12's versioned native chat event signal inside OBS
-without Streamer.bot, a separate bot process, or a network listener. Supports up to 32 configurable exact-command rules per scene collection, each
-with either an explicit show/hide action or a saved Timeline sequence. New rules are disabled by default.
+without Streamer.bot, a separate bot process, or a network listener. Supports up to 32 configurable rules per scene collection, using chat commands, native hotkeys, interval timers or channel reward redemptions. Actions include explicit show/hide, saved Timeline sequences and integer variable updates. New rules are disabled by default.
 
 ## Setup
 
@@ -55,7 +54,7 @@ configuration and again at each start; edits to the local file take effect
 on the next invocation if still valid. The exact validated snapshot is played
 by the existing headless Timeline scheduler and executor, not another scheduler.
 
-Only one sequence may run at a time across all chat rules. In the editor,
+Only one sequence may run at a time across all automation rules. In the editor,
 **When sequence busy** defaults to Refuse if busy (also the behavior of
 older saved rules). Wait in shared queue opts into FIFO admission with at
 most eight waiting requests. Waiting requests expire after 30 seconds
@@ -63,8 +62,7 @@ using a monotonic clock; expired requests are pruned on admission/drain.
 A queued request is not a guarantee of execution: the configured file is
 read and validated when its turn begins, and invalid or stale requests are
 skipped. Requests are scoped to the current collection, not persisted
-across restarts. The queue component is reusable within the plugin;
-external triggers are not yet connected to it. The ordinary
+across restarts. Chat, hotkeys, timers and reward rules share this queue. The ordinary
 single visibility actions retain their independent rule behavior. Opening
 the trigger editor, switching collection, entering Studio Mode or shutting
 down stops active sequence playback and clears waiting requests. Cancellation does not undo already
@@ -114,6 +112,36 @@ Run `tests/native/run-timer-trigger.sh build_x86_64/timeline.so` on Linux
 OBS32 to verify repeated actual visibility changes, suppression while
 editing, fresh-interval resumption and restart persistence.
 
+## Channel reward redemptions
+
+Choose **Channel reward redemption** as Trigger, select Twitch or Kick,
+enter the channel and exact provider reward ID (not its title), then
+configure a visibility action, sequence or variable update and enable
+the rule. Reward rules authorize **any viewer** redeeming that configured
+reward in that channel; they do not require a chat command or user-ID match.
+A provider/channel/reward ID combination can have only one rule.
+
+Chatterino12 must publish native events for the configured channel. Twitch
+custom redemption EventSub requires broadcaster authorization; Kick events
+without stable redemption and reward IDs cannot be used. Timeline does not
+create rewards, alter redemption status, or consume viewer-supplied input
+as commands. Automatic rewards and Bits power-ups are excluded by this
+initial consumer. An event must have live origin, a matching envelope ID
+and data.redemptionId, provider-consistent user identity, and a timestamp
+inside the freshness window. Canceled or unknown explicit statuses are
+rejected. The existing one-second per-rule cooldown, bounded deduplication
+cache and queue limits apply; redemption bursts may be dropped and no
+exactly-once or guaranteed redemption fulfillment is promised.
+
+The version 6 rule format is collection-local; older plugin versions may
+refuse documents containing reward rules. Run
+`tests/native/run-reward-trigger.sh build_x86_64/timeline.so` for isolated
+OBS integration coverage of synthetic Twitch and Kick reward envelopes,
+exact-ID matching, duplicate/stale/malformed/canceled refusal, automatic
+reward refusal and restart persistence. Authenticated provider delivery
+and reward-triggered sequences/variable updates are not independently
+qualified by that probe.
+
 ## Persistent variables and conditions
 
 Select **Update integer variable** as the action type. Enter a case-sensitive
@@ -146,15 +174,15 @@ Existing ungated rule documents remain compatible with this build. No chat-suppl
 
 The consumer listens to `chatterino7_chat_event_v1` without a build-time
 Chatterino dependency. It requires the current GUI-thread producer contract,
-live message origin, exact provider and receiving room, explicit user ID,
-consistent envelope/message identities and a timestamp within the freshness
+live origin, exact provider and receiving room, consistent event identities
+(and an explicit user ID for chat commands) and a timestamp within the freshness
 window (30 seconds old, up to 5 seconds ahead). It never treats a chat message
 as an action payload or evaluates arbitrary code. All executable parameters
 come from the locally configured rule.
 
 Each rule allows one pending action and has an independent one-second
 cooldown (maximum 32 pending actions across the collection). A bounded
-512-ID cache keyed by provider, room and message identity limits replay. Editing, collection changes, shutdown and Studio Mode
+512-ID cache keyed by event type, provider, room and event identity limits replay. Editing, collection changes, shutdown and Studio Mode
 suppress dispatch. Queued work is invalidated on editing/collection changes.
 The native action endpoint rechecks the current collection and exact target
 and reads the visibility state back for direct actions. Logs distinguish

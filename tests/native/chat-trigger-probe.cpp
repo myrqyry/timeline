@@ -70,6 +70,148 @@ static void pressAutomation(int slot)
 		obs_hotkey_trigger_routed_callback(id, false);
 	}
 }
+static void emitReward(const QString &platform, const QString &id, const QString &reward,
+		       const QString &channel = "room", const QString &origin = "live",
+		       const QString &status = "unfulfilled", qint64 age = 0, const QString &redemption = {},
+		       bool automatic = false)
+{
+	QJsonObject rewardData{{"id", reward}, {"title", "Same reward title"}, {"cost", 100}};
+	if (automatic)
+		rewardData["kind"] = "automatic";
+	QJsonObject data{{"redemptionId", redemption.isEmpty() ? id : redemption}, {"reward", rewardData}};
+	if (platform == "twitch") {
+		data["status"] = status;
+		data["source"] = "twitch-eventsub";
+	} else {
+		data["userInput"] = "!hide";
+	}
+	const QJsonObject event{{"type", "reward-redemption"},
+				{"platform", platform},
+				{"channelName", channel},
+				{"origin", origin},
+				{"id", id},
+				{"timestamp", QDateTime::currentMSecsSinceEpoch() - age},
+				{"user",
+				 QJsonObject{{"platform", platform}, {"id", "viewer-7"}, {"username", "viewer"}}},
+				{"data", data}};
+	auto bytes = QJsonDocument(event).toJson(QJsonDocument::Compact);
+	calldata_t cd;
+	calldata_init(&cd);
+	calldata_set_int(&cd, "sequence", 1);
+	calldata_set_string(&cd, "type", "reward-redemption");
+	calldata_set_string(&cd, "platform", qPrintable(platform));
+	calldata_set_string(&cd, "channel", qPrintable(channel));
+	calldata_set_string(&cd, "json", bytes.constData());
+	signal_handler_signal(obs_get_signal_handler(), "chatterino7_chat_event_v1", &cd);
+	calldata_free(&cd);
+}
+static void rewardProbe()
+{
+	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	const bool restart = qEnvironmentVariableIsSet("REWARD_RESTART");
+	auto *source = restart ? obs_get_source_by_name("Reward probe source")
+			       : obs_source_create("color_source_v3", "Reward probe source", nullptr, nullptr);
+	auto *sceneSource = restart ? obs_get_source_by_name("Reward probe scene") : nullptr;
+	auto *scene = restart ? (sceneSource ? obs_scene_from_source(sceneSource) : nullptr)
+			      : obs_scene_create("Reward probe scene");
+	auto *item = scene && source
+			     ? (restart ? obs_scene_find_sceneitem_by_id(scene, 1) : obs_scene_add(scene, source))
+			     : nullptr;
+	auto *other = scene && source
+			      ? (restart ? obs_scene_find_sceneitem_by_id(scene, 2) : obs_scene_add(scene, source))
+			      : nullptr;
+	check("reward_fixture", item && other);
+	if (!item || !other) {
+		main->close();
+		return;
+	}
+	auto *menu = main->findChild<QAction *>("timeline-chat-triggers");
+	if (!menu) {
+		check("reward_menu", false);
+		main->close();
+		return;
+	}
+	auto finish = [=] {
+		obs_frontend_save();
+		if (restart)
+			obs_source_release(sceneSource);
+		else
+			obs_scene_release(scene);
+		obs_source_release(source);
+		main->close();
+	};
+	obs_sceneitem_set_visible(item, true);
+	obs_sceneitem_set_visible(other, true);
+	if (restart) {
+		emitReward("twitch", "restart-reward", "reward-a");
+		QCoreApplication::processEvents();
+		check("reward_rule_persisted", !obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+		finish();
+		return;
+	}
+	auto target = [=](obs_sceneitem_t *i) {
+		return QString("scene-item:v1:%1:%2:%3")
+			.arg(QString::fromUtf8(obs_source_get_uuid(obs_scene_get_source(scene))))
+			.arg(obs_sceneitem_get_id(i))
+			.arg(QString::fromUtf8(obs_source_get_uuid(source)));
+	};
+	QTimer::singleShot(100, main, [=] {
+		auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+		auto *trigger = dialog ? dialog->findChild<QComboBox *>("chat-trigger-source") : nullptr;
+		auto *reward = dialog ? dialog->findChild<QLineEdit *>("chat-trigger-reward-id") : nullptr;
+		auto *provider = dialog ? dialog->findChild<QComboBox *>("chat-trigger-platform") : nullptr;
+		bool found = trigger && reward && provider && trigger->findData("reward") >= 0;
+		check("reward_editor", found);
+		if (!found) {
+			if (dialog)
+				dialog->reject();
+			return;
+		}
+		auto configure = [&](const QString &platform, const QString &id, obs_sceneitem_t *i) {
+			trigger->setCurrentIndex(trigger->findData("reward"));
+			provider->setCurrentIndex(provider->findData(platform));
+			reward->setText(id);
+			dialog->findChild<QLineEdit *>("chat-trigger-channel")->setText("room");
+			dialog->findChild<QCheckBox *>("chat-trigger-enabled")->setChecked(true);
+			auto *box = dialog->findChild<QComboBox *>("chat-trigger-target");
+			box->setCurrentIndex(box->findData(target(i)));
+		};
+		configure("twitch", "reward-a", item);
+		dialog->findChild<QPushButton *>("chat-trigger-add")->click();
+		configure("kick", "reward-b", other);
+		dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+	});
+	menu->trigger();
+	emitReward("twitch", "wrong", "reward-b");
+	emitReward("twitch", "wrong-room", "reward-a", "elsewhere");
+	emitReward("twitch", "replayed", "reward-a", "room", "replay");
+	emitReward("twitch", "cancelled", "reward-a", "room", "live", "canceled");
+	emitReward("twitch", "old", "reward-a", "room", "live", "unfulfilled", 40000);
+	emitReward("twitch", "mismatch", "reward-a", "room", "live", "unfulfilled", 0, "other-id");
+	emitReward("twitch", "", "reward-a");
+	emitReward("twitch", "missing-reward", "");
+	emitReward("twitch", "automatic", "reward-a", "room", "live", "unfulfilled", 0, {}, true);
+	emitReward("twitch", "future", "reward-a", "room", "live", "unfulfilled", -10000);
+	QCoreApplication::processEvents();
+	check("invalid_rewards_refused", obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+	emitReward("twitch", "valid-a", "reward-a");
+	check("reward_not_inline", obs_sceneitem_visible(item));
+	QCoreApplication::processEvents();
+	check("twitch_reward", !obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+	emitReward("kick", "valid-a", "reward-b");
+	QCoreApplication::processEvents();
+	check("kick_reward", !obs_sceneitem_visible(other));
+	obs_sceneitem_set_visible(item, true);
+	QTimer::singleShot(1250, main, [=] {
+		emitReward("twitch", "valid-a", "reward-a");
+		QCoreApplication::processEvents();
+		check("reward_duplicate_refused", obs_sceneitem_visible(item));
+		emitReward("twitch", "valid-new", "reward-a");
+		QCoreApplication::processEvents();
+		check("fresh_reward", !obs_sceneitem_visible(item));
+		finish();
+	});
+}
 static void timerProbe()
 {
 	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
@@ -853,7 +995,10 @@ static void probe()
 static void frontend(enum obs_frontend_event e, void *)
 {
 	if (e == OBS_FRONTEND_EVENT_FINISHED_LOADING)
-		QTimer::singleShot(1800, qApp, qEnvironmentVariableIsSet("TIMER_PROBE") ? timerProbe : probe);
+		QTimer::singleShot(1800, qApp,
+				   qEnvironmentVariableIsSet("REWARD_PROBE")  ? rewardProbe
+				   : qEnvironmentVariableIsSet("TIMER_PROBE") ? timerProbe
+									      : probe);
 }
 bool obs_module_load(void)
 {

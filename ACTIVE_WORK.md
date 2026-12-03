@@ -268,3 +268,22 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   canceled/ambiguous events, ignore userInput. Twitch broadcaster-owned
   EventSub subscription exists; Kick payload can omit IDs, fail closed.
   No reward consumer or authenticated provider qualification yet.
+
+- Native channel reward automation (2026-12-03): version 6 collection-local
+  rules match Chatterino12 reward-redemption by exact provider, channel
+  and reward ID, intentionally authorizing any viewer redeeming that
+  configured reward. Reject replay/stale/future/ambiguous IDs, canceled or
+  unknown status, automatic reward/power-up fields; ignore viewer input.
+  Stable event identity includes event type/provider/channel/ID; shared
+  deduplication, cooldown, dispatch, conditions and sequence queue.
+  RED old module lacked reward editor and delivery. GREEN 10/10 actual OBS
+  checks over two isolated launches, Twitch and Kick normalized synthetic
+  envelopes with exact placement changes, invalid-event refusal, duplicate
+  suppression and persistence. Full regressions: 70/70 chat/hotkey,
+  10/10 timers, 48/48 native actions, 149/149 Qt/libobs, rhythm-trigger
+  and 12 variable checks. Evidence /tmp/timeline-reward-{red,final,chat,timer,action,ctest}.log,
+  /tmp/timeline-chat-trigger.ttoyMO. Provider source inspected at
+  Chatterino12 8eaad2f95. Real authenticated delivery, reward-triggered
+  sequences/variables, and burst handling beyond existing bounded cooldown
+  not independently qualified. No reward creation or fulfillment API,
+  production install or push.

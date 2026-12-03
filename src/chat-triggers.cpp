@@ -35,6 +35,10 @@ QString matchKey(const QJsonObject &rule)
 		return QString("hotkey:%1").arg(rule["slot"].toInt());
 	if (rule["trigger"] == "timer")
 		return "timer:" + rule["timerName"].toString();
+	if (rule["trigger"] == "reward")
+		return "reward:" +
+		       QString::fromUtf8(QJsonDocument(QJsonArray{rule["platform"], rule["channel"], rule["rewardId"]})
+						 .toJson(QJsonDocument::Compact));
 	return QString::fromUtf8(
 		QJsonDocument(QJsonArray{rule["platform"], rule["channel"], rule["user"], rule["command"]})
 			.toJson(QJsonDocument::Compact));
@@ -114,6 +118,11 @@ bool ChatTriggers::validRule(const QJsonObject &rule)
 		if (version != 5 || !AutomationVariables::validName(rule["timerName"].toString()) ||
 		    !rule["seconds"].isDouble() || seconds < 2 || seconds > 86400)
 			return false;
+	} else if (rule["trigger"] == "reward") {
+		if (version != 6 || (platform != "twitch" && platform != "kick") ||
+		    !channel.match(rule["channel"].toString()).hasMatch() ||
+		    !user.match(rule["rewardId"].toString()).hasMatch())
+			return false;
 	} else if (rule.contains("trigger") || version >= 4 || (platform != "twitch" && platform != "kick") ||
 		   !channel.match(rule["channel"].toString()).hasMatch() ||
 		   !user.match(rule["user"].toString()).hasMatch() ||
@@ -121,19 +130,21 @@ bool ChatTriggers::validRule(const QJsonObject &rule)
 		return false;
 	}
 	if (rule.contains("condition") &&
-	    ((version != 3 && version != 4 && version != 5) || !rule["condition"].isObject() ||
+	    ((version != 3 && version != 4 && version != 5 && version != 6) || !rule["condition"].isObject() ||
 	     !AutomationVariables::validCondition(rule["condition"].toObject())))
 		return false;
-	if ((version == 3 || version == 4 || version == 5) && rule["kind"] == "counter")
+	if ((version == 3 || version == 4 || version == 5 || version == 6) && rule["kind"] == "counter")
 		return AutomationVariables::validName(rule["name"].toString()) &&
 		       (rule["operation"] == "set" || rule["operation"] == "add") &&
 		       AutomationVariables::validNumber(rule["amount"]);
-	if ((version == 2 || version == 3 || version == 4 || version == 5) && rule["kind"] == "timeline") {
+	if ((version == 2 || version == 3 || version == 4 || version == 5 || version == 6) &&
+	    rule["kind"] == "timeline") {
 		const auto path = rule["path"].toString();
 		return path.size() <= 1024 && !path.contains(QChar::Null) && QFileInfo(path).isAbsolute() &&
 		       (!rule.contains("busy") || rule["busy"] == "drop" || rule["busy"] == "fifo");
 	}
-	return (version == 1 || ((version == 3 || version == 4 || version == 5) && rule["kind"] == "visibility")) &&
+	return (version == 1 ||
+		((version == 3 || version == 4 || version == 5 || version == 6) && rule["kind"] == "visibility")) &&
 	       SceneItemTarget::isExplicit(target) && target.size() <= 256 && !target.contains(QChar::Null) &&
 	       rule["visible"].isBool();
 }
@@ -270,6 +281,7 @@ void ChatTriggers::open()
 	trigger->addItem("Chat command", "chat");
 	trigger->addItem("OBS hotkey", "hotkey");
 	trigger->addItem("Interval timer", "timer");
+	trigger->addItem("Channel reward redemption", "reward");
 	form->addRow("Trigger", trigger);
 	auto *hotkeySlot = new QComboBox;
 	hotkeySlot->setObjectName("chat-trigger-hotkey-slot");
@@ -278,6 +290,7 @@ void ChatTriggers::open()
 	form->addRow("Hotkey slot", hotkeySlot);
 
 	auto *platform = new QComboBox;
+	platform->setObjectName("chat-trigger-platform");
 	platform->addItem("Twitch", "twitch");
 	platform->addItem("Kick", "kick");
 
@@ -294,6 +307,8 @@ void ChatTriggers::open()
 	form->addRow("Channel", channel);
 	form->addRow("Authorized provider user ID", user);
 	form->addRow("Exact command", command);
+	auto *rewardId = line("chat-trigger-reward-id", 128);
+	form->addRow("Exact reward ID (any viewer)", rewardId);
 	auto *timerName = line("chat-trigger-timer-name", 64);
 	auto *seconds = new QSpinBox;
 	seconds->setObjectName("chat-trigger-timer-seconds");
@@ -305,13 +320,15 @@ void ChatTriggers::open()
 	auto updateTrigger = [&] {
 		const bool hotkey = trigger->currentData() == "hotkey";
 		const bool timer = trigger->currentData() == "timer";
+		const bool reward = trigger->currentData() == "reward";
 		hotkeySlot->setEnabled(hotkey);
 		timerName->setEnabled(timer);
 		seconds->setEnabled(timer);
 		platform->setEnabled(!hotkey && !timer);
 		channel->setEnabled(!hotkey && !timer);
-		user->setEnabled(!hotkey && !timer);
-		command->setEnabled(!hotkey && !timer);
+		user->setEnabled(!hotkey && !timer && !reward);
+		command->setEnabled(!hotkey && !timer && !reward);
+		rewardId->setEnabled(reward);
 	};
 	connect(trigger, &QComboBox::currentIndexChanged, &dialog, [&](int) { updateTrigger(); });
 
@@ -460,6 +477,14 @@ void ChatTriggers::open()
 			for (const auto *key : {"platform", "channel", "user", "command"})
 				result.remove(key);
 		}
+		if (trigger->currentData() == "reward") {
+			result["version"] = 6;
+			result["trigger"] = "reward";
+			result["rewardId"] = rewardId->text().trimmed();
+			result["kind"] = kind->currentData().toString();
+			result.remove("user");
+			result.remove("command");
+		}
 		return result;
 	};
 	auto load = [&]() {
@@ -467,6 +492,7 @@ void ChatTriggers::open()
 		enabled->setChecked(rule["enabled"].toBool());
 		trigger->setCurrentIndex(qMax(0, trigger->findData(rule["trigger"].toString())));
 		timerName->setText(rule["timerName"].toString());
+		rewardId->setText(rule["rewardId"].toString());
 		seconds->setValue(rule["seconds"].toInt(60));
 		hotkeySlot->setCurrentIndex(qMax(0, hotkeySlot->findData(rule["slot"].toInt())));
 		updateTrigger();
@@ -498,9 +524,10 @@ void ChatTriggers::open()
 		selector->clear();
 		for (int i = 0; i < drafts.size(); ++i) {
 			const auto rule = drafts.at(i).toObject();
-			const auto cmd = rule["trigger"] == "hotkey"  ? QString("Hotkey %1").arg(rule["slot"].toInt())
-					 : rule["trigger"] == "timer" ? "Timer: " + rule["timerName"].toString()
-								      : rule["command"].toString();
+			const auto cmd = rule["trigger"] == "hotkey"   ? QString("Hotkey %1").arg(rule["slot"].toInt())
+					 : rule["trigger"] == "timer"  ? "Timer: " + rule["timerName"].toString()
+					 : rule["trigger"] == "reward" ? "Reward: " + rule["rewardId"].toString()
+								       : rule["command"].toString();
 			selector->addItem(QString::number(i + 1) + ". " +
 					  (cmd.isEmpty() ? "New rule" : cmd + " — " + rule["channel"].toString()));
 		}
@@ -559,7 +586,7 @@ void ChatTriggers::open()
 				load();
 				QMessageBox::warning(
 					&dialog, "Invalid trigger",
-					"Each chat rule needs a valid channel, provider user ID and exact command; hotkey rules need a unique slot; timers need a unique identifier and interval of 2–86400 seconds. Enabled targets must exist; sequence files must contain only bounded, exact visibility/filter/parameter cues with looping off. Variable names must be identifiers; conditions need a comparison and integer. Duplicate commands for the same identity are not allowed.");
+					"Each chat rule needs a valid channel, provider user ID and exact command; reward rules need an exact provider, channel and reward ID; hotkey rules need a unique slot; timers need a unique identifier and interval of 2–86400 seconds. Enabled targets must exist; sequence files must contain only bounded, exact visibility/filter/parameter cues with looping off. Variable names must be identifiers; conditions need a comparison and integer. Duplicate commands for the same identity are not allowed.");
 				return;
 			}
 			keys.insert(key);
@@ -600,25 +627,48 @@ void ChatTriggers::receive(calldata_t *data)
 	if (!length || length > 65536)
 		return;
 	const auto event = QJsonDocument::fromJson(QByteArray(raw, int(length))).object();
-	const auto message = event["message"].toObject();
-	const auto user = message["user"].toObject();
+	const auto type = event["type"].toString();
 	const auto platform = event["platform"].toString();
 	const auto channel = event["channelName"].toString();
 	const auto id = event["id"].toString();
 	const auto timestamp = event["timestamp"];
 	const double age = double(QDateTime::currentMSecsSinceEpoch()) - timestamp.toDouble();
-	if (event["type"] != "message" || event["origin"] != "live" || message["platform"] != platform ||
-	    message["channelName"] != channel || user["platform"] != platform ||
-	    event["user"].toObject()["id"] != user["id"] || id.isEmpty() || id.size() > 256 || message["id"] != id ||
-	    !timestamp.isDouble() || age < -5000 || age > 30000)
+	if (event["origin"] != "live" || (platform != "twitch" && platform != "kick") || id.isEmpty() ||
+	    id.size() > 256 || id.contains(QChar::Null) || !timestamp.isDouble() || age < -5000 || age > 30000)
 		return;
+	const auto message = event["message"].toObject();
+	const auto user = message["user"].toObject();
+	const auto payload = event["data"].toObject();
+	const auto reward = payload["reward"].toObject();
+	const auto rewardId = reward["id"].toString();
+	if (type == "message") {
+		if (message["platform"] != platform || message["channelName"] != channel ||
+		    user["platform"] != platform || event["user"].toObject()["id"] != user["id"] || message["id"] != id)
+			return;
+	} else if (type == "reward-redemption") {
+		const auto status = payload["status"].toString();
+		const auto actor = event["user"].toObject();
+		static const QRegularExpression identity("^[A-Za-z0-9_-]{1,128}$");
+		if (!identity.match(rewardId).hasMatch() || payload["redemptionId"] != id ||
+		    actor["platform"] != platform || actor["username"].toString().isEmpty() ||
+		    (payload.contains("status") && status != "unfulfilled" && status != "fulfilled") ||
+		    reward.contains("kind") || reward.contains("type") || payload.contains("bits"))
+			return;
+	} else {
+		return;
+	}
 	int index = -1;
 	QJsonObject rule;
 	for (int i = 0; i < rules_.size(); ++i) {
 		const auto candidate = rules_.at(i).toObject();
-		if (candidate["enabled"].toBool() && !candidate.contains("trigger") &&
-		    candidate["platform"] == platform && candidate["channel"] == channel &&
-		    candidate["user"] == user["id"] && candidate["command"] == message["text"]) {
+		if (!candidate["enabled"].toBool() || candidate["platform"] != platform ||
+		    candidate["channel"] != channel)
+			continue;
+		const bool match = type == "message"
+					   ? !candidate.contains("trigger") && candidate["user"] == user["id"] &&
+						     candidate["command"] == message["text"]
+					   : candidate["trigger"] == "reward" && candidate["rewardId"] == rewardId;
+		if (match) {
 			index = i;
 			rule = candidate;
 			break;
@@ -626,8 +676,8 @@ void ChatTriggers::receive(calldata_t *data)
 	}
 	if (index < 0)
 		return;
-	const auto identity =
-		QString::fromUtf8(QJsonDocument(QJsonArray{platform, channel, id}).toJson(QJsonDocument::Compact));
+	const auto identity = QString::fromUtf8(
+		QJsonDocument(QJsonArray{type, platform, channel, id}).toJson(QJsonDocument::Compact));
 	if (seen_.contains(identity))
 		return;
 	if (seenOrder_.size() >= 512)
