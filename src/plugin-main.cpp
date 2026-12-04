@@ -6,6 +6,16 @@
 #include <QDockWidget>
 #include <QAction>
 #include <QPointer>
+#include <QTimer>
+#include <QCoreApplication>
+#include <QThread>
+#include <QJsonDocument>
+#include <cstring>
+#include "native-action-api.h"
+#include "chat-triggers.h"
+#include <mutex>
+#include <memory>
+#include "rhythm-triggers.h"
 #include "timeline-dock.h"
 #include "macro-strip-dock.h"
 #include "plugin-integrations.h"
@@ -14,8 +24,67 @@
 #endif
 
 static QPointer<TimelineDock> g_timelineDock;
+static std::unique_ptr<mqr::RhythmTriggers> rhythmTriggers;
+static std::unique_ptr<ChatTriggers> chatTriggers;
 static QPointer<MacroStripDock> g_macroStripDock;
 static obs_frontend_event_cb g_macroStripEventCb = nullptr;
+static QPointer<QTimer> g_transportTimer;
+static std::mutex g_transportMutex;
+static mqr_musical_transport_v1 g_transport{};
+
+// These lifecycle flags are accessed only on the OBS GUI thread.
+static bool g_nativeActionsFrontendLoaded = false;
+static bool g_nativeActionsReady = false;
+static bool g_nativeActionActive = false;
+static bool g_frontendExited = false;
+
+MODULE_EXPORT bool timeline_native_action_v1(const char *request, size_t requestSize, char *response,
+					     size_t responseCapacity)
+{
+	if (!QCoreApplication::instance() || QThread::currentThread() != QCoreApplication::instance()->thread() ||
+	    !g_nativeActionsReady || g_nativeActionActive || !request || !response || requestSize == 0 ||
+	    requestSize > 4096 || responseCapacity < 4096)
+		return false;
+	// A synchronous OBS mutation can fire callbacks. Do not allow a nested
+	// consumer to reenter this API before the current action finishes.
+	struct Guard {
+		Guard() { g_nativeActionActive = true; }
+		~Guard() { g_nativeActionActive = false; }
+	} guard;
+	const auto doc = QJsonDocument::fromJson(QByteArray(request, int(requestSize)));
+	QJsonObject result;
+	if (!doc.isObject()) {
+		result = {{"ok", false}, {"error", "invalid-json"}};
+	} else {
+		char *raw = obs_frontend_get_current_scene_collection();
+		const QString collection = raw ? QString::fromUtf8(raw) : QString();
+		bfree(raw);
+		result = NativeActionApi::dispatch(doc.object(), collection);
+	}
+	const auto bytes = QJsonDocument(result).toJson(QJsonDocument::Compact);
+	if (size_t(bytes.size()) >= responseCapacity)
+		return false;
+	std::memcpy(response, bytes.constData(), size_t(bytes.size()) + 1);
+	return true;
+}
+
+static void publishTransport()
+{
+	const auto snapshot = g_timelineDock ? g_timelineDock->musicalTransportSnapshot() : mqr_musical_transport_v1{};
+	std::lock_guard<std::mutex> lock(g_transportMutex);
+	g_transport = snapshot;
+}
+
+MODULE_EXPORT bool timeline_musical_transport_v1(mqr_musical_transport_v1 *out, uint32_t size)
+{
+	if (!out || size != sizeof(*out))
+		return false;
+	std::unique_lock<std::mutex> lock(g_transportMutex, std::try_to_lock);
+	if (!lock || !g_transport.timestamp_ns)
+		return false;
+	*out = g_transport;
+	return true;
+}
 
 OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE("timeline", "en-US")
@@ -39,12 +108,40 @@ static void macroStripSaveCallback(obs_data_t *save_data, bool saving, void *pri
 static void macroStripFrontendEvent(enum obs_frontend_event event, void *private_data)
 {
 	(void)private_data;
+	switch (event) {
+	case OBS_FRONTEND_EVENT_FINISHED_LOADING:
+		g_nativeActionsFrontendLoaded = true;
+		g_nativeActionsReady = true;
+		break;
+	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED:
+		g_nativeActionsReady = g_nativeActionsFrontendLoaded;
+		break;
+	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING:
+	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP:
+		g_nativeActionsReady = false;
+		break;
+	case OBS_FRONTEND_EVENT_EXIT:
+		g_frontendExited = true;
+		if (g_transportTimer)
+			g_transportTimer->stop();
+		{
+			std::lock_guard<std::mutex> lock(g_transportMutex);
+			g_transport = {};
+		}
+		g_nativeActionsFrontendLoaded = false;
+		g_nativeActionsReady = false;
+		break;
+	default:
+		break;
+	}
 	if (g_macroStripDock)
 		g_macroStripDock->onFrontendEvent(event);
+	// Keep callback owners alive until OBS finishes dispatching EXIT.
 }
 
 bool obs_module_load(void)
 {
+	g_frontendExited = false;
 	blog(LOG_INFO, "[Timeline] ╔══════════════════════════════════════╗");
 	blog(LOG_INFO, "[Timeline] ║  Timeline for OBS                    ║");
 	blog(LOG_INFO, "[Timeline] ╚══════════════════════════════════════╝");
@@ -57,6 +154,26 @@ bool obs_module_load(void)
 	PluginIntegrations::instance().refreshLoadedModules();
 	g_timelineDock = new TimelineDock();
 	obs_frontend_add_dock_by_id("timeline_dock", "Timeline", g_timelineDock);
+	rhythmTriggers = std::make_unique<mqr::RhythmTriggers>(
+		"timeline_rhythm_triggers_v1", "Timeline Rhythm Triggers",
+		[] {
+			return QList<QPair<QString, QString>>{{"start", "Start from beginning"},
+							      {"stop", "Stop and rewind"}};
+		},
+		[](const QString &action) { return g_timelineDock && g_timelineDock->runRhythmTrigger(action); });
+	chatTriggers = std::make_unique<ChatTriggers>([](const QJsonObject &request) {
+		const auto bytes = QJsonDocument(request).toJson(QJsonDocument::Compact);
+		char result[4096]{};
+		return timeline_native_action_v1(bytes.constData(), size_t(bytes.size()), result, sizeof result) &&
+		       QJsonDocument::fromJson(result).object()["ok"].toBool();
+	});
+	// Heartbeat includes stopped/paused states; consumers expire a stalled UI.
+	g_transportTimer = new QTimer(g_timelineDock);
+	g_transportTimer->setTimerType(Qt::PreciseTimer);
+	g_transportTimer->setInterval(16);
+	QObject::connect(g_transportTimer, &QTimer::timeout, g_timelineDock, publishTransport);
+	publishTransport();
+	g_transportTimer->start();
 
 	// Store editable macro state in OBS's per-plugin config directory, never
 	// in installed plugin data (read-only on some platforms).
@@ -91,11 +208,25 @@ bool obs_module_load(void)
 
 void obs_module_unload(void)
 {
+	chatTriggers.reset();
+	g_nativeActionsFrontendLoaded = false;
+	g_nativeActionsReady = false;
+	rhythmTriggers.reset();
+	if (g_transportTimer) {
+		g_transportTimer->stop();
+		delete g_transportTimer.data();
+	}
+	{
+		std::lock_guard<std::mutex> lock(g_transportMutex);
+		g_transport = {};
+	}
 	if (g_macroStripEventCb) {
-		obs_frontend_remove_event_callback(g_macroStripEventCb, nullptr);
+		if (!g_frontendExited)
+			obs_frontend_remove_event_callback(g_macroStripEventCb, nullptr);
 		g_macroStripEventCb = nullptr;
 	}
-	obs_frontend_remove_save_callback(macroStripSaveCallback, nullptr);
+	if (!g_frontendExited)
+		obs_frontend_remove_save_callback(macroStripSaveCallback, nullptr);
 
 	if (g_macroStripDock) {
 		g_macroStripDock->saveNow();

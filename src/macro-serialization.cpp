@@ -26,11 +26,19 @@ std::optional<MacroParameterBinding> decodeBinding(const QJsonValue &value)
 	const auto b = value.toObject();
 	const QString domain = b["domain"].toString();
 	const QString type = b["type"].toString();
-	if ((b.contains("domain") && (!b["domain"].isString() || (!domain.isEmpty() && domain != "mixer"))) ||
+	if ((b.contains("domain") &&
+	     (!b["domain"].isString() || (!domain.isEmpty() && domain != "mixer" && domain != "transform"))) ||
 	    (b.contains("filterUuid") && !b["filterUuid"].isString()) || b["sourceUuid"].toString().isEmpty() ||
 	    b["key"].toString().isEmpty() || (type != "int" && type != "float" && type != "bool" && type != "text") ||
 	    (type == "text" && !domain.isEmpty()))
 		return std::nullopt;
+	if (domain == "transform") {
+		auto cue = b;
+		cue["version"] = 1;
+		cue["value"] = 0.0;
+		if (!MacroParameter::decodeValue(QString::fromUtf8(QJsonDocument(cue).toJson(QJsonDocument::Compact))))
+			return std::nullopt;
+	}
 	return MacroParameterBinding{b["sourceUuid"].toString(), b["filterUuid"].toString(), b["key"].toString(),
 				     type == "int"     ? MacroParameterType::Integer
 				     : type == "float" ? MacroParameterType::Float
@@ -122,7 +130,11 @@ bool MacroSerialization::fromJsonDocument(const QJsonDocument &doc, MacroButtonM
 	const QJsonArray array = root["buttons"].toArray();
 	QSet<QString> seen;
 	QList<MacroButton> buttons;
-	constexpr int maxTypeValue = static_cast<int>(TimelineEventType::SetParameterValue);
+	const auto validType = [](int type) {
+		return (type >= 0 && type <= static_cast<int>(TimelineEventType::SetParameterValue)) ||
+		       type == static_cast<int>(TimelineEventType::SourceAction) ||
+		       type == static_cast<int>(TimelineEventType::AitumAction);
+	};
 	for (const auto val : array) {
 		const QJsonObject obj = val.toObject();
 		MacroButton b;
@@ -156,8 +168,7 @@ bool MacroSerialization::fromJsonDocument(const QJsonDocument &doc, MacroButtonM
 				} else {
 					const auto action = value.toObject();
 					const int type = action["type"].toInt(-1);
-					if (!value.isObject() || action.contains("control") || type < 0 ||
-					    type > maxTypeValue) {
+					if (!value.isObject() || action.contains("control") || !validType(type)) {
 						if (errorMessage)
 							*errorMessage = "Invalid action in button grid";
 						return false;
@@ -206,7 +217,7 @@ bool MacroSerialization::fromJsonDocument(const QJsonDocument &doc, MacroButtonM
 			if (y)
 				b.bindingY = *y;
 		} else {
-			if (typeInt < 0 || typeInt > maxTypeValue)
+			if (!validType(typeInt))
 				continue;
 			b.type = static_cast<TimelineEventType>(typeInt);
 		}

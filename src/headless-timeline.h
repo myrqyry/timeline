@@ -2,6 +2,8 @@
 
 #include <QObject>
 #include <QStringList>
+#include <QJsonDocument>
+#include <QSet>
 #include "timeline-model.h"
 #include "timeline-scheduler.h"
 
@@ -28,6 +30,9 @@ public:
 
 	// Load from file path (returns false if failed)
 	bool loadFromFile(const QString &filePath);
+	bool loadAutomationFile(const QString &filePath);
+	static bool readAutomationFile(const QString &filePath, QJsonDocument &doc);
+	bool automationSucceeded() const;
 	QString getFilePath() const { return currentPath; }
 	void setFilePath(const QString &path) { currentPath = path; }
 	void setAncestorPaths(const QStringList &paths);
@@ -44,6 +49,13 @@ signals:
 	void finished();
 
 private:
+	bool loadDocument(const QJsonDocument &doc, const QString &filePath);
+	bool automation = false;
+	QSet<QString> refusedRamps;
+	QSet<QString> completedStarts, completedEnds;
+	bool automationFailed = false;
+	bool naturalEnd = false;
+	void recordOutcome(const TimelineEvent &evt, bool ending, bool ok);
 	QString currentPath;
 	TimelineModel *model;
 	TimelineScheduler *scheduler;

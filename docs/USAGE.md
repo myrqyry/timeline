@@ -211,6 +211,22 @@ The request uses the in-process OBS WebSocket vendor API, not a remote
 network connection, so no credentials or enabled remote server are needed.
 Missing vendors, invalid names and unavailable APIs are logged.
 
+## Shared musical clock
+
+Timeline publishes its main dock's BPM and playhead to compatible local OBS
+plugins. In hypershader, enable **Follow Timeline musical clock** for a
+shader with musical uniforms. In HyperDSP Time (Echo or Ping-pong), select a
+Timeline note value under **Delay timing**. No extra server, MIDI device,
+or plugin is required to use Timeline by itself; consumers opt in.
+
+Play, pause, restart, seek, loop and Freeze Time follow the main dock.
+Pausing or holding freezes shader beat/bar phase, but delay note lengths
+still use the configured BPM. The current bar is four quarter-note beats.
+This is a timeline-based monotonic clock, not a hardware sample clock, beat
+detector or MIDI Clock implementation. Nested timelines do not take over
+the shared clock. A stalled UI or missing provider makes consumers fall
+back to their local timing after the snapshot expires (100 ms).
+
 ## Timeline editing and playback
 
 - Events can be placed at the playhead, a double-click or a right-click

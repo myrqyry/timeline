@@ -1,3 +1,4 @@
+#include <util/platform.h>
 #include "macro-parameter.h"
 #include "timeline-dock.h"
 #include "media-target.h"
@@ -196,8 +197,10 @@ TimelineDock::~TimelineDock()
 	isDragging = false;
 	rebuildScheduled = false;
 	save();
-	obs_frontend_remove_event_callback(frontendEventCallback, this);
-	obs_frontend_remove_save_callback(saveCallback, this);
+	if (!frontendExited) {
+		obs_frontend_remove_event_callback(frontendEventCallback, this);
+		obs_frontend_remove_save_callback(saveCallback, this);
+	}
 
 	obs_hotkey_unregister(hotkeyIdPlayPause);
 	obs_hotkey_unregister(hotkeyIdStop);
@@ -208,7 +211,7 @@ void TimelineDock::saveCallback(obs_data_t *save_data, bool saving, void *privat
 {
 	(void)save_data;
 	TimelineDock *dock = static_cast<TimelineDock *>(private_data);
-	if (saving) {
+	if (saving && !dock->frontendExited) {
 		QMetaObject::invokeMethod(dock, &TimelineDock::save, Qt::QueuedConnection);
 	}
 }
@@ -263,6 +266,8 @@ void TimelineDock::frontendEventCallback(enum obs_frontend_event event, void *pr
 		QMetaObject::invokeMethod(
 			dock,
 			[dock]() {
+				if (dock->frontendExited)
+					return;
 				dock->save();
 				obs_frontend_save();
 			},
@@ -278,14 +283,15 @@ void TimelineDock::frontendEventCallback(enum obs_frontend_event event, void *pr
 			Qt::QueuedConnection);
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
-		QMetaObject::invokeMethod(
-			dock,
-			[dock]() {
-				dock->save();
-				if (dock->executor)
-					dock->executor->cancelAll();
-			},
-			Qt::QueuedConnection);
+		// The frontend API is retired immediately after this callback returns.
+		// Stop synchronously; queued hotkeys must not restart playback.
+		dock->frontendExited = true;
+		dock->finishAutomationRecording();
+		dock->scheduler->stop();
+		if (dock->executor)
+			dock->executor->cancelAll();
+		dock->debounceSaveTimer->stop();
+		dock->save();
 		break;
 	default:
 		break;
@@ -294,6 +300,8 @@ void TimelineDock::frontendEventCallback(enum obs_frontend_event event, void *pr
 
 void TimelineDock::onRestartHotkey()
 {
+	if (frontendExited)
+		return;
 	finishAutomationRecording();
 	scheduler->restart();
 	recordAutomationButton->setEnabled(true);
@@ -1102,6 +1110,18 @@ void TimelineDock::onGridModeChanged(int index)
 	debounceSaveTimer->start();
 }
 
+mqr_musical_transport_v1 TimelineDock::musicalTransportSnapshot() const
+{
+	return {os_gettime_ns(),
+		std::max(0.0, scheduler->getCurrentTime()),
+		std::max(0.0, scheduler->getEndTime()),
+		bpm,
+		uint32_t(scheduler->isPlaying()),
+		uint32_t(scheduler->isFrozen()),
+		4,
+		0};
+}
+
 void TimelineDock::onBpmChanged(double value)
 {
 	bpm = value;
@@ -1797,8 +1817,27 @@ void TimelineDock::onRecordAutomationClicked()
 	}
 }
 
+bool TimelineDock::runRhythmTrigger(const QString &action)
+{
+	if (frontendExited || !scheduler || automationRecorder.active() || loadingTimeline || configLoadFailed ||
+	    isDragging || draggingPlayhead || draggingEndMarker)
+		return false;
+	if (action == "start" && !scheduler->isPlaying()) {
+		scheduler->restart();
+		onPlayClicked();
+		return scheduler->isPlaying();
+	}
+	if (action == "stop" && scheduler->isPlaying()) {
+		onStopClicked();
+		return !scheduler->isPlaying();
+	}
+	return false;
+}
+
 void TimelineDock::onPlayClicked()
 {
+	if (frontendExited)
+		return;
 	if (automationRecorder.active()) {
 		finishAutomationRecording();
 		return;
@@ -1838,6 +1877,8 @@ void TimelineDock::onPlayClicked()
 
 void TimelineDock::onStopClicked()
 {
+	if (frontendExited)
+		return;
 	finishAutomationRecording();
 	scheduler->restart();
 	recordAutomationButton->setEnabled(true);
@@ -2765,6 +2806,12 @@ void TimelineDock::rebuildEventItems()
 		// Tooltip and label
 		QString typeStr;
 		switch (evt.type) {
+		case TimelineEventType::AitumAction:
+			typeStr = obs_module_text("EventType.AitumAction");
+			break;
+		case TimelineEventType::SourceAction:
+			typeStr = obs_module_text("EventType.SourceAction");
+			break;
 		case TimelineEventType::DataConditionalScene:
 			typeStr = obs_module_text("EventType.DataConditionalScene");
 			break;
@@ -3053,6 +3100,31 @@ void TimelineDock::updateMoonButtonIcon(QAbstractButton *btn, const char *inner,
 	}
 
 	btn->setText(label);
+	// A fixed-height toolbar control may be smaller than the theme's
+	// ordinary pushbutton. Qt drops oversized radii instead of clamping
+	// them. Keep the cap inside the actual painted rectangle, including
+	// the theme's margins, and flatten only the internal group seam.
+	const int radius = qMax(2, size / 2 - 3);
+	const auto name = btn->objectName();
+	const bool left = name == "timeline-zoom-out-btn" || name == "timeline-time-mode-btn";
+	const bool right = name == "timeline-zoom-in-btn" || name == "timeline-bpm-mode-btn";
+	QString rules = QString("QPushButton { border-radius: %1px;").arg(radius);
+	if (left)
+		rules +=
+			" border-top-right-radius: 0px; border-bottom-right-radius: 0px; margin-right: 0px; border-right: none;";
+	if (right)
+		rules +=
+			" border-top-left-radius: 0px; border-bottom-left-radius: 0px; margin-left: 0px; border-left: none;";
+	if (name == "timeline-zoom-out-btn" || name == "timeline-zoom-in-btn")
+		rules += " padding: 1px;";
+	else if (left || right || name == "timeline-snap-toggle" || name == "timeline-loop-toggle")
+		rules += " padding: 4px;";
+	rules += " }";
+	if (btn->isCheckable())
+		rules +=
+			" QPushButton:checked { background-color: palette(highlight); color: palette(highlighted-text); }";
+	if (btn->styleSheet() != rules)
+		btn->setStyleSheet(rules);
 	if (label.isEmpty()) {
 		btn->setFixedSize(size, size);
 	} else {

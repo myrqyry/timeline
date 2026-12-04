@@ -19,6 +19,89 @@ using Data = std::unique_ptr<obs_data_t, decltype(&obs_data_release)>;
 
 using Fader = std::unique_ptr<obs_fader_t, decltype(&obs_fader_destroy)>;
 
+const QList<MacroParameter::Spec> &transformSpecs()
+{
+	using Type = MacroParameterType;
+	static const QList<MacroParameter::Spec> specs{
+		{"position-x", "Transform / Position X", " px", Type::Float, -16384, 16384, 0.5, "transform"},
+		{"position-y", "Transform / Position Y", " px", Type::Float, -16384, 16384, 0.5, "transform"},
+		{"rotation", "Transform / Rotation", "°", Type::Float, -3600, 3600, 0.1, "transform"},
+		{"scale-x", "Transform / Scale X", {}, Type::Float, -16, 16, 0.001, "transform"},
+		{"scale-y", "Transform / Scale Y", {}, Type::Float, -16, 16, 0.001, "transform"}};
+	return specs;
+}
+
+bool transformTarget(const MacroParameterBinding &binding)
+{
+	return binding.filterUuid.isEmpty() && SceneItemTarget::isExplicit(binding.sourceUuid);
+}
+
+std::optional<MacroParameter::Spec> transformSpec(const MacroParameterBinding &binding)
+{
+	if (!transformTarget(binding) || binding.domain != "transform" || binding.type != MacroParameterType::Float)
+		return {};
+	for (const auto &spec : transformSpecs())
+		if (spec.key == binding.key)
+			return spec;
+	return {};
+}
+
+float *transformField(obs_transform_info &info, const QString &key)
+{
+	if (key == "position-x")
+		return &info.pos.x;
+	if (key == "position-y")
+		return &info.pos.y;
+	if (key == "rotation")
+		return &info.rot;
+	if (key == "scale-x")
+		return &info.scale.x;
+	if (key == "scale-y")
+		return &info.scale.y;
+	return nullptr;
+}
+
+std::optional<double> readTransform(const MacroParameterBinding &binding)
+{
+	if (!transformSpec(binding))
+		return {};
+	std::optional<double> result;
+	SceneItemTarget::withExact(binding.sourceUuid, [&](obs_sceneitem_t *item) {
+		obs_transform_info info{};
+		obs_sceneitem_get_info2(item, &info);
+		const float value = *transformField(info, binding.key);
+		if (std::isfinite(value))
+			result = value;
+	});
+	return result;
+}
+
+// One read/modify/write preserves fields we do not own. A single info2 call
+// batches two axes on the same scene item; this is not a cross-thread transaction.
+bool writeTransform(const MacroParameterBinding &binding, double value, bool skipUnchanged,
+		    const MacroParameterBinding *second = nullptr, double secondValue = 0)
+{
+	const auto spec = transformSpec(binding);
+	const auto other = second ? transformSpec(*second) : std::optional<MacroParameter::Spec>{};
+	if (!spec || !std::isfinite(value) ||
+	    (second && (!other || !std::isfinite(secondValue) || binding.sourceUuid != second->sourceUuid)))
+		return false;
+	const float next = static_cast<float>(spec->valueAt(spec->indexOf(value)));
+	const float nextSecond = second ? static_cast<float>(other->valueAt(other->indexOf(secondValue))) : 0.0f;
+	return SceneItemTarget::withExact(binding.sourceUuid, [&](obs_sceneitem_t *item) {
+		obs_transform_info info{};
+		obs_sceneitem_get_info2(item, &info);
+		auto *field = transformField(info, binding.key);
+		auto *fieldSecond = second ? transformField(info, second->key) : nullptr;
+		if (skipUnchanged && *field == next && (!fieldSecond || *fieldSecond == nextSecond))
+			return;
+		*field = next;
+		if (fieldSecond)
+			*fieldSecond = nextSecond;
+		obs_sceneitem_set_info2(item, &info);
+	});
+}
+
 bool isMixerVolume(const MacroParameterBinding &b)
 {
 	return b.domain == "mixer" && b.key == "timeline:mixer:volume" && b.type == MacroParameterType::Float;
@@ -164,7 +247,8 @@ std::optional<DefinedValue> decodeValue(const QString &payload)
 	const auto obj = doc.object();
 	const QString type = obj["type"].toString();
 	const QString domain = obj["domain"].toString();
-	if (obj.contains("domain") && (!obj["domain"].isString() || (!domain.isEmpty() && domain != "mixer")))
+	if (obj.contains("domain") &&
+	    (!obj["domain"].isString() || (!domain.isEmpty() && domain != "mixer" && domain != "transform")))
 		return std::nullopt;
 	if (obj["version"].toInt(-1) != 1 || !obj["sourceUuid"].isString() || obj["sourceUuid"].toString().isEmpty() ||
 	    !obj["filterUuid"].isString() || obj["key"].toString().isEmpty())
@@ -186,6 +270,8 @@ std::optional<DefinedValue> decodeValue(const QString &payload)
 	binding.type = type == "int"    ? MacroParameterType::Integer
 		       : type == "bool" ? MacroParameterType::Boolean
 					: MacroParameterType::Float;
+	if (domain == "transform" && !transformSpec(binding))
+		return std::nullopt;
 	return DefinedValue{binding, value};
 }
 QString bindingIdentity(const MacroParameterBinding &b)
@@ -368,11 +454,20 @@ QList<Target> targets()
 			auto *ctx = static_cast<Context *>(opaque);
 			const QString name = QString::fromUtf8(obs_source_get_name(source));
 			ctx->add(source, name);
-			SceneItemTarget::visit(obs_group_or_scene_from_source(source), name,
-					       [&](obs_scene_t *, obs_sceneitem_t *item, const QString &,
-						   const QString &path) {
-						       ctx->add(obs_sceneitem_get_source(item), path);
-					       });
+			SceneItemTarget::visit(
+				obs_group_or_scene_from_source(source), name,
+				[&](obs_scene_t *owner, obs_sceneitem_t *item, const QString &, const QString &path) {
+					ctx->add(obs_sceneitem_get_source(item), path);
+					const auto itemKey = SceneItemTarget::key(owner, item);
+					if (!ctx->seen.contains(itemKey)) {
+						ctx->seen.insert(itemKey);
+						ctx->out.append({itemKey,
+								 {},
+								 path + " / Transform (#" +
+									 QString::number(obs_sceneitem_get_id(item)) +
+									 ")"});
+					}
+				});
 			return true;
 		},
 		&ctx);
@@ -387,16 +482,22 @@ QList<Target> targets()
 
 QList<Spec> properties(const MacroParameterBinding &binding)
 {
+	if (transformTarget(binding))
+		return SceneItemTarget::exists(binding.sourceUuid) ? transformSpecs() : QList<Spec>{};
 	auto source = resolve(binding);
 	return propertiesFor(source.get(), binding.filterUuid.isEmpty());
 }
 std::optional<Spec> describe(const MacroParameterBinding &binding)
 {
+	if (binding.domain == "transform")
+		return SceneItemTarget::exists(binding.sourceUuid) ? transformSpec(binding) : std::nullopt;
 	auto source = resolve(binding);
 	return describeFor(source.get(), binding);
 }
 std::optional<double> read(const MacroParameterBinding &binding)
 {
+	if (binding.domain == "transform")
+		return readTransform(binding);
 	auto source = resolve(binding);
 	if (!source || binding.key.isEmpty() || binding.type == MacroParameterType::Text)
 		return std::nullopt;
@@ -449,6 +550,8 @@ std::optional<double> read(const MacroParameterBinding &binding)
 }
 bool write(const MacroParameterBinding &binding, double value, bool skipUnchanged)
 {
+	if (binding.domain == "transform")
+		return writeTransform(binding, value, skipUnchanged);
 	if (!std::isfinite(value) || binding.type == MacroParameterType::Text)
 		return false;
 	auto source = resolve(binding);
@@ -504,7 +607,8 @@ bool numericPair(const MacroParameterBinding &x, const MacroParameterBinding &y)
 	auto numeric = [](const MacroParameterBinding &b) {
 		return !b.sourceUuid.isEmpty() && !b.key.isEmpty() &&
 		       (b.type == MacroParameterType::Integer || b.type == MacroParameterType::Float) &&
-		       (b.domain.isEmpty() || (isMixerVolume(b) && b.filterUuid.isEmpty()));
+		       (b.domain.isEmpty() || (isMixerVolume(b) && b.filterUuid.isEmpty()) ||
+			transformSpec(b).has_value());
 	};
 	return numeric(x) && numeric(y) && bindingIdentity(x) != bindingIdentity(y);
 }
@@ -513,6 +617,13 @@ bool writePair(const MacroParameterBinding &x, double xValue, const MacroParamet
 {
 	if (!numericPair(x, y) || !std::isfinite(xValue) || !std::isfinite(yValue))
 		return false;
+	if (x.domain == "transform" || y.domain == "transform") {
+		if (x.domain == "transform" && y.domain == "transform" && x.sourceUuid == y.sourceUuid)
+			return writeTransform(x, xValue, true, &y, yValue);
+		if (!describe(x) || !describe(y))
+			return false;
+		return write(x, xValue, true) && write(y, yValue, true);
+	}
 	// Validate both axes before touching either target.
 	auto xSource = resolve(x);
 	auto ySource = resolve(y);

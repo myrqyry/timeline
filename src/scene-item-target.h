@@ -1,6 +1,6 @@
 #pragma once
 
-#include <obs.h>
+#include <obs.hpp>
 #include <QString>
 #include <QStringList>
 #include <QSet>
@@ -63,15 +63,16 @@ template<typename Visitor> inline bool withExact(const QString &target, Visitor 
 	const auto id = parts[3].toLongLong(&valid);
 	if (!valid)
 		return false;
-	auto *owner = obs_get_source_by_uuid(parts[2].toUtf8().constData());
+	OBSSourceAutoRelease owner(obs_get_source_by_uuid(parts[2].toUtf8().constData()));
 	if (!owner)
 		return false;
 	auto *scene = !obs_source_removed(owner) ? obs_group_or_scene_from_source(owner) : nullptr;
 	auto *item = scene ? obs_scene_find_sceneitem_by_id(scene, id) : nullptr;
 	const bool matches = item && QString::fromUtf8(obs_source_get_uuid(obs_sceneitem_get_source(item))) == parts[4];
-	if (matches)
-		visitItem(item);
-	obs_source_release(owner);
+	if (matches) {
+		OBSSceneItem retained(item);
+		visitItem(retained);
+	}
 	return matches;
 }
 inline bool setVisible(const QString &target, bool visible)

@@ -32,7 +32,12 @@
 #include <util/bmem.h>
 #include "obs-executor.h"
 #include "data-condition.h"
+#include "source-action.h"
+#include "aitum-action.h"
 #include "media-target.h"
+#include "scene-item-target.h"
+#include <obs.hpp>
+#include <stdexcept>
 #include "theme-helpers.h"
 #include "timeline-hit-testing.h"
 #include "timeline-event-item.h"
@@ -67,6 +72,7 @@
 // Mock helpers from mock_frontend.cpp
 extern QJsonObject g_websocket_last_request;
 extern QJsonArray g_websocket_events;
+extern QJsonArray g_websocket_aitum_outputs;
 extern int g_websocket_request_count;
 extern bool g_websocket_available;
 extern bool g_websocket_dsk_success;
@@ -453,6 +459,7 @@ private slots:
 	{
 		g_websocket_last_request = {};
 		g_websocket_events = {};
+		g_websocket_aitum_outputs = {};
 		g_websocket_request_count = 0;
 		g_websocket_available = true;
 		g_websocket_dsk_success = true;
@@ -509,6 +516,75 @@ private slots:
 			obs_source_release(filter_item);
 			filter_item = nullptr;
 		}
+	}
+
+	void testRhythmTriggerPlayback()
+	{
+		QTemporaryDir dir;
+		TimelineDock dock(nullptr, dir.filePath("rhythm.json"));
+		auto *scheduler = dock.findChild<TimelineScheduler *>();
+		QVERIFY(scheduler);
+		scheduler->seek(750);
+		QVERIFY(!dock.runRhythmTrigger("invalid"));
+		QVERIFY(dock.runRhythmTrigger("start"));
+		QVERIFY(scheduler->isPlaying());
+		QVERIFY(scheduler->getCurrentTime() < 750);
+		QVERIFY(!dock.runRhythmTrigger("start"));
+		QVERIFY(dock.runRhythmTrigger("stop"));
+		QVERIFY(!scheduler->isPlaying());
+		QCOMPARE(scheduler->getCurrentTime(), 0.0);
+		QVERIFY(!dock.runRhythmTrigger("stop"));
+	}
+
+	void testMusicalTransportSnapshot()
+	{
+		QTemporaryDir dir;
+		TimelineDock dock(nullptr, dir.filePath("transport.json"));
+		auto *scheduler = dock.findChild<TimelineScheduler *>();
+		QVERIFY(scheduler);
+		scheduler->seek(750);
+		auto state = dock.musicalTransportSnapshot();
+		QCOMPARE(state.bpm, 120.0);
+		QCOMPARE(state.position_ms, 750.0);
+		QCOMPARE(state.playing, uint32_t(0));
+		QVERIFY(QMetaObject::invokeMethod(&dock, "onBpmChanged", Qt::DirectConnection, Q_ARG(double, 90)));
+		QCOMPARE(dock.musicalTransportSnapshot().bpm, 90.0);
+		scheduler->setEndTime(10000);
+		scheduler->start();
+		QTest::qWait(35);
+		state = dock.musicalTransportSnapshot();
+		QCOMPARE(state.playing, uint32_t(1));
+		QVERIFY(state.position_ms >= 750 && state.position_ms < 10000);
+		QCOMPARE(state.end_ms, 10000.0);
+		scheduler->pause();
+		state = dock.musicalTransportSnapshot();
+		QCOMPARE(state.playing, uint32_t(0));
+		QTest::qWait(25);
+		QCOMPARE(dock.musicalTransportSnapshot().position_ms, state.position_ms);
+		scheduler->seek(1500);
+		QCOMPARE(dock.musicalTransportSnapshot().position_ms, 1500.0);
+		scheduler->restart();
+		QCOMPARE(dock.musicalTransportSnapshot().position_ms, 0.0);
+
+		auto *model = dock.findChild<TimelineModel *>();
+		QVERIFY(model);
+		TimelineEvent hold;
+		hold.type = TimelineEventType::FreezeTime;
+		hold.timeMs = 0;
+		hold.data = 250.0;
+		model->addEvent(hold);
+		scheduler->start();
+		QVERIFY(QMetaObject::invokeMethod(scheduler, "onTimerTick", Qt::DirectConnection));
+		state = dock.musicalTransportSnapshot();
+		QCOMPARE(state.playing, uint32_t(1));
+		QCOMPARE(state.frozen, uint32_t(1));
+		QCOMPARE(state.position_ms, 0.0);
+		double beat = -1, bar = -1;
+		QVERIFY(mqr_transport_phases(&state, state.timestamp_ns + 20000000, &beat, &bar));
+		QCOMPARE(beat, 0.0);
+		QCOMPARE(bar, 0.0);
+		QVERIFY(!mqr_transport_phases(&state, state.timestamp_ns + MQR_TRANSPORT_MAX_AGE_NS, &beat, &bar));
+		scheduler->restart();
 	}
 
 	void testPluginIntegrationsDetectSupportedAndUnsupportedModules()
@@ -593,6 +669,47 @@ private slots:
 		QCOMPARE(unchanged.type, saved.type);
 		QCOMPARE(unchanged.sourceName, saved.sourceName);
 		QCOMPARE(unchanged.filterName, saved.filterName);
+	}
+
+	void testAitumProductionActionDispatch()
+	{
+		auto &integrations = PluginIntegrations::instance();
+		integrations.setStoragePath({});
+		integrations.setDetectedModules({{"aitum-stream-suite", "Aitum Stream Suite"}});
+		auto reset = qScopeGuard([&] { integrations.setDetectedModules({}); });
+		QVERIFY(integrations.actionAvailable(TimelineEventType::AitumAction));
+		AitumAction::Binding target{"start_output", "Portrait", "stream", {}, {}};
+		const auto encoded = AitumAction::encode(target);
+		QVERIFY(AitumAction::decode(encoded).has_value());
+		QVERIFY(!AitumAction::decode("{\"operation\":\"arbitrary\",\"target\":\"Portrait\"}"));
+		g_websocket_aitum_outputs = QJsonArray{QJsonObject{{"name", "Portrait"}, {"type", "stream"}}};
+		ObsExecutor executor;
+		TimelineEvent e;
+		e.type = TimelineEventType::AitumAction;
+		e.sourceName = "Start Portrait";
+		e.data = encoded;
+		executor.executeEventStart(e);
+		QCOMPARE(g_websocket_request_count, 2);
+		QCOMPARE(g_websocket_last_request["vendorName"].toString(), QString("aitum-stream-suite"));
+		QCOMPARE(g_websocket_last_request["requestType"].toString(), QString("start_output"));
+		QCOMPARE(g_websocket_last_request["requestData"].toObject()["output"].toString(), QString("Portrait"));
+		executor.executeEventEnd(e);
+		QCOMPARE(g_websocket_request_count, 2);
+		g_websocket_aitum_outputs = QJsonArray{QJsonObject{{"name", "Portrait"}, {"type", "record"}}};
+		executor.executeEventStart(e);
+		QCOMPARE(g_websocket_request_count, 3);
+		QCOMPARE(g_websocket_last_request["requestType"].toString(), QString("get_outputs"));
+		integrations.setEnabled("aitum-stream-suite", false);
+		executor.executeEventStart(e);
+		QCOMPARE(g_websocket_request_count, 3);
+		integrations.setEnabled("aitum-stream-suite", true);
+		TimelineModel model;
+		model.addEvent(e);
+		TimelineModel parsed;
+		parsed.fromJson(model.toJson());
+		QCOMPARE(parsed.getEvents().size(), 1);
+		QCOMPARE(parsed.getEvents().front().type, e.type);
+		QCOMPARE(parsed.getEvents().front().data, e.data);
 	}
 
 	void testDownstreamKeyerSceneDispatch()
@@ -717,6 +834,152 @@ private slots:
 		QCOMPARE(parsed.getEvents().front().type, TimelineEventType::DownstreamKeyerScene);
 		QCOMPARE(parsed.getEvents().front().filterName, QString("Overlay"));
 		QCOMPARE(parsed.getEvents().front().data.toString(), QString("Vertical"));
+	}
+
+	void testNativeSourceAction()
+	{
+		auto *source = obs_source_create("timeline_media_probe", "Native Action Fixture", nullptr, nullptr);
+		QVERIFY(source);
+		const auto cleanup = qScopeGuard([&] {
+			obs_source_remove(source);
+			obs_source_release(source);
+		});
+		struct State {
+			int calls = 0;
+			bool advertised = true;
+			bool accepted = true;
+		} state;
+		auto *handler = obs_source_get_proc_handler(source);
+		proc_handler_add(
+			handler, "void mqr_source_actions_v1(out string json)",
+			[](void *p, calldata_t *c) {
+				auto *s = static_cast<State *>(p);
+				calldata_set_string(c, "json",
+						    s->advertised ? R"([{"id":"refresh","label":"Refresh data now"}])"
+								  : "[]");
+			},
+			&state);
+		proc_handler_add(
+			handler, "void mqr_source_action_v1(string id, out bool accepted)",
+			[](void *p, calldata_t *c) {
+				auto *s = static_cast<State *>(p);
+				const bool accepted = s->accepted &&
+						      QString::fromUtf8(calldata_string(c, "id")) == "refresh";
+				if (accepted)
+					++s->calls;
+				calldata_set_bool(c, "accepted", accepted);
+			},
+			&state);
+		NativeSourceAction::Binding binding{QString::fromUtf8(obs_source_get_uuid(source)),
+						    "timeline_media_probe", "refresh", "Refresh data now"};
+		const auto encoded = NativeSourceAction::encode(binding);
+		QVERIFY(NativeSourceAction::decode(encoded));
+		QVERIFY(!NativeSourceAction::decode("{}"));
+		QVERIFY(NativeSourceAction::available(binding));
+		TimelineEvent evt;
+		evt.type = TimelineEventType::SourceAction;
+		evt.sourceName = "Native Action Fixture";
+		evt.data = encoded;
+		evt.hasDuration = true;
+		evt.durationMs = 500;
+		TimelineModel model, restored;
+		model.addEvent(evt);
+		restored.fromJson(model.toJson());
+		QCOMPARE(restored.getEvents().size(), size_t(1));
+		const auto saved = restored.getEvents().front();
+		QCOMPARE(saved.type, evt.type);
+		QVERIFY(!saved.hasDuration);
+		ObsExecutor executor;
+		executor.executeEventStart(saved);
+		QCOMPARE(state.calls, 1);
+		executor.executeEventEnd(saved);
+		QCOMPARE(state.calls, 1);
+		obs_source_set_name(source, "Renamed Native Action");
+		EventEditor editor(saved, nullptr, false);
+		TimelineEvent edited;
+		editor.getUpdatedEvent(edited);
+		QCOMPARE(edited.type, saved.type);
+		QCOMPARE(edited.data.toString(), encoded);
+		QCOMPARE(edited.sourceName, QString("Renamed Native Action"));
+		QVERIFY(!edited.hasDuration);
+		MacroButton button;
+		button.type = edited.type;
+		button.sourceName = edited.sourceName;
+		button.data = encoded;
+		MacroButtonModel macros, loaded;
+		macros.setButtons({button});
+		QVERIFY(MacroSerialization::fromJsonDocument(QJsonDocument(MacroSerialization::toJsonObject(macros)),
+							     loaded));
+		QCOMPARE(loaded.count(), 1);
+		QCOMPARE(loaded.buttons().first().type, evt.type);
+		QCOMPARE(loaded.buttons().first().data, encoded);
+		executor.executeEventStart(edited);
+		QCOMPARE(state.calls, 2);
+		state.advertised = false;
+		QVERIFY(!NativeSourceAction::available(binding));
+		executor.executeEventStart(edited);
+		QCOMPARE(state.calls, 2);
+		EventEditor unavailable(edited);
+		TimelineEvent preserved;
+		unavailable.getUpdatedEvent(preserved);
+		QCOMPARE(preserved.data.toString(), encoded);
+		state.advertised = true;
+		state.accepted = false;
+		QVERIFY(!NativeSourceAction::dispatch(binding));
+		state.accepted = true;
+		obs_source_remove(source);
+		QVERIFY(!NativeSourceAction::dispatch(binding));
+		QCOMPARE(state.calls, 2);
+	}
+
+	void testNativeFilterAction()
+	{
+		using namespace NativeSourceAction;
+		Source owner(obs_source_create("timeline_media_probe", "Action owner", nullptr, nullptr),
+			     obs_source_release);
+		Source other(obs_source_create("timeline_media_probe", "Other owner", nullptr, nullptr),
+			     obs_source_release);
+		Source filter(obs_source_create("test_filter", "Action filter", nullptr, nullptr), obs_source_release);
+		QVERIFY(owner && other && filter);
+		int calls = 0;
+		auto *handler = obs_source_get_proc_handler(filter.get());
+		proc_handler_add(
+			handler, "void mqr_source_actions_v1(out string json)",
+			[](void *, calldata_t *c) {
+				calldata_set_string(c, "json", R"([{"id":"recall_a","label":"Recall A"}])");
+			},
+			nullptr);
+		proc_handler_add(
+			handler, "void mqr_source_action_v1(string id, out bool accepted)",
+			[](void *p, calldata_t *c) {
+				bool accepted = QString::fromUtf8(calldata_string(c, "id")) == "recall_a";
+				if (accepted)
+					++*static_cast<int *>(p);
+				calldata_set_bool(c, "accepted", accepted);
+			},
+			&calls);
+		obs_source_filter_add(owner.get(), filter.get());
+		const auto cleanup = qScopeGuard([&] {
+			obs_source_filter_remove(owner.get(), filter.get());
+			obs_source_filter_remove(other.get(), filter.get());
+		});
+		const auto availableChoices = choices();
+		auto found = std::find_if(availableChoices.cbegin(), availableChoices.cend(), [](const Choice &c) {
+			return c.name.contains("Action owner") && c.name.contains("Action filter") &&
+			       c.binding.id == "recall_a";
+		});
+		QVERIFY(found != availableChoices.cend());
+		const auto binding = decode(encode(found->binding));
+		QVERIFY(binding && dispatch(*binding));
+		QCOMPARE(calls, 1);
+		obs_source_set_name(filter.get(), "Renamed action filter");
+		QVERIFY(dispatch(*binding));
+		QCOMPARE(calls, 2);
+		obs_source_filter_remove(owner.get(), filter.get());
+		QVERIFY(!dispatch(*binding));
+		obs_source_filter_add(other.get(), filter.get());
+		QVERIFY(!dispatch(*binding));
+		QCOMPARE(calls, 2);
 	}
 
 	void testDataConditionalScene()
@@ -871,10 +1134,11 @@ private slots:
 		QCOMPARE(types->findData(static_cast<int>(TimelineEventType::SourceHide)), -1);
 		QCOMPARE(types->findData(static_cast<int>(TimelineEventType::MediaStop)), -1);
 		QCOMPARE(types->findData(static_cast<int>(TimelineEventType::FilterDisable)), -1);
+		QVERIFY(types->findData(static_cast<int>(TimelineEventType::SourceAction)) >= 0);
 		QCOMPARE(types->count(),
-			 9 + (PluginIntegrations::instance().actionAvailable(TimelineEventType::DownstreamKeyerScene)
-				      ? 1
-				      : 0));
+			 10 + (PluginIntegrations::instance().actionAvailable(TimelineEventType::DownstreamKeyerScene)
+				       ? 1
+				       : 0));
 		struct Case {
 			TimelineEventType category;
 			TimelineEventType other;
@@ -1365,6 +1629,29 @@ private slots:
 
 		// Just verify it doesn't crash
 		executor.executeEventStart(evt);
+	}
+
+	void testExactSceneItemCallbackReleasesOwnerOnException()
+	{
+		auto *scene = obs_scene_create("Scoped item exception");
+		QVERIFY(scene && source_item);
+		auto *owner = obs_scene_get_source(scene);
+		OBSWeakSourceAutoRelease weak(obs_source_get_weak_source(owner));
+		auto *item = obs_scene_add(scene, source_item);
+		QVERIFY(item);
+		const auto target = SceneItemTarget::key(scene, item);
+		bool threw = false;
+		try {
+			SceneItemTarget::withExact(target,
+						   [](obs_sceneitem_t *) { throw std::runtime_error("fixture"); });
+		} catch (const std::runtime_error &) {
+			threw = true;
+		}
+		obs_source_remove(owner);
+		obs_scene_release(scene);
+		obs_wait_for_destroy_queue();
+		QVERIFY(threw);
+		QVERIFY2(obs_weak_source_expired(weak), "Callback failure leaked the owning scene reference");
 	}
 
 	void testNestedVisibilityEditorTargetsExactSceneItem()
@@ -1912,6 +2199,50 @@ private slots:
 		QVERIFY(TimelineSerialization::fromJsonDocument(QJsonDocument(QJsonObject{{"events", QJsonArray{}}}),
 								model, document));
 		QVERIFY(document.centerControls);
+	}
+
+	void testTimelineToolbarRoundedCaps()
+	{
+		const auto old = qApp->styleSheet();
+		auto restore = qScopeGuard([&] { qApp->setStyleSheet(old); });
+		// Match the oversized inherited cap and one-pixel margin used by
+		// Colorway at compact density. Test the actual toolbar, not a mock.
+		qApp->setStyleSheet(
+			"QPushButton { background:#c05090; border:2px solid #c05090; border-radius:12px; margin:1px; }");
+		QTemporaryDir dir;
+		TimelineDock dock(nullptr, dir.filePath("timeline.json"));
+		dock.resize(1200, 220);
+		dock.show();
+		QCoreApplication::processEvents();
+		auto verify = [&](const char *name, bool left, bool right) {
+			auto *b = dock.findChild<QPushButton *>(name);
+			QVERIFY(b);
+			QImage im(b->size(), QImage::Format_ARGB32);
+			im.fill(Qt::transparent);
+			b->render(&im, QPoint(), QRegion(), QWidget::DrawChildren);
+			auto face = [](QColor c) {
+				return c.red() > 160 && c.green() < 120 && c.blue() > 90 && c.alpha() > 200;
+			};
+			QVERIFY(face(im.pixelColor(b->width() / 2, 3)));
+			if (left)
+				QVERIFY(!face(im.pixelColor(2, 2)));
+			if (right)
+				QVERIFY(!face(im.pixelColor(b->width() - 3, 2)));
+			if (!left)
+				QVERIFY(face(im.pixelColor(1, 3)));
+			if (!right)
+				QVERIFY(face(im.pixelColor(b->width() - 2, 3)));
+		};
+		verify("timeline-add-event-btn", true, true);
+		verify("timeline-zoom-out-btn", true, false);
+		verify("timeline-zoom-in-btn", false, true);
+		auto *compact = dock.findChild<QCheckBox *>("timeline-compact-mode");
+		QVERIFY(compact);
+		compact->setChecked(true);
+		QCoreApplication::processEvents();
+		verify("timeline-add-event-btn", true, true);
+		verify("timeline-zoom-out-btn", true, false);
+		verify("timeline-zoom-in-btn", false, true);
 	}
 
 	void testTimelineCompactModeRefreshesLayoutAndFitsMarkers()
@@ -4740,6 +5071,83 @@ private slots:
 		probe->propertyReads = 0;
 		QTest::qWait(550);
 		QCOMPARE(probe->propertyReads.load(), 0);
+	}
+
+	void testSceneItemTransformParameters()
+	{
+		auto *scene = obs_scene_create("Transform controls scene");
+		QVERIFY(scene && source_item);
+		auto cleanup = qScopeGuard([&] {
+			obs_source_remove(obs_scene_get_source(scene));
+			obs_scene_release(scene);
+			obs_wait_for_destroy_queue();
+		});
+		auto *item = obs_scene_add(scene, source_item);
+		auto *other = obs_scene_add(scene, source_item);
+		QVERIFY(item && other);
+		auto removeItems = qScopeGuard([&] {
+			if (item)
+				obs_sceneitem_remove(item);
+			obs_sceneitem_remove(other);
+			obs_wait_for_destroy_queue();
+		});
+		const auto key = SceneItemTarget::key(scene, item);
+		MacroParameterBinding x{key, {}, "position-x", MacroParameterType::Float, "transform"};
+		auto y = x;
+		y.key = "position-y";
+		auto rotation = x;
+		rotation.key = "rotation";
+		const auto targets = MacroParameter::targets();
+		QVERIFY(std::any_of(targets.cbegin(), targets.cend(),
+				    [&](const auto &t) { return t.sourceUuid == key && t.filterUuid.isEmpty(); }));
+		QVERIFY(MacroParameter::describe(x));
+		QVERIFY(MacroParameter::describe(rotation));
+		QVERIFY(MacroParameter::write(rotation, 42.0));
+		QVERIFY(MacroParameter::writePair(x, 125.5, y, 84.5));
+		obs_transform_info info{};
+		obs_sceneitem_get_info2(item, &info);
+		QVERIFY(qAbs(info.pos.x - 125.5) < 0.01);
+		QVERIFY(qAbs(info.pos.y - 84.5) < 0.01);
+		QVERIFY(qAbs(info.rot - 42.0) < 0.01);
+		QVERIFY(qAbs(MacroParameter::read(x).value() - 125.5) < 0.01);
+		obs_transform_info untouched{};
+		obs_sceneitem_get_info2(other, &untouched);
+		QCOMPARE(untouched.pos.x, 0.0f);
+		auto invalid = y;
+		invalid.key = "unknown";
+		QVERIFY(!MacroParameter::writePair(x, 200, invalid, 500));
+		QVERIFY(qAbs(MacroParameter::read(x).value() - 125.5) < 0.01);
+		const auto encoded = MacroParameter::encodeRamp({{x, 100.0}, 200, "ease-in-out"});
+		const auto decoded = MacroParameter::decodeRamp(encoded);
+		QVERIFY(decoded);
+		QCOMPARE(decoded->start.binding.sourceUuid, key);
+		QCOMPARE(decoded->start.binding.domain, QString("transform"));
+		TimelineEvent ramp;
+		ramp.type = TimelineEventType::SetParameterValue;
+		ramp.hasDuration = true;
+		ramp.durationMs = 1000;
+		ramp.data = encoded;
+		ObsExecutor executor;
+		executor.executeParameterProgress(ramp, 0.5);
+		QVERIFY(qAbs(MacroParameter::read(x).value() - 150.0) < 0.01);
+		executor.executeParameterProgress(ramp, 1.0);
+		QVERIFY(qAbs(MacroParameter::read(x).value() - 200.0) < 0.01);
+		MacroButton control;
+		control.kind = MacroControlKind::XY;
+		control.binding = x;
+		control.bindingY = y;
+		MacroButtonModel model, restored;
+		model.addButton(control);
+		QVERIFY(MacroSerialization::fromJsonDocument(QJsonDocument(MacroSerialization::toJsonObject(model)),
+							     restored));
+		QCOMPARE(restored.buttons().size(), 1);
+		QCOMPARE(restored.buttons().front().binding.domain, QString("transform"));
+		obs_sceneitem_remove(item);
+		item = nullptr;
+		QVERIFY(!MacroParameter::write(x, 500));
+		QVERIFY(!MacroParameter::read(x));
+		obs_sceneitem_get_info2(other, &untouched);
+		QCOMPARE(untouched.pos.x, 0.0f);
 	}
 
 	void testMacroParameterBindingsAndDock()

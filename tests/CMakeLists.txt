@@ -52,3 +52,11 @@ target_link_libraries(
 )
 
 add_test(NAME timeline_tests COMMAND run_tests)
+
+add_executable(rhythm-trigger-test rhythm-trigger-test.cpp)
+target_include_directories(rhythm-trigger-test PRIVATE ../src)
+add_test(NAME rhythm-trigger COMMAND rhythm-trigger-test)
+
+add_executable(automation-variables-test automation-variables-test.cpp)
+target_link_libraries(automation-variables-test PRIVATE Qt6::Core)
+add_test(NAME automation-variables COMMAND automation-variables-test)

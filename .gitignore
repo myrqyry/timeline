@@ -8,6 +8,9 @@
 !/data
 !/docs
 !/.meristem
+!/.agents/
+/.agents/*
+!/.agents/skills/
 !/examples
 !/src
 !/tests

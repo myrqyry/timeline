@@ -1,5 +1,7 @@
 #include "event-editor.h"
 #include "data-condition.h"
+#include "source-action.h"
+#include "aitum-action.h"
 #include <QSpinBox>
 #include "theme-helpers.h"
 #include "plugin-integrations.h"
@@ -98,6 +100,11 @@ void EventEditor::buildUi()
 	if (allowFreeze)
 		typeCombo->addItem(obs_module_text("EventType.DataConditionalScene"),
 				   static_cast<int>(TimelineEventType::DataConditionalScene));
+	typeCombo->addItem(obs_module_text("EventType.SourceAction"),
+			   static_cast<int>(TimelineEventType::SourceAction));
+	if (PluginIntegrations::instance().actionAvailable(TimelineEventType::AitumAction))
+		typeCombo->addItem(obs_module_text("EventType.AitumAction"),
+				   static_cast<int>(TimelineEventType::AitumAction));
 	layout->addRow(obs_module_text("EventEditor.EventType"), typeCombo);
 
 	actionLabel = new QLabel(obs_module_text("EventEditor.Action"), this);
@@ -513,6 +520,24 @@ void EventEditor::populateTargets(TimelineEventType evtType)
 			targetCombo->addItem("(No scenes available)");
 			targetCombo->setEnabled(false);
 		}
+	} else if (evtType == TimelineEventType::AitumAction) {
+		targetLabel->setText(obs_module_text("EventType.AitumAction"));
+		for (const auto &choice : AitumAction::choices())
+			targetCombo->addItem(choice.label,
+					     QVariantList{choice.label, AitumAction::encode(choice.binding)});
+		if (!targetCombo->count()) {
+			targetCombo->addItem("(No Aitum actions available)");
+			targetCombo->setEnabled(false);
+		}
+	} else if (evtType == TimelineEventType::SourceAction) {
+		targetLabel->setText(obs_module_text("EventEditor.TargetSourceAction"));
+		for (const auto &choice : NativeSourceAction::choices())
+			targetCombo->addItem(choice.name + " — " + choice.binding.label,
+					     QVariantList{choice.name, NativeSourceAction::encode(choice.binding)});
+		if (targetCombo->count() == 0) {
+			targetCombo->addItem(obs_module_text("EventEditor.NoSourceActions"));
+			targetCombo->setEnabled(false);
+		}
 	} else if (evtType == TimelineEventType::SourceShow || evtType == TimelineEventType::SourceHide) {
 		targetLabel->setText(obs_module_text("EventEditor.TargetSource"));
 		obs_source_t *currentScene = obs_frontend_get_current_scene();
@@ -662,9 +687,12 @@ void EventEditor::preSelectFromEvent(const TimelineEvent &evt)
 	typeCombo->blockSignals(true);
 	const TimelineEventType category = actionCategory(evt.type);
 	int idx = typeCombo->findData(static_cast<int>(category));
-	if (idx < 0 && evt.type == TimelineEventType::DownstreamKeyerScene) {
+	if (idx < 0 &&
+	    (evt.type == TimelineEventType::DownstreamKeyerScene || evt.type == TimelineEventType::AitumAction)) {
 		// Preserve editing of imported/saved plugin actions even when the plugin is absent or hidden.
-		typeCombo->addItem(QString::fromUtf8(obs_module_text("EventType.DownstreamKeyerScene")) +
+		typeCombo->addItem(QString::fromUtf8(obs_module_text(evt.type == TimelineEventType::AitumAction
+									     ? "EventType.AitumAction"
+									     : "EventType.DownstreamKeyerScene")) +
 					   QString::fromUtf8(obs_module_text("EventType.UnavailableSuffix")),
 				   static_cast<int>(evt.type));
 		idx = typeCombo->count() - 1;
@@ -692,6 +720,37 @@ void EventEditor::preSelectFromEvent(const TimelineEvent &evt)
 		dskViewEdit->setText(evt.data.toString());
 	} else if (evt.type == TimelineEventType::TriggerTimeline) {
 		fileEdit->setText(evt.data.toString());
+	} else if (evt.type == TimelineEventType::AitumAction) {
+		const auto payload = evt.data.toString();
+		int index = -1;
+		for (int i = 0; i < targetCombo->count(); ++i)
+			if (targetCombo->itemData(i).toList().value(1).toString() == payload) {
+				index = i;
+				break;
+			}
+		if (index < 0) {
+			targetCombo->addItem(evt.sourceName + " (unavailable)", QVariantList{evt.sourceName, payload});
+			index = targetCombo->count() - 1;
+			targetCombo->setEnabled(true);
+		}
+		targetCombo->setCurrentIndex(index);
+	} else if (evt.type == TimelineEventType::SourceAction) {
+		const auto payload = evt.data.toString();
+		int index = -1;
+		for (int i = 0; i < targetCombo->count(); ++i)
+			if (targetCombo->itemData(i).toList().value(1).toString() == payload) {
+				index = i;
+				break;
+			}
+		if (index < 0) {
+			const auto binding = NativeSourceAction::decode(payload);
+			targetCombo->addItem(evt.sourceName + " — " + (binding ? binding->label : QString()) + " " +
+						     obs_module_text("EventType.UnavailableSuffix"),
+					     QVariantList{evt.sourceName, payload});
+			index = targetCombo->count() - 1;
+			targetCombo->setEnabled(true);
+		}
+		targetCombo->setCurrentIndex(index);
 	} else if (evt.type == TimelineEventType::DataConditionalScene) {
 		int target = targetCombo->findText(evt.sourceName);
 		if (target < 0 && !evt.sourceName.isEmpty()) {
@@ -853,7 +912,17 @@ void EventEditor::validateAndAccept()
 		QMessageBox::warning(this, obs_module_text("EventEditor.InvalidEvent"), message);
 	};
 
-	if (type == TimelineEventType::DataConditionalScene) {
+	if (type == TimelineEventType::AitumAction) {
+		if (!AitumAction::decode(targetCombo->currentData().toList().value(1).toString())) {
+			warn(obs_module_text("EventEditor.WarnSelectTarget"));
+			return;
+		}
+	} else if (type == TimelineEventType::SourceAction) {
+		if (!NativeSourceAction::decode(targetCombo->currentData().toList().value(1).toString())) {
+			warn(obs_module_text("EventEditor.WarnSelectTarget"));
+			return;
+		}
+	} else if (type == TimelineEventType::DataConditionalScene) {
 		DataCondition::Condition c{conditionSource->currentData().toString(),
 					   conditionOp->currentData().toString(), conditionThreshold->value(),
 					   conditionAge->value()};
@@ -945,7 +1014,9 @@ void EventEditor::onActionChanged(int index)
 	Q_UNUSED(index);
 	const bool seek = selectedActionType() == TimelineEventType::MediaSeekTo;
 	const bool freeze = selectedActionType() == TimelineEventType::FreezeTime;
-	const bool conditional = selectedActionType() == TimelineEventType::DataConditionalScene;
+	const bool conditional = selectedActionType() == TimelineEventType::DataConditionalScene ||
+				 selectedActionType() == TimelineEventType::SourceAction ||
+				 selectedActionType() == TimelineEventType::AitumAction;
 	const bool instantaneous = seek || freeze || conditional ||
 				   (selectedActionType() == TimelineEventType::SetParameterValue && !canRamp());
 	durationCheck->setVisible(!freeze && !conditional);
@@ -1114,7 +1185,12 @@ void EventEditor::getUpdatedEvent(TimelineEvent &evt) const
 		evt.data = QVariant();
 	evt.type = selectedActionType();
 
-	if (evt.type == TimelineEventType::DataConditionalScene) {
+	if (evt.type == TimelineEventType::SourceAction || evt.type == TimelineEventType::AitumAction) {
+		const auto target = targetCombo->currentData().toList();
+		evt.sourceName = target.value(0).toString();
+		evt.filterName.clear();
+		evt.data = target.value(1);
+	} else if (evt.type == TimelineEventType::DataConditionalScene) {
 		evt.sourceName = targetCombo->currentText();
 		evt.filterName.clear();
 		evt.data = DataCondition::encode({conditionSource->currentData().toString(),
@@ -1191,11 +1267,14 @@ void EventEditor::getUpdatedEvent(TimelineEvent &evt) const
 	evt.hasDuration = evt.type != TimelineEventType::MediaSeekTo &&
 			  (evt.type != TimelineEventType::SetParameterValue || canRamp()) &&
 			  evt.type != TimelineEventType::FreezeTime &&
-			  evt.type != TimelineEventType::DataConditionalScene && durationCheck->isChecked();
-	evt.durationMs =
-		(evt.type == TimelineEventType::FreezeTime || evt.type == TimelineEventType::DataConditionalScene)
-			? 0.0
-			: durationSpin->value() * 1000.0;
+			  evt.type != TimelineEventType::DataConditionalScene &&
+			  evt.type != TimelineEventType::SourceAction && evt.type != TimelineEventType::AitumAction &&
+			  durationCheck->isChecked();
+	evt.durationMs = (evt.type == TimelineEventType::FreezeTime ||
+			  evt.type == TimelineEventType::DataConditionalScene ||
+			  evt.type == TimelineEventType::SourceAction || evt.type == TimelineEventType::AitumAction)
+				 ? 0.0
+				 : durationSpin->value() * 1000.0;
 	if (evt.type == TimelineEventType::SetParameterValue && evt.hasDuration) {
 		if (const auto start = MacroParameter::decodeValue(parameterPayload)) {
 			const double end = rampEnd->value();

@@ -50,3 +50,475 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
 - Macro Strip blank-area context menu: existing add/settings dispatcher reused at cursor position; Add submenu exposes action, parameter, XY and 2x2 grid choices. Existing control context menus and layout-edit handles retain their behavior. RED missing blank context menu; GREEN regression selects grid from blank menu, verifies cancel and per-control menu; 140/140 Qt/libobs checks and 35/35 staged native OBS checks including blank-menu availability and restart. Installed exact staged binary atomically, backup /home/myrqyry/loam/timeline/build_x86_64/macro-context-add-backup.h6bFuw. No production restart or push. Native blank-area check used horizontal strip; other platforms not verified.
 
 - Timeline Record toolbar: same 32px/28px button and icon sizing as Play/Stop, Colorway's existing record glyph adapted to the shared IconaMoon Bold SVG wrapper (not claimed as upstream IconaMoon asset), palette-aware outline/filled active state, accessible labels and tooltip. Show Record button preference defaults true for existing documents, serializes with timeline settings, disabled during active capture to keep Finish accessible. RED text-only toolbar regression; GREEN 141/141 Qt/libobs checks including recording, hide/restore and compact geometry. Native OBS 41/41 checks in Rose Pine Love, including actual menu checkbox click and restart persistence; first native probe clicked outside checkbox indicator, corrected click location. Exact staged binary and locale atomically installed individually, backup /home/myrqyry/loam/timeline/build_x86_64/record-toolbar-backup.GQxlSa. Captures /home/myrqyry/Pictures/OBS-Colorway-20261128-191025/images/timeline-record-{visible,hidden}.png. No production restart or push; other platforms not verified.
+
+- Native source actions (2026-11-30): optional bounded source procedure discovery, persistent UUID/type/action ID/label binding, one-shot dispatch with current manifest validation and no name fallback, target health, timeline cue and Macro Strip serialization/editor support. Existing enum IDs preserved. RED missing source-action API. GREEN strict Qt/libobs 142 passes, zero failures/skips; adjusted existing action-category count for the new category. Exact staged native Timeline and URLSource modules passed 6/6 isolated OBS checks (real scheduled HTTP refresh across source rename, changed descriptor refused, removal refused), /tmp/timeline-source-native.QoGMFN/obs.log. Macro Strip serialization/editor covered by unit suite; live native Macro Strip action not separately qualified. No production install, restart or push. Provider acceptance is not completion. Other platforms and typed action arguments remain open.
+
+
+- Lobster-inspired native scene automation (2026-11-30): exceptional scoped
+  visitor ownership regression fixed at 28387a6. Transform parameters target
+  exact scene/item/source identity, with disambiguating item IDs in display
+  labels. Position X/Y (half-pixel steps matching OBS 32.2), rotation and scale
+  X/Y reuse typed cue ramps and Macro Strip controls; same-placement paired
+  writes preserve other fields and reject invalid inputs before mutation.
+  Regression exercises actual libobs duplicate placements, missing target,
+  readback, serialization and executor ramp progress. Full strict Linux
+  Qt/libobs CTest passed in 40.95s; see
+  /tmp/lobster-transform-suite.log and build_x86_64/Testing/Temporary/LastTest.log.
+  No production installation, push or hosted matrix; actual interactive OBS
+  transform control behavior remains a separate qualification gate.
+
+- Attached filter native actions (2026-11-30): public parent inventory, private attached filter UUID + parent UUID scoped lookup, bounded discovery outside filter-list lock, legacy input bindings unchanged. Rename works; detachment/reparent refuses old cue. RED missing filter discovery, GREEN strict Qt/libobs suite 146 passes, zero failures/skips. Actual HyperDSP provider with production Timeline consumer and Aftermarket catalog verified captured RMS endpoints and serialized source/filter recreation; optional HyperDSP interop test. No new hosted CI or full desktop action scheduling probe in this pass.
+
+- Optional Aitum production actions (2026-11-30, ef3628d): native in-process
+  vendor requests, explicit output starts/stops, group stream/record
+  operations, replay, workspace and extra canvas scene selection. Exact
+  catalog revalidation; no empty canvas/broad fallback, no network client,
+  no automatic output activation. New enum appended, event and Macro Strip
+  serialization/editor extended. GREEN strict Qt/libobs suite 148 passes,
+  zero failures/skips (including unrelated musical transport worktree test).
+  Aitum request boundary is mocked; actual installed Aitum integration and
+  every vendor operation remain unqualified. No installation/push. Preserve
+  independent concurrent musical-transport changes. Remaining: real vendor
+  interoperability matrix and native production controls; recording chapter
+  actions and more complete output coordination.
+
+- Native OBS action endpoint (2026-12-03): first independently implemented
+  Streamer.bot parity slice, optional in-process v1 ABI for scene-item visibility,
+  rotation/position/scale and attached-filter enablement reads/writes. Reuses
+  exact target and transform machinery; bounded caller-owned JSON buffers,
+  GUI-thread admission, frontend/collection lifecycle and reentrancy gates.
+  RED isolated OBS probe confirmed missing export, then missing filter actions.
+  GREEN exact staged module passed 21/21 native checks, including pre-frontend
+  refusal, duplicate placements, wrong collection, invalid requests, filter
+  reparenting and observed state. Strict Qt/libobs suite 149 passed, no skips,
+  plus rhythm-trigger CTest; final adjustment to plugin-main lifecycle was
+  separately covered by the 21-check native module probe. See
+  docs/NATIVE_ACTION_API.md. No production install, push or general workflow
+  engine; no other production consumer yet. Next: typed property and mixer
+  actions, native event-to-action consumer, then general queues and editor.
+
+- Native action API typed property/mixer extension (2026-12-03): live
+  property discovery with bounded pagination, describe/get/set for supported
+  scalar source and attached-filter properties, mute and native logarithmic
+  fader get/set. Reuses MacroParameter with strict JSON types, integer/range
+  validation, bounded text, exact targets and synchronous readback. RED
+  isolated OBS probes confirmed absent property/mixer operations and then
+  missing property discovery. GREEN exact module passed 48/48 native checks
+  on OBS32.2.0, including actual color source width, text source settings,
+  filter contrast, stale reparented binding rejection, mixer gain and mute.
+  Strict Qt/libobs CTest and rhythm-trigger both passed (41.17s). Evidence:
+  /tmp/timeline-action-registry.JF9kvO/obs.log. No production consumer, install,
+  push or generalized workflow runtime. List pagination is live; path/color/
+  list controls and arbitrary scripts are not exposed by this slice.
+
+- Native chat command trigger (2026-12-03): production Timeline Tools dialog
+  and opt-in per-collection rule consuming Chatterino12's versioned signal;
+  one exact command and explicit provider/channel/user ID to an exact
+  scene-item show/hide action through the native action API. Queued GUI
+  dispatch, generation cancellation on edit/collection switch, cooldown,
+  bounded dedupe and live-message freshness checks; no chat-supplied
+  executable values. RED actual OBS probe found no Tools action. GREEN
+  12/12 native UI/signal/action checks plus 2/2 restart checks (saved rule
+  loaded and changed real scene-item visibility); existing action registry
+  48/48 and strict Qt/libobs 149 passed, rhythm-trigger passed. Evidence
+  /tmp/timeline-chat-trigger.ws6jmo/{obs,restart}.log,
+  /tmp/timeline-chat-action-regression.log and /tmp/timeline-chat-ctest.log.
+  Synthetic native producer exercised the actual consumer; authenticated
+  provider delivery, Studio Mode and collection-switch edge cases not
+  separately probed. No production install or push. See docs/CHAT_TRIGGERS.md.
+
+- Multi-rule native chat triggers (2026-12-03): expanded the single-rule
+  editor to 32 per-collection rules with add/select/remove, staged edits,
+  unique provider/channel/user/command matching and independent cooldown
+  and pending dispatch per rule. Generation-checked queued work, scoped
+  event dedupe, fail-closed invalid document retention. Previous v1 saved
+  rule migrates into the v2 rule list at the same storage key. RED isolated
+  OBS showed missing multi-rule editor and independent command dispatch.
+  GREEN 20/20 native checks across three OBS launches, including two rules
+  firing independently, restart persistence and actual v1 migration.
+  Existing native action regression 48/48, strict Qt/libobs 149 passes,
+  rhythm-trigger passed. Evidence /tmp/timeline-multirule-{red,final,ctest,action}.log
+  and /tmp/timeline-chat-trigger.8b8rpU. Still one show/hide action per
+  rule; synthetic producer, no live authenticated provider qualification.
+  No production installation or push. Next: reusable action sequences and
+  general event execution rather than expanding bespoke command handlers.
+
+- Reusable saved sequences for chat automation (2026-12-03): existing
+  HeadlessTimeline scheduler/executor plays a locally configured saved
+  Timeline document from multiple command rules, no second scheduler.
+  Bounded non-looping exact scene-item visibility and attached-filter
+  enable/disable cues only (128 cues, 60 s, 256 KiB). File revalidated
+  at admission and same snapshot played; one active sequence globally.
+  Editor, collection change, Studio Mode and exit cancel playback;
+  already executed effects are not undone. Admission is not completion.
+  RED missing sequence editor/dispatch; GREEN 31/31 native checks across
+  three isolated OBS launches, including ordered visibility cues, edit
+  cancellation, modified looping/name-target file rejection, restart
+  persistence and legacy migration. Existing native actions 48/48,
+  Qt/libobs 149 passed plus rhythm-trigger. Evidence:
+  /tmp/timeline-sequence-{red,final,ctest,action}.log and
+  /tmp/timeline-chat-trigger.ZG4AHd. Synthetic chat producer; filter cue
+  acceptance is implemented but not separately exercised in this probe.
+  Other sequence types, generic event queue and live provider qualification
+  remain open. No production install or push.
+
+- Typed point cues in unattended sequences (2026-12-03): reuse existing
+  MacroParameter value serialization and OBS executor, with bounded payloads,
+  exact identity, live schema and range validation at file admission and
+  again at execution. Accept transform, mixer and supported scalar/text
+  source or attached-filter settings; reject parameter ramps for now.
+  RED native chat probe rejected new transform cue. GREEN 36/36 native
+  chat/sequence checks across three isolated OBS launches, including real
+  exact-placement rotation, actual color source width and rejection of a
+  modified out-of-range sequence before other cues fired. Native action
+  regression 48/48; strict Qt/libobs 149/149 plus rhythm-trigger.
+  Evidence /tmp/timeline-param-sequence-{red,final,ctest,action}.log,
+  /tmp/timeline-chat-trigger.06vS2P. Mixer/text/filter point cues are
+  supported but not independently qualified through sequence playback.
+  No production install or push. Next: bounded ramp support and explicit
+  conditional/queue semantics; no full Streamer.bot parity claim.
+
+- Numeric ramps in unattended sequences (2026-12-03): existing Timeline
+  scheduler samples eased ramps; unattended playback validates both endpoints
+  against the live schema and permanently suppresses a ramp cue after a
+  validation or write failure. Bounded to eight ramps per document. RED
+  native probe refused ramp sequences; GREEN 47/47 native chat/sequence
+  checks over three isolated OBS launches, including actual position and
+  logarithmic mixer interpolation, endpoint and cancellation readback,
+  attached-filter contrast and disable cues, invalid ramp range refusal.
+  Native action registry 48/48, strict Qt/libobs 149/149 plus rhythm-trigger.
+  Evidence /tmp/timeline-ramp-{red,final,ctest,action}.log and
+  /tmp/timeline-chat-trigger.z0h3sc. Live schema changes during an active
+  ramp not independently induced in the probe; other easing functions and
+  parameter types rely on existing interpolation coverage. No production
+  install or push; synthetic provider only. Next: shared action queues,
+  variables and condition semantics.
+
+- Shared native automation sequence queue (2026-12-03): extracted
+  AutomationSequenceQueue from ChatTriggers, one active headless player,
+  opt-in per-rule FIFO vs backward-compatible refuse-if-busy, eight waiting
+  requests and 30 s monotonic waiting expiry. Revalidate document and
+  collection scope on start; generation-fenced deferred drain; editing,
+  collection changes, Studio Mode and shutdown cancel active and waiting
+  work. Queue requests are session-only; no new producer API yet.
+  RED old module lacked queue editor. GREEN 55/55 native chat/sequence
+  checks over three isolated OBS launches: persisted policy, serial
+  two-command playback, default busy refusal, pending cancellation, invalid
+  file at dequeue, earlier ramp/parameter/persistence regressions.
+  Native actions 48/48; strict Qt/libobs 149/149 and rhythm-trigger passed.
+  Evidence /tmp/timeline-queue-{red,final,ctest,action}.log and
+  /tmp/timeline-chat-trigger.9CCbqw. Queue capacity and expiry not separately
+  stress-tested; authenticated producer, external trigger integrations,
+  variables/conditions and general workflow orchestration remain open.
+  No production install or push.
+
+- Persistent variables and conditional native automation (2026-12-03):
+  collection-local integer variables with Set/Add, 128-name capacity,
+  +/-1e9 bounds, strict types, missing-value fail-closed comparisons,
+  malformed document retention, OBS collection save on successful update.
+  Rule editor supports a variable action and one optional comparison for
+  direct actions, variable writes and sequences. Conditions are evaluated
+  at dispatch or actual sequence start (including dequeue); v3 rule shape
+  prevents older builds ignoring new conditions. RED old module lacked
+  variable editor and gated dispatch. GREEN 61/61 native chat/sequence
+  checks over three isolated OBS launches, including missing gate refusal,
+  successful counter-gated action, restart persistence and changed
+  condition while waiting preventing queued execution. Twelve variable
+  unit checks, 48/48 native action API, strict Qt/libobs 149/149 plus
+  rhythm-trigger. Evidence /tmp/timeline-vars-{red,final,unit,ctest,action}.log
+  and /tmp/timeline-chat-trigger.QZEz7C. Integer-only collection scope,
+  no per-viewer variables, nested branching or independent transaction
+  durability; synthetic producer, collection switch not independently
+  exercised. No production install or push.
+
+- OBS native automation hotkeys (2026-12-03): eight stable frontend hotkey
+  registration slots, explicit per-collection rule association, duplicate
+  slot validation, version 4 local-trigger rule format. Shared dispatch,
+  variables, conditions and sequence FIFO; atomically fenced GUI-thread
+  handoff with at most one callback pending per slot, release ignored.
+  RED old module lacked registration/editor and visibility action. GREEN
+  70/70 native chat/automation checks over three isolated OBS launches:
+  routed hotkey dispatch and persisted slot, unassigned no-op, deferred
+  execution, editing cancellation, release rejection, cross-producer
+  chat-to-hotkey FIFO, legacy migration. Native action regression 48/48,
+  strict Qt/libobs 149/149, rhythm-trigger and 12 variable unit checks.
+  Evidence /tmp/timeline-hotkeys-{red,final,ctest,action}.log and
+  /tmp/timeline-chat-trigger.A2SLxt. Actual OS key capture, collection switch
+  and Studio Mode transitions not independently probed. Synthetic chat
+  producer; additional event families remain open. No install or push.
+
+- Interval automation triggers (2026-12-03): version 5 timer rules with
+  collection-local unique names, intervals 2–86400 seconds, one GUI-thread
+  single-shot timer and monotonic deadlines, no missed-event replay.
+  Reuse existing dispatch, conditions, variable updates and sequence FIFO.
+  Editor/collection/Studio Mode/exit invalidation suspends timers; resume
+  starts a fresh interval. RED old module lacked timer editor and delivery.
+  GREEN 10/10 actual OBS timer checks across two isolated launches,
+  including repeated visibility actions, editing suspension, no immediate
+  catch-up and persisted timer rule; 70/70 existing chat/hotkey automation,
+  48/48 native action API, 149/149 strict Qt/libobs, rhythm-trigger and
+  12 variable checks. Evidence /tmp/timeline-timer-{red,green,chat,action,ctest}.log
+  and /tmp/timeline-chat-trigger.HrI9dZ. Timer-specific queue/variable
+  dispatch, late GUI stall, disabled rules and collection/Studio Mode
+  transitions not independently probed. No install or push.
+  Next reward consumer: inspected Chatterino12 8eaad2f95
+  src/obs/{ChatEvent,TwitchRewards,KickEvent,ChatBridge}.hpp. Match
+  live reward-redemption by provider/room and data.reward.id, require
+  stable matching envelope id/data.redemptionId and freshness, reject
+  canceled/ambiguous events, ignore userInput. Twitch broadcaster-owned
+  EventSub subscription exists; Kick payload can omit IDs, fail closed.
+  No reward consumer or authenticated provider qualification yet.
+
+- Native channel reward automation (2026-12-03): version 6 collection-local
+  rules match Chatterino12 reward-redemption by exact provider, channel
+  and reward ID, intentionally authorizing any viewer redeeming that
+  configured reward. Reject replay/stale/future/ambiguous IDs, canceled or
+  unknown status, automatic reward/power-up fields; ignore viewer input.
+  Stable event identity includes event type/provider/channel/ID; shared
+  deduplication, cooldown, dispatch, conditions and sequence queue.
+  RED old module lacked reward editor and delivery. GREEN 10/10 actual OBS
+  checks over two isolated launches, Twitch and Kick normalized synthetic
+  envelopes with exact placement changes, invalid-event refusal, duplicate
+  suppression and persistence. Full regressions: 70/70 chat/hotkey,
+  10/10 timers, 48/48 native actions, 149/149 Qt/libobs, rhythm-trigger
+  and 12 variable checks. Evidence /tmp/timeline-reward-{red,final,chat,timer,action,ctest}.log,
+  /tmp/timeline-chat-trigger.ttoyMO. Provider source inspected at
+  Chatterino12 8eaad2f95. Real authenticated delivery, reward-triggered
+  sequences/variables, and burst handling beyond existing bounded cooldown
+  not independently qualified. No reward creation or fulfillment API,
+  production install or push.
+
+- Native OBS lifecycle automation (2026-12-03): version 7 collection-local
+  rules for completed stream/recording/replay-buffer start and stop
+  notifications. Exact event selector, one rule per event, GUI-thread
+  deferred shared dispatch, existing cooldowns/conditions/variables/FIFO,
+  no synthetic initial-state replay. RED old module lacked editor and
+  actions even though actual local recordings succeeded. GREEN 16/16
+  lifecycle checks across two isolated OBS launches; real recording
+  start/stop mutations, persistence, suppression during editing, no
+  catch-up; three nonempty MKV files verified. Full regressions: 70/70
+  chat/hotkey, 10/10 timer, 10/10 reward, 48/48 native action API,
+  149/149 strict Qt/libobs, rhythm-trigger and variable tests.
+  Evidence /tmp/timeline-lifecycle-{red,final,ctest,chat,action,timer,reward,regression-status}.log
+  and /tmp/timeline-chat-trigger.qOyf10. Streaming/replay events mapped
+  but not independently exercised; no network stream started. Lifecycle
+  sequence/counter paths, collection/Studio Mode transitions and output
+  shutdown event order not separately qualified. No install/push.
+
+- Visual automation workflow editor (2026-12-03): native editable
+  Trigger → Condition → Action cards, contextual field rows, live
+  draft labels, target tooltip, wide horizontal/narrow stacked scrolling
+  layout, OBS theme inheritance. Tools menu renamed Timeline Automation
+  Triggers; stable object names and existing rule schema/runtime retained.
+  RED old module lacked the nodes; subsequent RED live label missing.
+  Screenshot inspection revealed wrapped QFormLayout row geometry issue
+  after trigger switching despite isVisible() passing; replaced node rows
+  with explicit widget containers and inspected corrected wide/narrow
+  screenshots. GREEN 14/14 actual OBS editor checks, including resizing
+  and saved-rule execution. Full regressions 70/70 chat/hotkey, 10/10 timer,
+  10/10 reward, 16/16 recording lifecycle, 48/48 native API, 149/149
+  strict Qt/libobs, rhythm-trigger and 12 variable checks.
+  Evidence /tmp/timeline-workflow-{editor-red,editor-final,refine-red,ctest,chat,action,timer,reward,lifecycle,regression-status}.log
+  and /tmp/timeline-chat-trigger.5VY0rU/home/workflow-editor{,-narrow}.png.
+  Fixed three-stage flow, not free-form node wiring or general branching.
+  Only current Linux OBS theme visually inspected; other themes/platforms
+  and physical keyboard navigation not independently qualified.
+  No install or push.
+
+- Conditional alternate actions (2026-12-03): optional false branch for
+  visibility, saved sequence or integer update; missing/invalid variable
+  is indeterminate, neither branch runs. Version 8 rule with validated
+  baseVersion and strict alternate action schema; old builds reject it.
+  Existing gate-only sequences retain start-time condition semantics.
+  Branch choice is made at dispatch; queued selected sequences recheck
+  the original result at start and refuse rather than reroute. Enabled
+  branches' targets/files checked at save; reject rule documents above
+  the existing 64 KiB load bound. Editor adds contextual If false controls.
+  RED editor/branch effects missing; intermediate probe identified Qt
+  JSON reference assignment losing baseVersion; fixed scalar extraction.
+  GREEN 13/13 actual OBS checks over two launches: missing/false/true,
+  alternate visibility/counter/sequence, queued condition-change refusal
+  (admission and refusal also observed in logs), persisted branch.
+  Regressions 70/70 chat/hotkey, 48/48 native API, 10/10 timer, 10/10
+  reward, 16/16 lifecycle, 14/14 workflow editor, 149/149 Qt/libobs,
+  rhythm-trigger and 15/15 variable checks. Evidence
+  /tmp/timeline-branch-{red,debug,green2,final,ctest,chat,action,timer,reward,lifecycle,editor,regression-status}.log
+  and /tmp/timeline-chat-trigger.hMSFID/home/automation-branches.png.
+  Fixed topology, single comparison and two action branches, not arbitrary
+  graph wiring; branch producer integration exercised via chat fixtures,
+  not independently for all producer types. No installation or push.
+
+- Compound automation conditions (2026-12-03): one to four comparisons,
+  flat All/Any groups, strict leaf validation, all operands must be
+  available even if another term determines the Boolean result.
+  Reuse existing tri-state branch and queued-sequence recheck semantics.
+  Version 9 with validated baseVersion; existing single and v8 rules
+  remain compatible. Contextual condition editor controls and rule labels.
+  RED 4 new Boolean result checks failed on old implementation; GREEN
+  25/25 variable tests, 21/21 branch/compound OBS checks over two launches,
+  including AND false/true, OR true, missing group refusal, restart
+  persistence and rendered second comparison. Screenshot inspected.
+  All existing integration scripts and CTest passed (149 Qt/libobs,
+  rhythm, variables). Evidence /tmp/timeline-compound-{red,unit,final,ctest}.log,
+  /tmp/timeline-compound-*.exit and /tmp/timeline-chat-trigger.v60Nnn.
+  Flat groups only; no nested/mixed Boolean trees. Compound-specific
+  queued sequence behavior shares verified recheck path but not separately
+  exercised with a changing second term. No install or push.
+
+- Ordered immediate action chains (2026-12-03): confirmed prior compound
+  checkpoint 78df0d9 and database entry; added optional three follow-ups
+  per primary/false branch (four total steps per chain). Exact visibility
+  and integer Set/Add, ordered variable-store simulation and all-target
+  preflight before writes; same-scope generation checks before each actual
+  write, stop on refusal, no rollback or asynchronous sequence mixing.
+  Native on-face Then editor, v10 wrapper retaining previousVersion;
+  prior versions remain compatible. RED old editor/chain effects absent.
+  GREEN 11/11 actual OBS checks over two launches: four ordered actions,
+  counter order, alternate branch, overflow preflight, persisted chain,
+  removed tail target refusing the first mutation. Evidence
+  /tmp/timeline-chain-{red,green,final,ctest}.log and
+  /tmp/timeline-chain-*.exit, /tmp/timeline-chat-trigger.bxntPB.
+  All existing native suites passed (70 chat/hotkey, 48 actions, 10 timer,
+  10 reward, 16 lifecycle, 14 editor, 21 branch), 149 Qt/libobs, rhythm,
+  25 variable checks. Current editor uses bounded ordered groups rather
+  than arbitrary graphs; sequence completion chaining, runtime partial
+  failure injection and rollback remain unqualified/not supported.
+  No production install or push.
+
+- Sequence completion continuations (2026-12-03): primary or alternate
+  saved timeline action may have up to three immediate visibility/counter
+  follow-ups. Version 11 wraps existing rule shape, v10 immediate chains
+  unchanged. Queue owns deferred natural-end callback, keeps its active
+  slot through continuation, generation fences cancellation, preflights
+  follow-ups at actual start and completion. Conditions hold at admission
+  to playback; no branch switch at completion. Scheduler end is not proof
+  all cues succeeded; skipped cues may still permit continuation.
+  RED old editor hid follow-ups and no execution. GREEN 19/19 actual OBS
+  checks over two launches: no early tail, natural completion, cancellation,
+  rerun, FIFO ordering, restart, removed target/replacement refusal and
+  start preflight. Intermediate regression caught mutable Qt JSON lookup
+  inserting an absent kind for legacy visibility-only chains; corrected
+  with non-mutating value lookup. Final corrected build: 19 tail, 11 chain,
+  21 branch, 70 chat/hotkey, 48 action, 10 timer, 10 reward, 16 lifecycle,
+  14 editor, 149 Qt/libobs, 25 variable checks and rhythm suite passed.
+  Evidence /tmp/timeline-tail-{red,final,compat-chain,compat-ctest}.log,
+  /tmp/timeline-tail-compat-*.log and *.exit, and isolated OBS evidence
+  roots printed by each native script. Tail integration via primary
+  visibility follow-up; alternate and variable-specific tails share
+  implementation but not independently probed. No arbitrary async chain,
+  cue-level completion guarantees, rollback, install or push.
+
+- Verified sequence cue completion (2026-12-03): unattended headless
+  playback tracks successful start/ending writes and completed ramp
+  endpoints, verifies exact visibility/filter control state and typed
+  numeric/text readback, latches failure, and excludes muted cues.
+  Superseded/incomplete ramps cannot certify full completion. Queue
+  continuations require natural end and all required cue outcomes; failure
+  suppresses continuation without blocking subsequent queued sequences.
+  Ordinary nested timeline executor unchanged. Existing v11 behavior
+  intentionally strengthened without schema migration. RED injected
+  removal of a late cue target after admission: prior module incorrectly
+  executed the valid follow-up. GREEN 27/27 tail checks across two OBS
+  launches, successful typed parameter/rotation ramp, explicit visibility
+  and filter ending, muted cue, late missing target suppresses tail,
+  stale-tail preflight, FIFO, cancellation and persistence. All native
+  regression scripts passed: 70 chat/hotkey, 48 native actions, 10 timer,
+  10 reward, 16 lifecycle, 14 editor, 21 branch, 11 immediate chains;
+  149 Qt/libobs, 25 variable checks and rhythm. Evidence
+  /tmp/timeline-cue-outcome-{red,green,final,ctest}.log,
+  /tmp/timeline-cue-outcome-*.exit and /tmp/timeline-chat-trigger.lwxsbK.
+  Readback verifies OBS control state, not rendered/audio effects or
+  future state. Text-specific continuation, superseded ramp failure,
+  detached filter during playback and readback mismatch injection not
+  independently probed. Added per-sample readback cost not benchmarked.
+  No rollback, production install or push.
+
+- Sequence failure recovery (2026-12-03): optional up to three immediate
+  visibility/counter actions on incomplete natural playback, independently
+  for primary and alternate sequence branches. Version 12 wraps prior
+  schema with outcomeVersion; earlier rule formats unchanged. Queue passes
+  verified outcome while retaining slot and generation fencing. Only
+  natural-end cue failure selects recovery; admission refusal, expiry,
+  cancellation and failed success continuation do not. Recovery preflight
+  at use, no rollback. RED missing recovery editor on previous module.
+  GREEN 30/30 native recovery-mode checks, including normal success,
+  cancellation suppression, late cue removal selecting recovery instead
+  of success, persistence and prior FIFO checks. Normal legacy tail
+  mode 27/27. All other suites passed (70 chat/hotkey, 48 native actions,
+  10 timer, 10 reward on isolated retry, 16 lifecycle, 14 editor, 21 branch,
+  11 chain, 149 Qt/libobs, 25 variable checks and rhythm).
+  Parallel reward test assertions all passed but restart exit 134 with
+  double free/corruption after module unload; isolated retry exit 0 on
+  both launches. Cause unassigned, not evidence of a fixed shutdown bug.
+  Evidence /tmp/timeline-recovery-{red,green,final,ctest,reward-trigger,reward-retry}.log
+  and /tmp/timeline-recovery-*.exit. Alternate-branch and counter-specific
+  recovery share implementation, not independently probed; no general
+  async chaining, arbitrary failure routing or rollback. No install/push.
+
+- Isolated automation qualification (2026-12-03): recovered actual
+  mixed-plugin crash PID 2222351 from systemd coredump; SIGABRT stack
+  libc free -> vertical-canvas.so+0xa6a56 -> obs_module_unload
+  vertical-canvas.so+0x3ff2f -> obs_shutdown. This locates the detected
+  corruption, not necessarily the original corrupting write. All reward
+  assertions passed before that abort. Fresh HOME alone did not isolate
+  system-wide modules; OBS_PLUGINS_PATH experiment added duplicate
+  built-ins without excluding the third-party modules. Reused existing
+  macro-layout bwrap pattern with small copies of allowlisted system
+  built-ins and verified actual loaded-module inventory for every launch.
+  New helper defaults to isolated Linux runtime, fails closed without
+  bwrap or required built-ins; explicit mixed-plugin opt-out. No installed
+  module modified. First allowlist omitted rtmp-services and OBS timed
+  out at startup; corrected before final qualification.
+  GREEN all 10 automation/action-registry run modes, 247 behavioral
+  assertions across 19 OBS launches, all exits 0 and each reports
+  Number of memory leaks: 0 (OBS allocation counter, not sanitizer proof).
+  Six inventory-guard checks passed, actual prior contaminated logs
+  rejected. Logs /tmp/timeline-isolation-final-*.log and .exit files,
+  clean reward root /tmp/timeline-chat-trigger.UksOhM. Captured crash
+  root /tmp/timeline-chat-trigger.8fGzU3 and coredump PID 2222351.
+  Production mixed-plugin corruption root cause remains unresolved.
+  Preexisting frontend callback-removal warnings remain even in clean
+  launches. No production runtime changes, installation or push.
+
+- Frontend exit lifecycle (2026-12-03): local OBS upstream inspection
+  (obs-ui-augment/build/upstream-inspect/OBSBasic.cpp:2042) confirms EXIT
+  precedes frontend API retirement. ChatTriggers, RhythmTriggers,
+  TimelineDock, module macro callback and automation native probes now
+  distinguish host exit from ordinary early destruction. Removed rhythm
+  owner destruction during callback dispatch; synchronous dock stop,
+  nested cancellation, recording commit and final save at EXIT; fence
+  queued playback hotkeys/collection save and invalidate transport.
+  RED actual isolated reward warning guard failed with eight late
+  callback-removal errors. Intermediate build reduced errors to one.
+  Diagnostic interposer forwarded every call and captured remaining
+  caller in OBS executable +0x25a548/+0x25a8a5 during widget destruction,
+  not Timeline/probe. Guard allows at most one late event warning and no
+  late save warning; warning remains visible. Guard tests 9/9, native
+  247/247 across 19 isolated OBS launches; strict CTest 3/3 including
+  Qt/libobs 149/149, 25 variable checks and rhythm.
+  Evidence /tmp/timeline-shutdown-{red,green,trace,ctest}.log,
+  /tmp/timeline-shutdown-final-*.log and .exit, trace root
+  /tmp/timeline-chat-trigger.EQW83b, final reward
+  /tmp/timeline-chat-trigger.IJRBjo. No claim of original vertical-canvas
+  heap corruption fix, no sanitizer qualification, active-playback
+  shutdown not separately stress-tested. No production install/push.
+
+- PR #11 P1 rhythm configuration preservation (2026-12-03): actual OBS
+  RED malformed payload overwritten on ordinary collection save. Keep
+  rejected bytes verbatim, disable all rejected rules, validate entire
+  version-1 object before activating, warn in editor and label Save as
+  explicit replacement. Cancel preserves payload. Eight isolated OBS
+  launches covered malformed, oversized, future version, invalid entry,
+  Cancel, explicit replacement and valid round trip (all passed).
+  Evidence /tmp/timeline-rhythm-persistence-{red,green}.log.
+
+- PR #11 follow-up: reviewer alleged missing-key null pointer crash.
+  Local libobs/Qt probe returned an empty non-null string for missing
+  and wrong-type keys; explicit QByteArray(nullptr) also safely produced
+  a null/empty array. No reproduced crash; restored single-read explicit
+  guard defensively and added missing-key collection regression.
+  Nine isolated OBS launches passed all eight persistence cases;
+  strict CTest 3/3. Latest prior GitHub CI formatting passed, macOS
+  exposed four more QJsonArray iterator warnings in aitum-action.h;
+  changed those four to by-value QJsonValue. OBS33 Linux runtime
+  timeout still outstanding. Evidence /tmp/timeline-pr11-followup-*.log.

@@ -62,3 +62,11 @@ scene collections. It verified 20 checks across two launches.
 
 These are actual captures of an earlier verified UI checkpoint, not fresh
 captures of the recovery patch or evidence of cross-platform runtime support.
+
+## November 28–29 native controls
+
+The `native/aligned-grid-*.png` crops are from isolated OBS32 probes at
+`00c0547` (Rosé Pine Love and Dawn Pine). The `native/record-*.png` toolbar
+crops are from the native Record visibility/restart probe at `380d9ed`.
+Only the surrounding empty dock area was cropped; UI pixels are not
+reconstructed. Fixtures use synthetic targets and no personal scenes.

@@ -1186,7 +1186,7 @@ static std::optional<MacroButton> editParameter(QWidget *parent, const MacroButt
 	QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 	QList<MacroParameter::Target> targets;
 	QList<MacroParameter::Spec> specs;
-	targetCombo->addItem(QObject::tr("Choose a source or filter"), -1);
+	targetCombo->addItem(QObject::tr("Choose a source, filter or transform"), -1);
 	MacroControlKind preferred = chooseControl ? static_cast<MacroControlKind>(kindCombo->currentData().toInt())
 						   : initial.kind;
 	auto selectedBinding = [&] {
@@ -1422,7 +1422,7 @@ static std::optional<MacroButton> editParameter(QWidget *parent, const MacroButt
 		if (force || !(targets == fresh)) {
 			const QSignalBlocker block(targetCombo);
 			targetCombo->clear();
-			targetCombo->addItem(QObject::tr("Choose a source or filter"), -1);
+			targetCombo->addItem(QObject::tr("Choose a source, filter or transform"), -1);
 			targets = fresh;
 			int selected = 0;
 			for (int i = 0; i < targets.size(); ++i) {

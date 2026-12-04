@@ -7,6 +7,7 @@
 
 QJsonObject g_websocket_last_request;
 QJsonArray g_websocket_events;
+QJsonArray g_websocket_aitum_outputs;
 int g_websocket_request_count = 0;
 bool g_websocket_available = true;
 bool g_websocket_dsk_success = true;
@@ -23,8 +24,13 @@ struct obs_websocket_request_response *obs_websocket_call_request(const char *re
 	g_websocket_last_request["internalRequest"] = QString::fromUtf8(request_type);
 	auto *response = static_cast<obs_websocket_request_response *>(bzalloc(sizeof(obs_websocket_request_response)));
 	response->status_code = g_websocket_status;
-	const QJsonObject body{
-		{"responseData", QJsonObject{{"success", g_websocket_dsk_success}, {"error", "Missing DSK scene"}}}};
+	QJsonObject payload{{"success", g_websocket_dsk_success}, {"error", "Missing DSK scene"}};
+	if (g_websocket_last_request["vendorName"] == "aitum-stream-suite") {
+		payload = QJsonObject{{"success", true}};
+		if (g_websocket_last_request["requestType"] == "get_outputs")
+			payload["outputs"] = g_websocket_aitum_outputs;
+	}
+	const QJsonObject body{{"responseData", payload}};
 	const QByteArray serialized = QJsonDocument(body).toJson(QJsonDocument::Compact);
 	response->response_data = bstrdup(serialized.constData());
 	return response;

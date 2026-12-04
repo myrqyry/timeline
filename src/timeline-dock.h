@@ -16,6 +16,7 @@
 #include <QPixmap>
 #include "timeline-model.h"
 #include "timeline-scheduler.h"
+#include "musical-transport-v1.h"
 #include "obs-executor.h"
 #include "macro-automation-recorder.h"
 #include <QElapsedTimer>
@@ -45,8 +46,11 @@ public:
 	// Public accessor so the MacroStripDock can share this executor and fire actions
 	// through the same backend without duplicating OBS API usage.
 	ObsExecutor *obsExecutor() const { return executor; }
+	// GUI-thread only; module publishes a copy for optional consumers.
+	mqr_musical_transport_v1 musicalTransportSnapshot() const;
 	// Receives only successful Macro Strip user writes on the GUI thread.
 	void recordParameterChange(const MacroParameterBinding &binding, double value);
+	bool runRhythmTrigger(const QString &action);
 
 	static void saveCallback(obs_data_t *save_data, bool saving, void *private_data);
 
@@ -265,6 +269,7 @@ private:
 	double manualSnapIntervalMs = 500.0;
 	bool loadingTimeline = false;
 	bool configLoadFailed = false;
+	bool frontendExited = false;
 
 	// Hotkeys
 	obs_hotkey_id hotkeyIdPlayPause = OBS_INVALID_HOTKEY_ID;
