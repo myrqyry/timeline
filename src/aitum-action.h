@@ -108,7 +108,7 @@ inline std::optional<QJsonObject> request(const QString &operation, const QJsonO
 inline std::optional<QJsonObject> unique(const QJsonArray &items, const QString &key, const QString &value)
 {
 	std::optional<QJsonObject> match;
-	for (const auto &v : items) {
+	for (const QJsonValue v : items) {
 		auto o = v.toObject();
 		if (o.value(key).toString() != value)
 			continue;
@@ -127,7 +127,7 @@ inline QList<Choice> choices()
 	};
 	if (auto outputs = request("get_outputs")) {
 		auto array = outputs->value("outputs").toArray();
-		for (const auto &v : array) {
+		for (const QJsonValue v : array) {
 			auto o = v.toObject();
 			auto name = o["name"].toString(), type = o["type"].toString();
 			if (!unique(array, "name", name))
@@ -145,7 +145,7 @@ inline QList<Choice> choices()
 	}
 	if (auto modes = request("get_dock_modes")) {
 		auto a = modes->value("modes").toArray();
-		for (const auto &v : a) {
+		for (const QJsonValue v : a) {
 			auto name = v.toObject()["name"].toString();
 			if (unique(a, "name", name))
 				add("Workspace: " + name, {"switch_dock_mode", name, {}, {}, {}});
@@ -154,7 +154,7 @@ inline QList<Choice> choices()
 	if (auto canvases = request("get_canvas")) {
 		int visited = 0;
 		auto a = canvases->value("canvas").toArray();
-		for (const auto &v : a) {
+		for (const QJsonValue v : a) {
 			auto c = v.toObject();
 			auto id = c["uuid"].toString();
 			if (c["type"] != "extra" || !validText(id) || !unique(a, "uuid", id))
