@@ -511,3 +511,14 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   launches covered malformed, oversized, future version, invalid entry,
   Cancel, explicit replacement and valid round trip (all passed).
   Evidence /tmp/timeline-rhythm-persistence-{red,green}.log.
+
+- PR #11 follow-up: reviewer alleged missing-key null pointer crash.
+  Local libobs/Qt probe returned an empty non-null string for missing
+  and wrong-type keys; explicit QByteArray(nullptr) also safely produced
+  a null/empty array. No reproduced crash; restored single-read explicit
+  guard defensively and added missing-key collection regression.
+  Nine isolated OBS launches passed all eight persistence cases;
+  strict CTest 3/3. Latest prior GitHub CI formatting passed, macOS
+  exposed four more QJsonArray iterator warnings in aitum-action.h;
+  changed those four to by-value QJsonValue. OBS33 Linux runtime
+  timeout still outstanding. Evidence /tmp/timeline-pr11-followup-*.log.

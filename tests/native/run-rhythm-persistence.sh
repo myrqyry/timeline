@@ -14,7 +14,7 @@ cp -a "$repo/data/." "$cfg/plugins/timeline/data/"
 cp "$root/probe.so" "$cfg/plugins/chat-trigger-probe/bin/64bit/chat-trigger-probe.so"
 printf '[General]\nFirstRun=true\n' >"$cfg/user.ini"
 scene="$cfg/basic/scenes/Untitled.json"
-for phase in seed malformed oversized future invalid-rule cancel replace valid; do
+for phase in seed malformed oversized future invalid-rule cancel replace valid missing; do
   args=(RHYTHM_PERSISTENCE_PROBE=1)
   case "$phase" in
     cancel) args+=(RHYTHM_EDIT=1);;
@@ -33,9 +33,13 @@ raw={
  'invalid-rule':'{"version":1,"enabled":true,"rules":{"3:-1":"start","3:0":123}}',
  'cancel':'{ broken cancel',
  'replace':'{ broken replace',
+ 'missing':'',
  'valid':'{"version":1,"enabled":true,"rules":{"3:-1":"start"}}'
 }[phase]
-d.setdefault('modules',{})['timeline_rhythm_triggers_v1']=raw
+if phase=='missing':
+    d.setdefault('modules',{}).pop('timeline_rhythm_triggers_v1',None)
+else:
+    d.setdefault('modules',{})['timeline_rhythm_triggers_v1']=raw
 p.write_text(json.dumps(d))
 pathlib.Path(expected).write_text(raw)
 PY2
@@ -54,7 +58,7 @@ import json,pathlib,sys
 scene,phase,expected=sys.argv[1:]
 raw=json.loads(pathlib.Path(scene).read_text())['modules']['timeline_rhythm_triggers_v1']
 before=pathlib.Path(expected).read_text()
-if phase=='replace':
+if phase in ('replace','missing'):
     ok=json.loads(raw)=={"version":1,"enabled":False,"rules":{}}
 elif phase=='valid':
     ok=json.loads(raw)==json.loads(before)

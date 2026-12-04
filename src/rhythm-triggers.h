@@ -227,7 +227,8 @@ private:
 		self.gate_.reset();
 		self.enabled_ = false;
 		self.rules_ = {};
-		self.rejected_ = QByteArray(obs_data_get_string(data, self.key_));
+		const char *raw = obs_data_get_string(data, self.key_);
+		self.rejected_ = raw ? QByteArray(raw) : QByteArray{};
 		if (self.rejected_.isEmpty())
 			return;
 		if (self.rejected_.size() > 65536)
