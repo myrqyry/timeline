@@ -235,3 +235,9 @@ with matching SDKs; see [PACKAGING.md](../PACKAGING.md).
 
 See [PACKAGING.md](../PACKAGING.md) for build/install commands and
 [ARCHITECTURE.md](ARCHITECTURE.md) for behavior, storage, and ownership.
+
+The shared qualification candidate pins `47121f8` and consumes a verified
+engine artifact. The shared Qt XML function gate keeps the 105-function
+minimum; the actual Qt suite, vendor header digest, SDK and native package
+layout remain unchanged. Windows/macOS still qualify compilation and
+packaging rather than native UI runtime.

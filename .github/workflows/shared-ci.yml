@@ -8,11 +8,14 @@ permissions:
   contents: read
 jobs:
   build:
-    uses: myrqyry/obs-plugin-ci/.github/workflows/build.yml@e9eb704437e606721ee92d7d064c4b8168fd8f53
+    uses: myrqyry/obs-plugin-ci/.github/workflows/build.yml@47121f8857ca9eab8db5e9476fc0821f98cfeb73
     with:
       module: timeline
       profile: full
       driver: caller
+      engine-revision: 47121f8857ca9eab8db5e9476fc0821f98cfeb73
+      retry-safe-engine-artifacts: true
+      retry-safe-artifacts: true
       minimum-tests: 105
       source-package: false
       upload-artifacts: true

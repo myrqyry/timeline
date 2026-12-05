@@ -19,14 +19,7 @@ ci_test(){
   # CTest wraps the entire Qt suite as one entry; require its actual cases.
   QT_QPA_PLATFORM=xcb TIMELINE_REQUIRE_OBS_RUNTIME=1 xvfb-run -a "$CI_BUILD/tests/run_tests" \
       -o "$CI_WORK/qt.xml,xml" -o -,txt
-  python3 - "$CI_WORK/qt.xml" "$MINIMUM_TESTS" <<'XML'
-import sys, xml.etree.ElementTree as E
-cases=E.parse(sys.argv[1]).findall(".//TestFunction")
-assert len(cases)>=int(sys.argv[2]),len(cases)
-assert all(c.findall("Incident") and all(i.get("type")=="pass" for i in c.findall("Incident")) for c in cases)
-assert not any(c.findall(".//Message[@type='skip']") for c in cases)
-print(f"Verified {len(cases)} Qt test functions")
-XML
+  python3 "${OBS_CI_SCRIPTS:?}/qt_report.py" "$CI_WORK/qt.xml" "$MINIMUM_TESTS"
 }
 ci_stage(){
   # Existing local builds can have absolute user-install destinations;
