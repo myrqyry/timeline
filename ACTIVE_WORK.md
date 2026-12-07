@@ -626,3 +626,22 @@ removal and scheduler isolation. Timeline CTest 5/5. No installation or
 push; existing unrelated native test cleanup edits excluded. Media
 clock is not hardware sample-accurate; file-to-cue identity is manual.
 Next: semantic macro/transition routing and live Sound-derived events.
+
+## 2026-12-06 — Installed local media clock provider
+
+Qualified committed runtime 2a1b8aa in the existing configured build:
+5/5 CTest groups (42.56 s), 50/50 real local WAV clock/HyperShader
+checks using committed a811581 fixture. Previous installed producer
+lacked timeline_music_intent_v1; current build exports it. Updated
+both existing Timeline module layouts only, backed up prior bytes,
+verified local loader dependencies and repeated installed-pair tests:
+50/50 transport (play, pause, seek, speed/file identity, fallback,
+scheduler isolation) and 14/14 Crowd Glow audience checks.
+Installed SHA-256
+66a2c5c1351f8a679b29fa563f8e623c5b4e685e26eb1f8acecd94222e414cde.
+Receipts and rollback: Windows AI-Storage wake-probe.Gay4nj/
+timeline-clock-deploy-20261206. Test profiles archived and retired,
+temporary module/fixture copies removed. No live profile or settings
+changes. No new HyperShader binary, hardware sample-accuracy claim,
+automatic cue identity binding, branch merge or push. Concurrent
+native test cleanup and further shader modulation work excluded.
