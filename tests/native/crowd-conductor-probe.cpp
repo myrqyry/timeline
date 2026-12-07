@@ -17,6 +17,8 @@
 #include <QSpinBox>
 #include <QPushButton>
 #include <QDateTime>
+#include <QTcpSocket>
+#include <QHostAddress>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -147,11 +149,45 @@ void probe()
 		check("disarmed_unavailable", reader && !synapse::read_audience_v1(frame) && !frame.timestamp_ns);
 		check("wrong_size_refused", reader && !reader(&frame, sizeof(frame) - 1));
 
+		const auto port = qEnvironmentVariableIntValue("CROWD_SSE_PORT");
+		QTcpSocket good, other, unscoped;
+		QByteArray goodWire, otherWire, unscopedWire;
+		if (port) {
+			auto open = [&](QTcpSocket &socket, const QByteArray &scope) {
+				socket.connectToHost(QHostAddress::LocalHost, quint16(port));
+				for (int i = 0; i < 30 && socket.state() != QAbstractSocket::ConnectedState; ++i)
+					QTest::qWait(30);
+				socket.write("GET /events?token=" + QByteArray(64, 'a') + scope +
+					     " HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost:5219\r\n\r\n");
+			};
+			open(good, "&channel=twitch%3Aroom");
+			open(other, "&channel=kick%3Aroom");
+			open(unscoped, "");
+			QTest::qWait(300);
+			goodWire = good.readAll();
+			otherWire = other.readAll();
+			unscopedWire = unscoped.readAll();
+			check("bridge_connected", goodWire.contains("text/event-stream") &&
+							  otherWire.contains("text/event-stream") &&
+							  unscopedWire.contains("text/event-stream"));
+			check("bridge_disarmed_no_signal", !goodWire.contains("synapse-audience"));
+		}
 		check("arm", arm(menu));
 		QTest::qWait(250);
 		check("armed_idle_snapshot",
 		      synapse::read_audience_v1(frame) && frame.level == 0 && frame.participants == 0);
 		const auto session = frame.session;
+		using ScopedReader = bool (*)(const char *, uint32_t, synapse::AudienceEnvelopeV1 *, uint32_t);
+		auto scoped = module ? reinterpret_cast<ScopedReader>(
+					       os_dlsym(obs_get_module_lib(module), "timeline_audience_scope_v1"))
+				     : nullptr;
+		synapse::AudienceEnvelopeV1 scopedFrame{};
+		check("scoped_match", scoped && scoped("twitch:room", 11, &scopedFrame, sizeof(scopedFrame)) &&
+					      scopedFrame.session == session);
+		check("scoped_other_denied", scoped && !scoped("kick:room", 9, &scopedFrame, sizeof(scopedFrame)) &&
+						     !scopedFrame.timestamp_ns);
+		check("scoped_unqualified_denied", scoped && !scoped("", 0, &scopedFrame, sizeof(scopedFrame)));
+
 		emitChat("1", "viewer-a");
 		emitChat("2", "viewer-a");
 		emitChat("3", "viewer-b", "replay");
@@ -164,6 +200,24 @@ void probe()
 		const auto high = setting(a, "width"), linked = setting(b, "width");
 		check("live_shared_envelope", synapse::read_audience_v1(frame) && frame.level > .9f &&
 						      frame.participants == 2 && frame.session == session);
+		if (port) {
+			goodWire += good.readAll();
+			otherWire += other.readAll();
+			unscopedWire += unscoped.readAll();
+			bool live = false;
+			for (const auto &line : goodWire.split('\n')) {
+				if (!line.startsWith("data: "))
+					continue;
+				const auto v = QJsonDocument::fromJson(line.mid(6)).object();
+				if (v["scope"] == "twitch:room" && v["version"] == 1 && v["participants"] == 2 &&
+				    v["level"].toDouble() > .9 &&
+				    std::abs(QDateTime::currentMSecsSinceEpoch() - v["timestamp"].toInteger()) < 750)
+					live = true;
+			}
+			check("bridge_real_audience", live && goodWire.contains("event: synapse-audience-v1"));
+			check("bridge_other_room_isolated",
+			      !otherWire.contains("synapse-audience") && !unscopedWire.contains("synapse-audience"));
+		}
 		const auto old = frame;
 		synapse::AudienceEnvelopeV1 workerFrame{};
 		bool workerOk = false;
@@ -190,6 +244,11 @@ void probe()
 		QTest::qWait(500);
 		check("manual_takeover", !menu->text().contains("(armed)") && setting(a, "width") == manual);
 		check("manual_invalidates_snapshot", !synapse::read_audience_v1(frame) && !frame.timestamp_ns);
+		if (port) {
+			good.readAll();
+			QTest::qWait(850);
+			check("bridge_disarm_stops_heartbeat", !good.readAll().contains("synapse-audience"));
+		}
 		check("rearm", arm(menu));
 		check("new_session", synapse::read_audience_v1(frame) && frame.session != session && frame.level == 0);
 

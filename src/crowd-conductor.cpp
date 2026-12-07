@@ -1,5 +1,5 @@
 #include "crowd-conductor.h"
-#include "shared-synapse/audience_envelope_v1.hpp"
+#include "shared-synapse/audience_scope_v1.hpp"
 #include <obs-module.h>
 #include <mutex>
 #include <QAction>
@@ -23,13 +23,15 @@
 namespace {
 std::mutex audienceMutex;
 synapse::AudienceEnvelopeV1 audienceSnapshot{};
+QByteArray audienceScope;
 uint64_t audienceSession = 0; // GUI thread only.
 void invalidateAudience()
 {
 	std::lock_guard<std::mutex> lock(audienceMutex);
 	audienceSnapshot = {};
+	audienceScope.clear();
 }
-void publishAudience(double level, int participants)
+void publishAudience(double level, int participants, const QString &scope)
 {
 	synapse::AudienceEnvelopeV1 frame{};
 	frame.timestamp_ns = os_gettime_ns();
@@ -38,6 +40,7 @@ void publishAudience(double level, int participants)
 	frame.participants = uint32_t(participants);
 	std::lock_guard<std::mutex> lock(audienceMutex);
 	audienceSnapshot = frame;
+	audienceScope = scope.toUtf8();
 }
 bool guiThread()
 {
@@ -107,6 +110,21 @@ MODULE_EXPORT bool timeline_audience_envelope_v1(synapse::AudienceEnvelopeV1 *ou
 	*out = {};
 	std::unique_lock<std::mutex> lock(audienceMutex, std::try_to_lock);
 	if (!lock || !synapse::valid_audience_v1(audienceSnapshot, os_gettime_ns()))
+		return false;
+	*out = audienceSnapshot;
+	return true;
+}
+MODULE_EXPORT bool timeline_audience_scope_v1(const char *scope, uint32_t length, synapse::AudienceEnvelopeV1 *out,
+					      uint32_t size)
+{
+	if (!out || size != sizeof(*out))
+		return false;
+	*out = {};
+	if (!scope || length < 6 || length > 107)
+		return false;
+	std::unique_lock<std::mutex> lock(audienceMutex, std::try_to_lock);
+	if (!lock || audienceScope.size() != length || memcmp(audienceScope.constData(), scope, length) != 0 ||
+	    !synapse::valid_audience_v1(audienceSnapshot, os_gettime_ns()))
 		return false;
 	*out = audienceSnapshot;
 	return true;
@@ -267,7 +285,7 @@ void CrowdConductor::open()
 	status_ = "Armed";
 	if (++audienceSession == 0)
 		++audienceSession;
-	publishAudience(0, 0);
+	publishAudience(0, 0, platform_ + ":" + channel_);
 	menu_->setText("Timeline Crowd Conductor (armed)");
 	timer_.start();
 }
@@ -313,7 +331,7 @@ void CrowdConductor::tick()
 	const int participants = activity_->count(clock_.elapsed());
 	const double target = CrowdActivity::level(participants, full_);
 	if (!started_ && target == 0) {
-		publishAudience(0, participants);
+		publishAudience(0, participants, platform_ + ":" + channel_);
 		return;
 	}
 	started_ = true;
@@ -332,7 +350,7 @@ void CrowdConductor::tick()
 		return;
 	}
 	if (std::all_of(values->begin(), values->end(), sameValue)) {
-		publishAudience(envelope_, participants);
+		publishAudience(envelope_, participants, platform_ + ":" + channel_);
 		return;
 	}
 	applying_ = true;
@@ -360,7 +378,7 @@ void CrowdConductor::tick()
 		}
 		last_.append({entry.binding, *actual});
 	}
-	publishAudience(envelope_, participants);
+	publishAudience(envelope_, participants, platform_ + ":" + channel_);
 }
 void CrowdConductor::frontend(obs_frontend_event event, void *ptr)
 {

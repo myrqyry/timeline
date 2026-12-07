@@ -9,7 +9,22 @@ cfg="$home/.config/obs-studio"
 mkdir -p "$cfg/plugins/timeline/bin/64bit" "$cfg/plugins/crowd-conductor-probe/bin/64bit" "$cfg/plugin_config/timeline"
 ln -s "$module" "$cfg/plugins/timeline/bin/64bit/timeline.so"
 ln -s "$repo/data" "$cfg/plugins/timeline/data"
-g++ -std=c++17 -fPIC -shared "$repo/tests/native/crowd-conductor-probe.cpp" -o "$cfg/plugins/crowd-conductor-probe/bin/64bit/crowd-conductor-probe.so" $(pkg-config --cflags --libs Qt6Widgets Qt6Test) -I/usr/include/obs -lobs -lobs-frontend-api
+g++ -std=c++17 -fPIC -shared "$repo/tests/native/crowd-conductor-probe.cpp" -o "$cfg/plugins/crowd-conductor-probe/bin/64bit/crowd-conductor-probe.so" $(pkg-config --cflags --libs Qt6Widgets Qt6Test Qt6Network) -I/usr/include/obs -lobs -lobs-frontend-api
+expected=23
+if [[ $# -ge 2 ]]; then
+    chatterino="$(realpath "$2")"
+    c7="$cfg/plugins/chatterino7-obs"
+    mkdir -p "$c7/bin/64bit" "$c7/data" "$cfg/plugin_config/chatterino7-obs/Settings"
+    ln -s "$chatterino" "$c7/bin/64bit/chatterino7-obs.so"
+    touch "$cfg/plugin_config/chatterino7-obs/enable-experimental"
+    export CROWD_SSE_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
+    python3 - "$cfg/plugin_config/chatterino7-obs/Settings/chat-event-bridge.json" "$CROWD_SSE_PORT" <<'PYBRIDGE'
+import json,sys
+with open(sys.argv[1],"w") as f:
+    json.dump(dict(version=1,channels=["twitch:room","kick:room"],signals=True,stream=True,discovery=False,catalog=False,actions=False,send=False,port=int(sys.argv[2]),token="a"*64),f)
+PYBRIDGE
+    expected=28
+fi
 printf '[General]\nFirstRun=true\n' >"$cfg/user.ini"
 python3 - "$cfg/plugin_config/timeline/macro_buttons.json" <<'PYJSON'
 import json, sys
@@ -30,4 +45,4 @@ set -e
 grep CROWDMACRO "$root/obs.log" || true
 [[ "$rc" == 0 ]]
 grep -q 'CROWDMACRO failures=0' "$root/obs.log"
-[[ $(grep -c 'CROWDMACRO .*=[1]$' "$root/obs.log") == 20 ]]
+[[ $(grep -c 'CROWDMACRO .*=[1]$' "$root/obs.log") == "$expected" ]]
