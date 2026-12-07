@@ -15,6 +15,7 @@
 #include <cmath>
 #include <array>
 #include <util/platform.h>
+#include <util/dstr.h>
 
 OBS_DECLARE_MODULE()
 
@@ -90,6 +91,39 @@ double stereoSideFraction(obs_source_t *source)
 	calldata_free(&call);
 	return result;
 }
+static std::array<int, 4> pixel(obs_source_t *source)
+{
+	std::array<int, 4> result{-1, -1, -1, -1};
+	obs_enter_graphics();
+	auto *target = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+	auto *stage = gs_stagesurface_create(128, 128, GS_RGBA);
+	if (target && stage && gs_texrender_begin(target, 128, 128)) {
+		struct vec4 clear {};
+		gs_clear(GS_CLEAR_COLOR, &clear, 0, 0);
+		gs_projection_push();
+		gs_matrix_push();
+		gs_matrix_identity();
+		gs_ortho(0, 128, 0, 128, -100, 100);
+		obs_source_video_render(source);
+		gs_matrix_pop();
+		gs_projection_pop();
+		gs_texrender_end(target);
+		gs_stage_texture(stage, gs_texrender_get_texture(target));
+		uint8_t *data = nullptr;
+		uint32_t pitch = 0;
+		if (gs_stagesurface_map(stage, &data, &pitch)) {
+			auto *p = data + 64 * pitch + 64 * 4;
+			result = {p[0], p[1], p[2], p[3]};
+			gs_stagesurface_unmap(stage);
+		}
+	}
+	if (stage)
+		gs_stagesurface_destroy(stage);
+	if (target)
+		gs_texrender_destroy(target);
+	obs_leave_graphics();
+	return result;
+}
 void probe()
 {
 	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
@@ -128,6 +162,24 @@ void probe()
 		obs_scene_add(scene, audio);
 	if (video)
 		obs_scene_add(scene, video);
+	obs_source_t *browser = nullptr, *decoy = nullptr;
+	const auto fixture = qgetenv("MORPH_BROWSER_FIXTURE");
+	if (!fixture.isEmpty()) {
+		auto *settings = obs_data_create();
+		obs_data_set_bool(settings, "is_local_file", true);
+		obs_data_set_string(settings, "local_file", fixture.constData());
+		obs_data_set_int(settings, "width", 128);
+		obs_data_set_int(settings, "height", 128);
+		obs_data_set_bool(settings, "shutdown", false);
+		browser = create("browser_source", "Morph browser", "ffffffff-ffff-ffff-ffff-ffffffffffff", settings);
+		decoy = create("browser_source", "Unselected browser", "99999999-9999-9999-9999-999999999999",
+			       settings);
+		obs_data_release(settings);
+		if (browser)
+			obs_scene_add(scene, browser);
+		if (decoy)
+			obs_scene_add(scene, decoy);
+	}
 	obs_frontend_set_current_scene(obs_scene_get_source(scene));
 	if (dock) {
 		dock->show();
@@ -169,6 +221,12 @@ void probe()
 	for (int i = 0; !shaderRendering(shader) && i < 40; ++i)
 		QTest::qWait(100);
 	check("shader_compiled_and_rendering", shaderRendering(shader));
+	if (!fixture.isEmpty()) {
+		for (int i = 0; browser && decoy && i < 100 && (pixel(browser)[3] < 200 || pixel(decoy)[3] < 200); ++i)
+			QTest::qWait(100);
+		check("morph_real_cef_ready", browser && decoy && pixel(browser)[3] > 220 && pixel(decoy)[3] > 220);
+	}
+
 	if (loaded && dial && dial->isEnabled()) {
 		dial->setFocus();
 		QTest::keyClick(dial, Qt::Key_Home);
@@ -194,7 +252,23 @@ void probe()
 						 near(setting(codec, "wet_mix"), 0));
 		auto *morph = main->findChild<QAction *>("timeline-production-morph");
 		check("morph_menu", morph != nullptr);
-		auto startMorph = [&](int percent, int duration) {
+		struct Progress {
+			uint32_t version, size;
+			uint64_t timestamp, session;
+			float progress, eased;
+			uint32_t state, duration;
+		};
+		using Reader = bool (*)(Progress *, uint32_t);
+		auto *timeline = obs_get_module("timeline");
+		auto reader = timeline ? reinterpret_cast<Reader>(
+						 os_dlsym(obs_get_module_lib(timeline), "timeline_morph_progress_v1"))
+				       : nullptr;
+		Progress frame{};
+		check("morph_progress_export", reader != nullptr);
+		check("morph_idle_unavailable", reader && !reader(&frame, sizeof(frame)) && !frame.timestamp);
+		check("morph_wrong_size_refused", reader && !reader(&frame, sizeof(frame) - 1));
+
+		auto startMorph = [&](int percent, int duration, int browserOpacity = -1) {
 			if (!morph)
 				return false;
 			bool accepted = false;
@@ -211,6 +285,19 @@ void probe()
 					position->setValue(percent);
 					time->setValue(duration);
 					curve->setCurrentIndex(curve->findData("linear"));
+					if (browserOpacity >= 0) {
+						auto *bs = dialog->findChild<QComboBox *>("morph-browser");
+						auto *op = dialog->findChild<QSpinBox *>("morph-browser-opacity");
+						if (!bs || !op ||
+						    bs->findData("ffffffff-ffff-ffff-ffff-ffffffffffff") < 0) {
+							dialog->reject();
+							return;
+						}
+						bs->setCurrentIndex(
+							bs->findData("ffffffff-ffff-ffff-ffff-ffffffffffff"));
+						op->setValue(browserOpacity);
+					}
+
 					accepted = buttons->button(QDialogButtonBox::Ok)->isEnabled();
 					if (accepted)
 						buttons->button(QDialogButtonBox::Ok)->click();
@@ -228,9 +315,20 @@ void probe()
 		obs_source_update(shader, patch);
 		obs_data_release(patch);
 		QTest::qWait(200);
-		check("morph_start", startMorph(0, 1600));
+		check("morph_start", startMorph(0, 1600, fixture.isEmpty() ? -1 : 40));
 		QTest::qWait(750);
 		const auto widthMid = setting(dsp, "width"), opacityMid = setting(shader, "compose_effect_opacity");
+		check("morph_shared_midpoint", reader && reader(&frame, sizeof(frame)) && frame.state == 1 &&
+						       frame.progress > .35f && frame.progress < .65f &&
+						       std::abs(frame.progress - frame.eased) < .001f);
+		const auto session = frame.session;
+		if (!fixture.isEmpty()) {
+			const auto rgba = pixel(browser), other = pixel(decoy);
+			blog(LOG_INFO, "MORPH_CEF midpoint rgba=%d,%d,%d,%d decoy alpha=%d", rgba[0], rgba[1], rgba[2],
+			     rgba[3], other[3]);
+			check("morph_cef_midpoint", rgba[3] > 125 && rgba[3] < 225 && other[3] > 220);
+		}
+
 		check("morph_continuous_actual_start", widthMid > .75 && widthMid < 1.4 && opacityMid > .26 &&
 							       opacityMid < .36 && setting(codec, "wet_mix") > 12 &&
 							       setting(codec, "wet_mix") < 28);
@@ -239,7 +337,17 @@ void probe()
 						 near(setting(shader, "compose_effect_opacity"), .2) &&
 						 near(setting(codec, "wet_mix"), 40));
 		check("morph_dsp_audio_response", stereoSideFraction(dsp) < .03);
-		check("morph_restart", startMorph(100, 1600));
+		check("morph_shared_complete", reader && reader(&frame, sizeof(frame)) && frame.state == 2 &&
+						       frame.progress == 1 && frame.eased == 1 &&
+						       frame.session == session);
+
+		if (!fixture.isEmpty()) {
+			const auto rgba = pixel(browser), other = pixel(decoy);
+			blog(LOG_INFO, "MORPH_CEF endpoint rgba=%d,%d,%d,%d decoy alpha=%d", rgba[0], rgba[1], rgba[2],
+			     rgba[3], other[3]);
+			check("morph_cef_endpoint_isolated", rgba[3] > 75 && rgba[3] < 130 && other[3] > 220);
+		}
+		check("morph_restart", startMorph(100, 1600, fixture.isEmpty() ? -1 : 100));
 		QTest::qWait(500);
 		patch = obs_data_create();
 		obs_data_set_double(patch, "compose_effect_opacity", .33);
@@ -247,10 +355,19 @@ void probe()
 		obs_data_release(patch);
 		QTest::qWait(200);
 		const auto stopped = setting(dsp, "width");
+		const auto browserStopped = browser ? pixel(browser)[3] : -1;
+		check("morph_shared_abort", reader && reader(&frame, sizeof(frame)) && frame.state == 3 &&
+						    frame.progress < 1 && frame.session != session);
 		QTest::qWait(900);
 		check("morph_manual_takeover", near(setting(dsp, "width"), stopped) &&
 						       near(setting(shader, "compose_effect_opacity"), .33) &&
 						       stopped < 1.5);
+		check("morph_terminal_expires", reader && !reader(&frame, sizeof(frame)) && !frame.timestamp);
+		if (!fixture.isEmpty())
+			check("morph_cef_abort_holds", browserStopped > 100 && browserStopped < 235 &&
+							       std::abs(pixel(browser)[3] - browserStopped) <= 3 &&
+							       pixel(decoy)[3] > 220);
+
 		check("morph_loss_start", startMorph(100, 1600));
 		QTest::qWait(400);
 		obs_source_filter_remove(video, codec);
@@ -306,7 +423,7 @@ void probe()
 		check("dsp_real_audio_response", false);
 	}
 	audioTimer.stop();
-	for (auto *source : {dsp, shader, codec, audio, video})
+	for (auto *source : {dsp, shader, codec, audio, video, browser, decoy})
 		if (source)
 			obs_source_release(source);
 	obs_scene_release(scene);

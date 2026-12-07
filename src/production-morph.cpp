@@ -1,4 +1,9 @@
 #include "production-morph.h"
+#include "shared-synapse/morph_progress_v1.hpp"
+#include <QDateTime>
+#include <mutex>
+#include <obs.hpp>
+#include <cstring>
 #include <obs-module.h>
 #include <QAction>
 #include <QComboBox>
@@ -12,6 +17,77 @@
 #include <utility>
 
 using namespace LinkedControl;
+namespace {
+std::mutex morphMutex;
+synapse::MorphProgressV1 morphSnapshot{};
+uint64_t nextSession = 0;
+QString browserIdentity(obs_source_t *source)
+{
+	if (!source || obs_source_removed(source) ||
+	    std::strcmp(obs_source_get_unversioned_id(source), "browser_source") != 0)
+		return {};
+	OBSDataAutoRelease settings(obs_source_get_settings(source));
+	const bool local = obs_data_get_bool(settings, "is_local_file");
+	const auto path = QString::fromUtf8(obs_data_get_string(settings, local ? "local_file" : "url"));
+	return path.isEmpty() ? QString() : QString(local ? "file:" : "url:") + path;
+}
+} // namespace
+MODULE_EXPORT bool timeline_morph_progress_v1(synapse::MorphProgressV1 *out, uint32_t size)
+{
+	if (!out || size != sizeof(*out))
+		return false;
+	*out = {};
+	std::unique_lock<std::mutex> lock(morphMutex, std::try_to_lock);
+	if (!lock || !synapse::valid_morph_v1(morphSnapshot, os_gettime_ns()))
+		return false;
+	*out = morphSnapshot;
+	return true;
+}
+bool ProductionMorph::browserValid() const
+{
+	if (browserUuid_.isEmpty())
+		return true;
+	OBSSourceAutoRelease source(obs_get_source_by_uuid(browserUuid_.toUtf8().constData()));
+	return !browserIdentity_.isEmpty() && browserIdentity(source) == browserIdentity_;
+}
+void ProductionMorph::publish(double progress, uint32_t state)
+{
+	synapse::MorphProgressV1 frame{};
+	frame.timestamp_ns = os_gettime_ns();
+	frame.session = session_;
+	frame.progress = float(progress);
+	frame.eased = float(MacroParameter::rampValue({{{}, 0.0}, 1.0, easing_}, progress));
+	frame.state = state;
+	frame.duration_ms = uint32_t(duration_);
+	{
+		std::lock_guard<std::mutex> lock(morphMutex);
+		morphSnapshot = frame;
+	}
+	lastProgress_ = progress;
+	// Only the source chosen by the operator receives the fixed-name event.
+	// No global browser broadcast, arbitrary code or URL modification.
+	if (browserUuid_.isEmpty() || !browserValid())
+		return;
+	OBSSourceAutoRelease source(obs_get_source_by_uuid(browserUuid_.toUtf8().constData()));
+	if (!source)
+		return;
+	const auto payload = QJsonDocument(QJsonObject{{"version", 1},
+						       {"session", QString::number(frame.session)},
+						       {"progress", double(frame.progress)},
+						       {"eased", double(frame.eased)},
+						       {"state", int(frame.state)},
+						       {"duration", int(frame.duration_ms)},
+						       {"timestamp", QDateTime::currentMSecsSinceEpoch()},
+						       {"opacity", browserOpacity_}})
+				     .toJson(QJsonDocument::Compact);
+	calldata_t data;
+	calldata_init(&data);
+	calldata_set_string(&data, "eventName", "synapseProductionMorphV1");
+	calldata_set_string(&data, "jsonString", payload.constData());
+	proc_handler_call(obs_source_get_proc_handler(source), "javascript_event", &data);
+	calldata_free(&data);
+}
+
 ProductionMorph::ProductionMorph(MacroStripDock *dock, std::function<bool()> blocked)
 	: dock_(dock),
 	  blocked_(std::move(blocked))
@@ -32,6 +108,10 @@ ProductionMorph::ProductionMorph(MacroStripDock *dock, std::function<bool()> blo
 ProductionMorph::~ProductionMorph()
 {
 	stop("Unloaded");
+	{
+		std::lock_guard<std::mutex> lock(morphMutex);
+		morphSnapshot = {};
+	}
 	if (!exited_)
 		obs_frontend_remove_event_callback(frontend, this);
 	if (dialog_)
@@ -41,9 +121,13 @@ ProductionMorph::~ProductionMorph()
 }
 void ProductionMorph::stop(const QString &reason)
 {
+	if (!lanes_.isEmpty() && reason != "Completed")
+		publish(lastProgress_, synapse::MorphAborted);
 	++generation_;
 	timer_.stop();
 	lanes_.clear();
+	browserUuid_.clear();
+	browserIdentity_.clear();
 	status_ = reason;
 	if (menu_) {
 		menu_->setText("Timeline Production Morph");
@@ -97,6 +181,28 @@ void ProductionMorph::open()
 	form->addRow("Destination position", position);
 	form->addRow("Duration", duration);
 	form->addRow("Curve", easing);
+	auto *browser = new QComboBox;
+	browser->setObjectName("morph-browser");
+	browser->addItem("None", QString());
+	obs_enum_sources(
+		[](void *p, obs_source_t *source) {
+			if (!browserIdentity(source).isEmpty())
+				static_cast<QComboBox *>(p)->addItem(QString::fromUtf8(obs_source_get_name(source)),
+								     QString::fromUtf8(obs_source_get_uuid(source)));
+			return true;
+		},
+		browser);
+	auto *opacity = new QSpinBox;
+	opacity->setObjectName("morph-browser-opacity");
+	opacity->setRange(0, 100);
+	opacity->setSuffix("%");
+	opacity->setValue(100);
+	opacity->setEnabled(false);
+	connect(browser, qOverload<int>(&QComboBox::currentIndexChanged), opacity,
+		[opacity](int i) { opacity->setEnabled(i > 0); });
+	form->addRow("Browser layer (optional)", browser);
+	form->addRow("Browser destination opacity", opacity);
+
 	auto *hint = new QLabel("Session only. Stop using this Tools action or adjust a control manually. "
 				"A changed or missing target aborts the whole morph at its last values. "
 				"Unavailable during Timeline playback/recording, Crowd Conductor, or Studio Mode.");
@@ -152,6 +258,17 @@ void ProductionMorph::open()
 				 *live,
 				 *actual});
 	}
+	browserUuid_ = browser->currentData().toString();
+	browserIdentity_.clear();
+	if (!browserUuid_.isEmpty()) {
+		OBSSourceAutoRelease source(obs_get_source_by_uuid(browserUuid_.toUtf8().constData()));
+		browserIdentity_ = browserIdentity(source);
+		if (browserIdentity_.isEmpty()) {
+			stop("Browser source unavailable");
+			return;
+		}
+	}
+	browserOpacity_ = opacity->value();
 	lanes_ = std::move(prepared);
 	record_ = chosen.record;
 	target_ = chosen.id;
@@ -162,14 +279,20 @@ void ProductionMorph::open()
 	++generation_;
 	status_ = "Running";
 	menu_->setText("Timeline Production Morph (stop)");
+	if (++nextSession == 0)
+		++nextSession;
+	session_ = nextSession;
+	lastProgress_ = 0;
 	clock_.start();
+	publish(0, synapse::MorphRunning);
 	timer_.start();
 }
 void ProductionMorph::tick()
 {
 	if (lanes_.isEmpty() || applying_)
 		return;
-	if (!ready_ || !dock_ || blocked_() || scope_ != collection() || obs_frontend_preview_program_mode_active()) {
+	if (!ready_ || !dock_ || blocked_() || scope_ != collection() || obs_frontend_preview_program_mode_active() ||
+	    !browserValid()) {
 		stop("Playback, collection or control ownership changed");
 		return;
 	}
@@ -217,6 +340,7 @@ void ProductionMorph::tick()
 		}
 		lane.last = *actual;
 	}
+	publish(progress, progress >= 1.0 ? synapse::MorphCompleted : synapse::MorphRunning);
 	if (progress >= 1.0)
 		stop("Completed");
 }

@@ -23,6 +23,8 @@ private:
 	void open();
 	void tick();
 	void stop(const QString &reason);
+	void publish(double progress, uint32_t state);
+	bool browserValid() const;
 	static void frontend(obs_frontend_event event, void *ptr);
 	QPointer<MacroStripDock> dock_;
 	QPointer<QAction> menu_;
@@ -36,5 +38,8 @@ private:
 	int duration_ = 1500, position_ = 100;
 	QString easing_ = "ease-in-out";
 	bool ready_ = false, exited_ = false, applying_ = false;
-	quint64 generation_ = 0;
+	quint64 generation_ = 0, session_ = 0;
+	double lastProgress_ = 0;
+	QString browserUuid_, browserIdentity_;
+	int browserOpacity_ = 100;
 };

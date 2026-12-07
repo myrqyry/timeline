@@ -47,3 +47,23 @@ but left the dial in an unexpected state for legacy rename/detach checks;
 fixture now restores the initial endpoint before the legacy checks.
 A test wrapper quoting mistake was also fixed. Software OpenGL; no
 hardware throughput or exhaustive provider/schema qualification.
+
+## Browser layer and shared progress
+
+The optional Browser layer selection addresses a single OBS Browser
+Source by UUID, with a fixed destination opacity. The existing
+obs-browser javascript_event procedure delivers only the fixed
+synapseProductionMorphV1 event to the selected source. No new network
+listener. The shared native morph_progress_v1.hpp observation publishes
+running/completed/aborted state and original timestamp, raw and eased
+progress, session and duration; 750 ms freshness, no action authority.
+Overlay Kit's top-level page or stage applies opacity from current
+presentation, ignores stale or invalid samples and holds on abort.
+Existing HTML must be re-exported, or hosted assets updated. Browser
+delivery is not acknowledged; opacity is session-local, not persisted
+across reloads. No frame-locked guarantee or geometry morph yet.
+
+Actual OBS32/CEF portable wall qualification 35/35, staged and
+installed. Selected browser alpha 255 to 185 to 102, unrelated
+browser 255 throughout; abort holds. Installed codec 251/251, no
+drops/errors. Overlay Kit 1167 tests/237 files and build passed.

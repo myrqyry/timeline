@@ -24,7 +24,24 @@ shader="$cfg/plugins/hypershader/data/shaders/root/filter.ripple_glass.effect"
 test -f "$shader"
 mkdir -p "$cfg/plugins/linked-macro-companions-probe/bin/64bit"
 g++ -std=c++17 -fPIC -shared "$repo/tests/native/linked-macro-companions-probe.cpp" -o "$cfg/plugins/linked-macro-companions-probe/bin/64bit/linked-macro-companions-probe.so" $(pkg-config --cflags --libs Qt6Widgets Qt6Test) -I/usr/include/obs -lobs -lobs-frontend-api
-printf '[General]\nFirstRun=true\n' >"$cfg/user.ini"
+expected=31
+if [[ -n "${3:-}" ]]; then
+    template="$(realpath "$3")"
+    export MORPH_BROWSER_FIXTURE="$root/morph-overlay.html"
+    python3 - "$template" "$MORPH_BROWSER_FIXTURE" <<'PYHTML'
+from pathlib import Path
+import sys
+html=Path(sys.argv[1]).read_text()
+marker='data-view="__OVERLAY_VIEW__" data-portable-query="__OVERLAY_QUERY__"'
+assert html.count(marker)==1
+html=html.replace(marker,'data-view="wall" data-portable-query="live=0"')
+html=html.replace('</body>','<script>setTimeout(()=>{const el=document.createElement("div");el.style.cssText="position:absolute;inset:0;background:red;z-index:10000";document.querySelector("#overlay-root").append(el);},300);</script></body>')
+Path(sys.argv[2]).write_text(html)
+PYHTML
+    expected=35
+fi
+printf '[General]\nFirstRun=true\nBrowserHWAccel=false\n' >"$cfg/user.ini"
+printf '[General]\nFirstRun=true\nBrowserHWAccel=false\n' >"$cfg/global.ini"
 python3 - "$cfg/plugin_config/timeline/macro_buttons.json" <<'PYJSON'
 import json,sys
 def binding(parent,child,key,kind):
@@ -35,13 +52,13 @@ record=dict(id="instrument",label="AV instrument",type=-1,control="linked-knob",
 with open(sys.argv[1],"w") as f: json.dump(dict(version=1,buttons=[record]),f)
 PYJSON
 set +e
-timeout 55s xvfb-run -a -s '-screen 0 1600x1000x24' env HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_CACHE_HOME="$home/.cache" XDG_DATA_HOME="$home/.local/share" COMPANION_SHADER="$shader" LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 obs --multi --disable-shutdown-check --no-updater --disable-missing-files-check >"$root/obs.log" 2>&1
+timeout 70s xvfb-run -a -s '-screen 0 1600x1000x24' env HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_CACHE_HOME="$home/.cache" XDG_DATA_HOME="$home/.local/share" COMPANION_SHADER="$shader" LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 obs --multi --disable-shutdown-check --no-updater --disable-missing-files-check >"$root/obs.log" 2>&1
 rc=$?
 set -e
 grep COMPANIONMACRO "$root/obs.log" || true
 [[ "$rc" == 0 ]]
 grep -q 'COMPANIONMACRO failures=0' "$root/obs.log"
-[[ $(grep -c 'COMPANIONMACRO .*=[1]$' "$root/obs.log") == 24 ]]
+[[ $(grep -c 'COMPANIONMACRO .*=[1]$' "$root/obs.log") == "$expected" ]]
 # Verify that the real codec worker was active, not merely accepting settings.
 python3 - "$root/obs.log" <<'PYJSON'
 import re, sys
