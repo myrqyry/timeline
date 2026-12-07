@@ -1140,3 +1140,33 @@ Timeline exposes a bounded, optional native action endpoint for exact scene-item
 ## Native chat triggers
 
 An opt-in scene-collection command can consume Chatterino12 events and invoke the native action endpoint. See [Native chat command trigger](CHAT_TRIGGERS.md).
+
+## Optional authored music intent ABI v1
+
+The Settings → Music intent cues menu imports an existing
+`intent.timeline.json` from Rhythm Fighter. This is a read-only cue track
+relative to the existing Timeline playhead, not a replacement Timeline
+document. It does not launch audio, identify a song, change BPM/end time
+or fire OBS actions. Align the audio and Timeline manually. The track
+is session-only, cleared on document/collection replacement or explicit
+clear. Invalid import leaves the previous track intact. The input cap
+is 8 MiB / 65,536 unique typed events. Cue times and strengths must be
+finite and bounded; authored durations up to 60 seconds are allowed.
+The last cue per lane determines a linear envelope; beat/accent use
+250 ms, remaining lanes use authored duration or 250 ms. Playback pause
+or freeze publishes zero. Backward seek reconstructs, without event replay.
+
+The 56-byte versioned caller-owned observation shares the transport
+heartbeat and uses the same try-lock reader pattern. Eight lanes are
+available to native consumers through `timeline_music_intent_v1`.
+HyperShader's existing Follow Timeline musical clock consumes beat/accent.
+Provider and consumer validate the snapshot; no source data or action
+authority crosses this boundary. Not sample-clocked, no live Sound stem
+analysis or automatic audio identity matching.
+
+Tests: music-intent CTest includes rejected inputs, paused/seek behavior
+and snapshot validity. A real corrected Rhythm Fighter export with
+1110 cues loaded successfully; the input's warning about lyric timing
+was not resolved by importing. The existing HyperShader isolated OBS
+transport probe passed 37 checks, including a real shader pixel reacting
+to an authored pulse. No user profile installation.

@@ -64,3 +64,7 @@ add_test(NAME automation-variables COMMAND automation-variables-test)
 add_executable(crowd-activity-test crowd-activity-test.cpp)
 target_link_libraries(crowd-activity-test PRIVATE Qt6::Core)
 add_test(NAME crowd-activity COMMAND crowd-activity-test)
+
+add_executable(music-intent-test music-intent.cpp)
+target_link_libraries(music-intent-test PRIVATE Qt6::Core)
+add_test(NAME music-intent COMMAND music-intent-test)

@@ -600,3 +600,14 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   rollback build_x86_64/audience-backup.ULGgQw. No normal profile edits.
   Direct shader/DSP/browser consumer integration and real provider events
   not yet qualified; this is the shared producer/SDK checkpoint.
+
+## Authored music intent bridge (2026-12-06)
+
+Session-only validated Rhythm Fighter intent track under Timeline settings.
+Existing transport publishes eight cue envelopes with shared heartbeat,
+optional native read ABI. 5/5 CTests; real 1110-cue corrected export
+parser probe; real HyperShader 37-check probe passed, authored blue
+channel 183 versus 76 baseline at 90 BPM. Remaining: actual audio sample
+clock, Sound stems, HyperDSP macro routing, playback identity and other
+cue consumers. No install/push. Concurrent chat-trigger docs/scripts
+were deliberately excluded.

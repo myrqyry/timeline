@@ -33,6 +33,7 @@ static obs_frontend_event_cb g_macroStripEventCb = nullptr;
 static QPointer<QTimer> g_transportTimer;
 static std::mutex g_transportMutex;
 static mqr_musical_transport_v1 g_transport{};
+static synapse_music_intent_v1 g_musicIntent{};
 
 // These lifecycle flags are accessed only on the OBS GUI thread.
 static bool g_nativeActionsFrontendLoaded = false;
@@ -73,8 +74,10 @@ MODULE_EXPORT bool timeline_native_action_v1(const char *request, size_t request
 static void publishTransport()
 {
 	const auto snapshot = g_timelineDock ? g_timelineDock->musicalTransportSnapshot() : mqr_musical_transport_v1{};
+	const auto intent = g_timelineDock ? g_timelineDock->musicIntentSnapshot(snapshot) : synapse_music_intent_v1{};
 	std::lock_guard<std::mutex> lock(g_transportMutex);
 	g_transport = snapshot;
+	g_musicIntent = intent;
 }
 
 MODULE_EXPORT bool timeline_musical_transport_v1(mqr_musical_transport_v1 *out, uint32_t size)
@@ -85,6 +88,17 @@ MODULE_EXPORT bool timeline_musical_transport_v1(mqr_musical_transport_v1 *out, 
 	if (!lock || !g_transport.timestamp_ns)
 		return false;
 	*out = g_transport;
+	return true;
+}
+
+MODULE_EXPORT bool timeline_music_intent_v1(synapse_music_intent_v1 *out, uint32_t size)
+{
+	if (!out || size != sizeof(*out))
+		return false;
+	std::unique_lock<std::mutex> lock(g_transportMutex, std::try_to_lock);
+	if (!lock || !g_musicIntent.timestamp_ns)
+		return false;
+	*out = g_musicIntent;
 	return true;
 }
 
@@ -121,6 +135,12 @@ static void macroStripFrontendEvent(enum obs_frontend_event event, void *private
 	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING:
 	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP:
 		g_nativeActionsReady = false;
+		if (g_timelineDock)
+			g_timelineDock->clearMusicIntent();
+		{
+			std::lock_guard<std::mutex> lock(g_transportMutex);
+			g_musicIntent = {};
+		}
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
 		g_frontendExited = true;
@@ -129,6 +149,7 @@ static void macroStripFrontendEvent(enum obs_frontend_event event, void *private
 		{
 			std::lock_guard<std::mutex> lock(g_transportMutex);
 			g_transport = {};
+			g_musicIntent = {};
 		}
 		g_nativeActionsFrontendLoaded = false;
 		g_nativeActionsReady = false;
@@ -223,6 +244,7 @@ void obs_module_unload(void)
 	{
 		std::lock_guard<std::mutex> lock(g_transportMutex);
 		g_transport = {};
+		g_musicIntent = {};
 	}
 	if (g_macroStripEventCb) {
 		if (!g_frontendExited)

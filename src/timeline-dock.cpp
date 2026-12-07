@@ -346,6 +346,7 @@ void TimelineDock::save()
 
 void TimelineDock::load()
 {
+	clearMusicIntent();
 	// Loading a new document must not carry pending capture into it.
 	finishAutomationRecording(false);
 	// Cancel any pending or in-flight saves from a previous session so
@@ -646,6 +647,16 @@ void TimelineDock::setupUi()
 	settingsMenu->addSeparator();
 	settingsMenu->addAction(obs_module_text("TimelineDock.SaveTimeline"), this, &TimelineDock::onSaveClicked);
 	settingsMenu->addAction(obs_module_text("TimelineDock.LoadTimeline"), this, &TimelineDock::onLoadClicked);
+	auto *musicMenu = settingsMenu->addMenu(tr("Music intent cues"));
+	musicIntentStatus = musicMenu->addAction(tr("No cue track loaded"));
+	musicIntentStatus->setEnabled(false);
+	musicMenu->addAction(tr("Import intent.timeline.json…"), this, [this] {
+		const auto file = QFileDialog::getOpenFileName(this, tr("Import authored music cues"), {}, tr("JSON files (*.json)"));
+		if (!file.isEmpty() && !importMusicIntentFile(file))
+			QMessageBox::warning(this, tr("Music intent cues"), tr("Invalid cue file. Previous track retained."));
+	});
+	musicMenu->addAction(tr("Clear cue track"), this, &TimelineDock::clearMusicIntent);
+
 	auto *fitAction =
 		settingsMenu->addAction(obs_module_text("TimelineDock.ZoomFit"), this, &TimelineDock::onZoomFitClicked);
 	fitAction->setObjectName("timeline-zoom-fit-action");
@@ -1120,6 +1131,38 @@ mqr_musical_transport_v1 TimelineDock::musicalTransportSnapshot() const
 		uint32_t(scheduler->isFrozen()),
 		4,
 		0};
+}
+
+bool TimelineDock::importMusicIntentFile(const QString &fileName)
+{
+	QFile file(fileName);
+	if (!file.open(QIODevice::ReadOnly) || file.size() > 8 * 1024 * 1024 ||
+	    !musicIntent.load(file.read(8 * 1024 * 1024 + 1)))
+		return false;
+	if (musicIntentStatus)
+		musicIntentStatus->setText(tr("%1 authored cues · session only").arg(musicIntent.size()));
+	return true;
+}
+
+void TimelineDock::clearMusicIntent()
+{
+	musicIntent.clear();
+	if (musicIntentStatus)
+		musicIntentStatus->setText(tr("No cue track loaded"));
+}
+
+synapse_music_intent_v1 TimelineDock::musicIntentSnapshot(const mqr_musical_transport_v1 &clock) const
+{
+	synapse_music_intent_v1 out{};
+	if (!musicIntent.size() || !clock.timestamp_ns)
+		return out;
+	out.version = 1;
+	out.size = sizeof(out);
+	out.timestamp_ns = clock.timestamp_ns;
+	out.position_ms = clock.position_ms;
+	const auto levels = musicIntent.levels(clock.position_ms, clock.playing && !clock.frozen);
+	std::copy(levels.begin(), levels.end(), out.levels);
+	return out;
 }
 
 void TimelineDock::onBpmChanged(double value)
@@ -2017,6 +2060,7 @@ bool TimelineDock::importTimelineFile(const QString &fileName, QString *errorMes
 		blog(LOG_INFO, "[Timeline] Preserved unreadable config at %s", backup.toUtf8().constData());
 	}
 
+	clearMusicIntent();
 	finishAutomationRecording(false);
 	debounceSaveTimer->stop();
 	loadingTimeline = true;

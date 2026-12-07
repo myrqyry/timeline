@@ -17,6 +17,7 @@
 #include "timeline-model.h"
 #include "timeline-scheduler.h"
 #include "musical-transport-v1.h"
+#include "music-intent-track.hpp"
 #include "obs-executor.h"
 #include "macro-automation-recorder.h"
 #include <QElapsedTimer>
@@ -48,6 +49,10 @@ public:
 	ObsExecutor *obsExecutor() const { return executor; }
 	// GUI-thread only; module publishes a copy for optional consumers.
 	mqr_musical_transport_v1 musicalTransportSnapshot() const;
+	synapse_music_intent_v1 musicIntentSnapshot(const mqr_musical_transport_v1 &) const;
+	Q_INVOKABLE bool importMusicIntentFile(const QString &fileName);
+	Q_INVOKABLE void clearMusicIntent();
+
 	// Receives only successful Macro Strip user writes on the GUI thread.
 	void recordParameterChange(const MacroParameterBinding &binding, double value);
 	bool runRhythmTrigger(const QString &action);
@@ -223,6 +228,8 @@ private:
 	bool compactMode = false;
 	bool showRecordButton = true;
 	bool showEndTimeOnDock = true;
+	MusicIntentTrack musicIntent;
+	QAction *musicIntentStatus = nullptr;
 	double bpm = 120.0;
 	bool gridToBpm = false;
 	double noteLengthBeats = 1.0; // Quarter note (1 beat)
