@@ -1,0 +1,205 @@
+#include <obs-module.h>
+#include <obs-frontend-api.h>
+#include <QApplication>
+#include <QDockWidget>
+#include <QMainWindow>
+#include <QDial>
+#include <QTest>
+#include <QTimer>
+#include <cmath>
+#include <QAction>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QLineEdit>
+#include <QComboBox>
+#include <QSpinBox>
+#include <QPushButton>
+#include <QDateTime>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QJsonObject>
+
+OBS_DECLARE_MODULE()
+
+namespace {
+int failures = 0;
+void check(const char *name, bool ok)
+{
+	blog(ok ? LOG_INFO : LOG_ERROR, "CROWDMACRO %s=%d", name, ok);
+	if (!ok)
+		++failures;
+}
+obs_source_t *createColor(const char *name, const char *uuid)
+{
+	auto *entry = obs_data_create();
+	obs_data_set_string(entry, "id", "color_source_v3");
+	obs_data_set_string(entry, "name", name);
+	obs_data_set_string(entry, "uuid", uuid);
+	auto *source = obs_load_source(entry);
+	obs_data_release(entry);
+	return source;
+}
+long long setting(obs_source_t *source, const char *key)
+{
+	if (!source)
+		return -1;
+	auto *data = obs_source_get_settings(source);
+	const auto result = obs_data_get_int(data, key);
+	obs_data_release(data);
+	return result;
+}
+void emitChat(const QString &id, const QString &user, const QString &origin = "live", const QString &room = "room",
+	      bool emote = true)
+{
+	const QJsonObject actor{{"platform", "twitch"}, {"id", user}, {"username", user}};
+	QJsonObject event{
+		{"type", "message"},
+		{"platform", "twitch"},
+		{"channelName", room},
+		{"id", id},
+		{"origin", origin},
+		{"timestamp", QDateTime::currentMSecsSinceEpoch()},
+		{"user", actor},
+		{"message",
+		 QJsonObject{{"id", id},
+			     {"platform", "twitch"},
+			     {"channelName", room},
+			     {"user", actor},
+			     {"fragments", QJsonArray{QJsonObject{
+						   {"type", emote ? "emote" : "text"},
+						   {"emote", QJsonObject{{"id", "test"}, {"provider", "twitch"}}}}}}}}};
+	const auto bytes = QJsonDocument(event).toJson(QJsonDocument::Compact);
+	calldata_t data;
+	calldata_init(&data);
+	calldata_set_int(&data, "sequence", 1);
+	calldata_set_string(&data, "type", "message");
+	calldata_set_string(&data, "platform", "twitch");
+	calldata_set_string(&data, "channel", qPrintable(room));
+	calldata_set_string(&data, "json", bytes.constData());
+	signal_handler_signal(obs_get_signal_handler(), "chatterino7_chat_event_v1", &data);
+	calldata_free(&data);
+}
+bool arm(QAction *menu)
+{
+	if (!menu)
+		return false;
+	bool accepted = false;
+	QTimer::singleShot(0, qApp, [&] {
+		auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+		if (!dialog)
+			return;
+		auto *channel = dialog->findChild<QLineEdit *>("crowd-channel");
+		auto *target = dialog->findChild<QComboBox *>("crowd-target");
+		auto *full = dialog->findChild<QSpinBox *>("crowd-full");
+		auto *low = dialog->findChild<QSpinBox *>("crowd-low");
+		auto *high = dialog->findChild<QSpinBox *>("crowd-high");
+		auto *buttons = dialog->findChild<QDialogButtonBox *>();
+		if (channel && target && target->count() == 1 && full && low && high && buttons) {
+			channel->setText("room");
+			full->setValue(2);
+			low->setValue(10);
+			high->setValue(60);
+			accepted = buttons->button(QDialogButtonBox::Ok)->isEnabled();
+		}
+		if (accepted)
+			dialog->accept();
+		else
+			dialog->reject();
+	});
+	menu->trigger();
+	return accepted && menu->text().contains("(armed)");
+}
+void probe()
+{
+	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	QDockWidget *dock = nullptr;
+	for (auto *candidate : main->findChildren<QDockWidget *>())
+		if (candidate->windowTitle() == "Macro Strip")
+			dock = candidate;
+	auto *menu = main->findChild<QAction *>("timeline-crowd-conductor");
+	check("one_conductor_menu", main->findChildren<QAction *>("timeline-crowd-conductor").size() == 1);
+	auto *a = createColor("Crowd primary", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+	auto *b = createColor("Crowd follower", "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+	auto *scene = obs_scene_create("Crowd instrument");
+	if (a)
+		obs_scene_add(scene, a);
+	if (b)
+		obs_scene_add(scene, b);
+	obs_frontend_set_current_scene(obs_scene_get_source(scene));
+	if (dock) {
+		dock->show();
+		dock->raise();
+	}
+	auto *dial = dock ? dock->findChild<QDial *>("macro-parameter-knob") : nullptr;
+	for (int i = 0; dial && !dial->isEnabled() && i < 30; ++i)
+		QTest::qWait(100);
+	check("real_control", a && b && dial && dial->isEnabled() && menu);
+	if (a && b && dial && dial->isEnabled() && menu) {
+		const auto initial = setting(a, "width"), follower = setting(b, "width");
+		check("arm", arm(menu));
+		QTest::qWait(250);
+		emitChat("1", "viewer-a");
+		emitChat("2", "viewer-a");
+		emitChat("3", "viewer-b", "replay");
+		emitChat("4", "viewer-b", "live", "other");
+		emitChat("5", "viewer-b", "live", "room", false);
+		QTest::qWait(500);
+		check("no_unqualified_writes", setting(a, "width") == initial && setting(b, "width") == follower);
+		emitChat("6", "viewer-b");
+		QTest::qWait(2400);
+		const auto high = setting(a, "width"), linked = setting(b, "width");
+		check("two_viewers_drive_linked_control", high != initial && linked != follower &&
+								  dial->value() > dial->maximum() * 0.55 &&
+								  dial->value() <= dial->maximum() * 0.61);
+		QTest::qWait(8700);
+		check("decays_without_input", setting(a, "width") < high && dial->value() < dial->maximum() * 0.25);
+		// Manual movement must stop the audience rather than fight the operator.
+		dial->setFocus();
+		QTest::keyClick(dial, Qt::Key_End);
+		QTest::qWait(300);
+		const auto manual = setting(a, "width");
+		emitChat("7", "viewer-a");
+		emitChat("8", "viewer-b");
+		QTest::qWait(500);
+		check("manual_takeover", !menu->text().contains("(armed)") && setting(a, "width") == manual);
+		check("rearm", arm(menu));
+		emitChat("9", "viewer-a");
+		emitChat("10", "viewer-b");
+		QTest::qWait(700);
+		obs_source_remove(b);
+		QTest::qWait(500);
+		const auto detached = setting(a, "width");
+		emitChat("11", "viewer-c");
+		QTest::qWait(500);
+		check("target_loss_disarms", !menu->text().contains("(armed)") && setting(a, "width") == detached);
+	} else
+		for (const auto *name : {"arm", "no_unqualified_writes", "two_viewers_drive_linked_control",
+					 "decays_without_input", "manual_takeover", "rearm", "target_loss_disarms"})
+			check(name, false);
+	if (a)
+		obs_source_release(a);
+	if (b)
+		obs_source_release(b);
+	obs_scene_release(scene);
+	blog(LOG_INFO, "CROWDMACRO failures=%d", failures);
+	main->close();
+}
+void frontend(enum obs_frontend_event event, void *)
+{
+	if (event == OBS_FRONTEND_EVENT_FINISHED_LOADING)
+		QTimer::singleShot(1500, qApp, probe);
+}
+} // namespace
+
+bool obs_module_load(void)
+{
+	signal_handler_add(
+		obs_get_signal_handler(),
+		"void chatterino7_chat_event_v1(int sequence, string type, string platform, string channel, string json)");
+	obs_frontend_add_event_callback(frontend, nullptr);
+	return true;
+}
+void obs_module_unload(void)
+{
+	obs_frontend_remove_event_callback(frontend, nullptr);
+}

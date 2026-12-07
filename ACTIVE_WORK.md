@@ -567,3 +567,23 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   is not a pixel-level proof of the wet/dry blend. No performance certification
   (software GL fixture), hardware MIDI/OSC or external modulation verification.
   Exact installed binaries unchanged. No ordinary profile changes or push.
+
+- F-17 Crowd Conductor (2026-12-06): added session-armed Tools dialog and
+  GUI-thread consumer of the existing chatterino7_chat_event_v1 bridge.
+  One scoped room, distinct provider IDs with resolved emote fragments,
+  8-second window, 5 Hz smoothed linked-control writes, bounded dedup with
+  flood refusal, moderation, manual/external takeover and target/lifecycle
+  disarm. No automatic arming, new transport, or credentials. Counts all
+  emote participants, not same-emote chorus. Silence returns toward configured
+  low; disarm leaves current settings. Independent writes not transactional.
+  RED absent activity implementation, GREEN 19 deterministic assertions;
+  CTest 4/4 (151 Qt/libobs passes, no failures/skips). Native OBS32 probe
+  9/9 on build, staged and installed binary, synthetic bridge events drive
+  real linked Color Source parameters, expiry, manual takeover and target loss.
+  Removed redundant post-load constructor during review. Installed SHA-256
+  e24555a1c450a6b6d2fb538e7da6f101dfaf121fc4efe6d38f1d3a2b704ab220
+  in both existing module paths; rollback build_x86_64/crowd-backup.2OVUeg.
+  Actual authenticated provider events and audience-to-three-companion
+  chain in one run are not yet verified. No profile changes, push, or
+  separate Chatbus/Overlay Kit changes. Preserved unrelated pre-existing
+  native test cleanup edits.

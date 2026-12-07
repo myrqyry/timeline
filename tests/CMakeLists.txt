@@ -60,3 +60,7 @@ add_test(NAME rhythm-trigger COMMAND rhythm-trigger-test)
 add_executable(automation-variables-test automation-variables-test.cpp)
 target_link_libraries(automation-variables-test PRIVATE Qt6::Core)
 add_test(NAME automation-variables COMMAND automation-variables-test)
+
+add_executable(crowd-activity-test crowd-activity-test.cpp)
+target_link_libraries(crowd-activity-test PRIVATE Qt6::Core)
+add_test(NAME crowd-activity COMMAND crowd-activity-test)

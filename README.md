@@ -171,6 +171,33 @@ silently discarding destinations; back up your Macro Strip configuration before
 downgrading. This is a generic OBS parameter control, not a dedicated audio-rate
 modulation bus. Prefer provider-owned smoothing for audio-sensitive parameters.
 
+### Crowd Conductor
+
+Open **Tools → Timeline Crowd Conductor** after making a linked knob or
+slider. Select a Twitch or Kick room already shared through Chatterino12's
+native event bridge, choose the linked control, set the number of distinct
+emote participants for full response (2–20), and choose the primary control's
+low/high positions. Arm for the current session. No new chat connection,
+credentials, external network action, or stored audience history is needed.
+
+Only fresh live messages with provider-resolved emote fragments and distinct
+provider user IDs count. Repeated messages from a single viewer cannot start
+the effect. Two viewers qualify, and the level is capped at full response.
+An eight-second rolling window and 200 ms attack/release updates produce
+continuous movement; the existing linked parameter curves map this movement
+to each destination. Moderation removes the affected contribution and a flood
+of unique IDs fails closed until the bounded deduplication cache expires.
+No writes happen just by arming. Once participation qualifies, silence returns
+toward the configured low position, not the pre-arm values. Choose ranges
+appropriate to your live production before arming.
+
+Direct Macro Strip adjustments, detected external target changes, missing or
+edited bindings, scene collection changes and Studio Mode disarm the conductor.
+Disarming leaves the last applied settings; reopen the Tools dialog to rearm.
+The configuration is session-only and does not automatically arm on startup.
+This is a 5 Hz control signal, not sample-accurate or transactional automation.
+It counts emote participants across emotes, not a same-emote chorus.
+
 ### Arrange your strips
 
 Create dedicated control banks for scenes, audio, effects or any other part
