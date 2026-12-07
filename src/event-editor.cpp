@@ -1,4 +1,5 @@
 #include "event-editor.h"
+#include "shared-controls/curve_canvas.hpp"
 #include "data-condition.h"
 #include "source-action.h"
 #include "aitum-action.h"
@@ -333,6 +334,14 @@ void EventEditor::buildUi()
 	rampEasing->setCurrentIndex(3);
 	rampLayout->addRow(obs_module_text("EventEditor.RampEnd"), rampEnd);
 	rampLayout->addRow(obs_module_text("EventEditor.RampEasing"), rampEasing);
+	rampPreview = new hyperdsp::ui::CurveCanvas(rampWidget);
+	rampPreview->setObjectName("parameterRampPreview");
+	rampPreview->setAccessibleName(obs_module_text("EventEditor.RampEasing"));
+	rampPreview->setToolTip(obs_module_text("EventEditor.RampEasing"));
+	rampLayout->addRow(rampPreview);
+	connect(rampEnd, &QDoubleSpinBox::valueChanged, this, &EventEditor::updateRampPreview);
+	connect(rampEasing, &QComboBox::currentIndexChanged, this, &EventEditor::updateRampPreview);
+
 	layout->addRow(rampWidget);
 	rampWidget->hide();
 	connect(durationCheck, &QCheckBox::toggled, this, [this] { updateRampControls(); });
@@ -1084,6 +1093,27 @@ bool EventEditor::canRamp() const
 	       (cue->binding.type == MacroParameterType::Float || cue->binding.type == MacroParameterType::Integer);
 }
 
+void EventEditor::updateRampPreview()
+{
+	if (!rampPreview)
+		return;
+	const auto start = MacroParameter::decodeValue(parameterPayload);
+	if (!start || !canRamp()) {
+		rampPreview->setPoints({});
+		return;
+	}
+	const MacroParameter::Ramp ramp{*start, rampEnd->value(), rampEasing->currentData().toString()};
+	const double a = start->value.toDouble(), b = ramp.end;
+	const double low = std::min(a, b), high = std::max(a, b);
+	QVector<QPointF> points;
+	for (int i = 0; i <= 64; ++i) {
+		const double x = i / 64.0;
+		const double y = high > low ? (MacroParameter::rampValue(ramp, x) - low) / (high - low) : 0.5;
+		points.append(QPointF(x, y));
+	}
+	rampPreview->setPoints(std::move(points));
+}
+
 void EventEditor::updateRampControls(bool resetEnd)
 {
 	if (!rampWidget)
@@ -1105,6 +1135,7 @@ void EventEditor::updateRampControls(bool resetEnd)
 		rampEnd->setSuffix(spec ? spec->suffix : QString());
 		rampEnd->setValue(start);
 	}
+	updateRampPreview();
 }
 
 void EventEditor::chooseDefinedParameter()

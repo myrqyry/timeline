@@ -522,3 +522,15 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   exposed four more QJsonArray iterator warnings in aitum-action.h;
   changed those four to by-value QJsonValue. OBS33 Linux runtime
   timeout still outstanding. Evidence /tmp/timeline-pr11-followup-*.log.
+
+- Shared curve UI (2026-12-06): use HyperDSP's identical Qt-only
+  CurveCanvas at 7f760ac in the timed parameter cue editor. Sample
+  MacroParameter::rampValue at 65 normalized times; preview tracks
+  easing and end value, including descending and constant ramps.
+  No schema, scheduler, Macro Strip binding or execution changes.
+  Focused native Qt/libobs ramp test covers quarter/three-quarter
+  midpoint, constant and descending previews; full local CTest 3/3
+  (149 Qt/libobs checks, zero failures/skips). clang-format 18
+  check passes; hosted clang-format 19 and native OBS visual
+  qualification for Timeline remain open. Built module not installed
+  because the current feature branch has concurrent work; no push.

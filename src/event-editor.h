@@ -12,6 +12,9 @@ class QWidget;
 class QCheckBox;
 class QDoubleSpinBox;
 class QSpinBox;
+namespace hyperdsp::ui {
+class CurveCanvas;
+}
 
 class EventEditor : public QDialog {
 	Q_OBJECT
@@ -39,6 +42,7 @@ private:
 	void chooseDefinedParameter();
 	void updateDefinedParameterLabel();
 	void updateRampControls(bool resetEnd = false);
+	void updateRampPreview();
 	bool canRamp() const;
 	void updateEndingStateChoices();
 	void updateEndingStateVisibility();
@@ -53,6 +57,7 @@ private:
 	QWidget *rampWidget = nullptr;
 	QDoubleSpinBox *rampEnd = nullptr;
 	QComboBox *rampEasing = nullptr;
+	hyperdsp::ui::CurveCanvas *rampPreview = nullptr;
 	QString parameterTarget;
 	QWidget *conditionWidget = nullptr;
 	QComboBox *conditionSource = nullptr;

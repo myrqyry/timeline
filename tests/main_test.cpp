@@ -39,6 +39,7 @@
 #include <obs.hpp>
 #include <stdexcept>
 #include "theme-helpers.h"
+#include "shared-controls/curve_canvas.hpp"
 #include "timeline-hit-testing.h"
 #include "timeline-event-item.h"
 #include "timeline-model.h"
@@ -3657,6 +3658,22 @@ private slots:
 		QVERIFY(end && curve);
 		QCOMPARE(end->value(), 1.0);
 		QCOMPARE(curve->currentData().toString(), QString("ease-in"));
+		auto *preview =
+			dynamic_cast<hyperdsp::ui::CurveCanvas *>(editor.findChild<QWidget *>("parameterRampPreview"));
+		QVERIFY(preview);
+		QCOMPARE(preview->points().size(), 65);
+		QCOMPARE(preview->points()[32], QPointF(0.5, 0.25));
+		curve->setCurrentIndex(curve->findData("ease-out"));
+		QCOMPARE(preview->points()[32], QPointF(0.5, 0.75));
+		end->setValue(-1);
+		QCOMPARE(preview->points()[32].y(), 0.5);
+		end->setValue(-2);
+		// Start above the end; descending curve must remain descending.
+		end->setMinimum(-2);
+		end->setValue(-2);
+		QCOMPARE(preview->points()[32].y(), 0.25);
+		curve->setCurrentIndex(curve->findData("ease-in"));
+
 		end->setValue(0.5);
 		TimelineEvent edited = ramp;
 		editor.getUpdatedEvent(edited);
