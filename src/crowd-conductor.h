@@ -13,6 +13,7 @@ class CrowdConductor final : public QObject {
 public:
 	explicit CrowdConductor(MacroStripDock *dock);
 	~CrowdConductor() override;
+	bool armed() const { return bool(activity_); }
 
 private:
 	void open();

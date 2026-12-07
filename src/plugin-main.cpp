@@ -14,6 +14,7 @@
 #include "native-action-api.h"
 #include "chat-triggers.h"
 #include "crowd-conductor.h"
+#include "production-morph.h"
 #include <mutex>
 #include <memory>
 #include "rhythm-triggers.h"
@@ -28,6 +29,7 @@ static QPointer<TimelineDock> g_timelineDock;
 static std::unique_ptr<mqr::RhythmTriggers> rhythmTriggers;
 static std::unique_ptr<ChatTriggers> chatTriggers;
 static std::unique_ptr<CrowdConductor> crowdConductor;
+static std::unique_ptr<ProductionMorph> productionMorph;
 static QPointer<MacroStripDock> g_macroStripDock;
 static obs_frontend_event_cb g_macroStripEventCb = nullptr;
 static QPointer<QTimer> g_transportTimer;
@@ -218,6 +220,10 @@ bool obs_module_load(void)
 	// Restore registered dock IDs before OBS restores its main-window layout.
 	g_macroStripDock->loadNow();
 	crowdConductor = std::make_unique<CrowdConductor>(g_macroStripDock);
+	productionMorph = std::make_unique<ProductionMorph>(g_macroStripDock, [] {
+		return (crowdConductor && crowdConductor->armed()) ||
+		       (g_timelineDock && g_timelineDock->morphBlocked());
+	});
 	obs_frontend_add_save_callback(macroStripSaveCallback, nullptr);
 	g_macroStripEventCb = macroStripFrontendEvent;
 	obs_frontend_add_event_callback(g_macroStripEventCb, nullptr);
@@ -232,6 +238,7 @@ bool obs_module_load(void)
 
 void obs_module_unload(void)
 {
+	productionMorph.reset();
 	crowdConductor.reset();
 	chatTriggers.reset();
 	g_nativeActionsFrontendLoaded = false;

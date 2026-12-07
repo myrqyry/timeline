@@ -4,6 +4,12 @@
 #include <QDockWidget>
 #include <QMainWindow>
 #include <QDial>
+#include <QAction>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QComboBox>
+#include <QSpinBox>
+#include <QPushButton>
 #include <QTest>
 #include <QTimer>
 #include <cmath>
@@ -186,6 +192,94 @@ void probe()
 		check("maximum_mapping", near(setting(dsp, "width"), 2) &&
 						 near(setting(shader, "compose_effect_opacity"), .8) &&
 						 near(setting(codec, "wet_mix"), 0));
+		auto *morph = main->findChild<QAction *>("timeline-production-morph");
+		check("morph_menu", morph != nullptr);
+		auto startMorph = [&](int percent, int duration) {
+			if (!morph)
+				return false;
+			bool accepted = false;
+			QTimer::singleShot(0, qApp, [&] {
+				auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+				if (!dialog)
+					return;
+				auto *target = dialog->findChild<QComboBox *>("morph-target");
+				auto *position = dialog->findChild<QSpinBox *>("morph-position");
+				auto *time = dialog->findChild<QSpinBox *>("morph-duration");
+				auto *curve = dialog->findChild<QComboBox *>("morph-easing");
+				auto *buttons = dialog->findChild<QDialogButtonBox *>();
+				if (target && target->count() && position && time && curve && buttons) {
+					position->setValue(percent);
+					time->setValue(duration);
+					curve->setCurrentIndex(curve->findData("linear"));
+					accepted = buttons->button(QDialogButtonBox::Ok)->isEnabled();
+					if (accepted)
+						buttons->button(QDialogButtonBox::Ok)->click();
+					else
+						dialog->reject();
+				} else
+					dialog->reject();
+			});
+			morph->trigger();
+			return accepted;
+		};
+		// Deliberately diverge the shader from the linked knob's mapping.
+		auto *patch = obs_data_create();
+		obs_data_set_double(patch, "compose_effect_opacity", .4);
+		obs_source_update(shader, patch);
+		obs_data_release(patch);
+		QTest::qWait(200);
+		check("morph_start", startMorph(0, 1600));
+		QTest::qWait(750);
+		const auto widthMid = setting(dsp, "width"), opacityMid = setting(shader, "compose_effect_opacity");
+		check("morph_continuous_actual_start", widthMid > .75 && widthMid < 1.4 && opacityMid > .26 &&
+							       opacityMid < .36 && setting(codec, "wet_mix") > 12 &&
+							       setting(codec, "wet_mix") < 28);
+		QTest::qWait(1100);
+		check("morph_exact_end", near(setting(dsp, "width"), 0) &&
+						 near(setting(shader, "compose_effect_opacity"), .2) &&
+						 near(setting(codec, "wet_mix"), 40));
+		check("morph_dsp_audio_response", stereoSideFraction(dsp) < .03);
+		check("morph_restart", startMorph(100, 1600));
+		QTest::qWait(500);
+		patch = obs_data_create();
+		obs_data_set_double(patch, "compose_effect_opacity", .33);
+		obs_source_update(shader, patch);
+		obs_data_release(patch);
+		QTest::qWait(200);
+		const auto stopped = setting(dsp, "width");
+		QTest::qWait(900);
+		check("morph_manual_takeover", near(setting(dsp, "width"), stopped) &&
+						       near(setting(shader, "compose_effect_opacity"), .33) &&
+						       stopped < 1.5);
+		check("morph_loss_start", startMorph(100, 1600));
+		QTest::qWait(400);
+		obs_source_filter_remove(video, codec);
+		QTest::qWait(180);
+		const auto lost = setting(dsp, "width");
+		QTest::qWait(1200);
+		check("morph_lost_target_stops_group", near(setting(dsp, "width"), lost) && lost < 1.7);
+		obs_source_filter_add(video, codec);
+		QTest::qWait(200);
+		// Restore the original maximum before running existing rename/detach
+		// checks; their key gestures assume a nonzero, enabled dial.
+		for (int i = 0; !dial->isEnabled() && i < 30; ++i)
+			QTest::qWait(100);
+		QTest::qWait(400);
+		check("morph_recover_after_loss", startMorph(100, 500));
+		QTest::qWait(800);
+		check("morph_recovered_endpoint", near(setting(dsp, "width"), 2) &&
+							  near(setting(shader, "compose_effect_opacity"), .8) &&
+							  near(setting(codec, "wet_mix"), 0));
+		check("morph_operator_stop_start", startMorph(0, 1600));
+		QTest::qWait(400);
+		morph->trigger();
+		const auto manualStop = setting(dsp, "width");
+		QTest::qWait(900);
+		check("morph_operator_stop",
+		      manualStop > .5 && manualStop < 2 && near(setting(dsp, "width"), manualStop));
+		// Reset to maximum before the existing Home key gesture.
+		check("morph_fixture_restore", startMorph(100, 500));
+		QTest::qWait(800);
 		obs_source_set_name(shader, "Renamed shader");
 		QTest::keyClick(dial, Qt::Key_Home);
 		QTest::qWait(250);

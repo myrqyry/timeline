@@ -2,13 +2,14 @@
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 plugins="$(realpath "${1:-$HOME/.config/obs-studio/plugins}")"
-root="$(mktemp -d /tmp/timeline-companion-native.XXXXXX)"
+root="$(mktemp -d "${TMPDIR:-/tmp}/timeline-companion-native.XXXXXX")"
 echo "Evidence: $root"
 home="$root/home"
 cfg="$home/.config/obs-studio"
 mkdir -p "$cfg/plugins" "$cfg/plugin_config/timeline"
 for name in timeline hyperdsp hypershader framerot; do
   module="$plugins/$name/bin/64bit/$name.so"
+  if [[ "$name" == timeline && -n "${2:-}" ]]; then module="$(realpath "$2")"; fi
   test -f "$module"
   sha256sum "$module"
   mkdir -p "$cfg/plugins/$name/bin/64bit"
@@ -34,13 +35,13 @@ record=dict(id="instrument",label="AV instrument",type=-1,control="linked-knob",
 with open(sys.argv[1],"w") as f: json.dump(dict(version=1,buttons=[record]),f)
 PYJSON
 set +e
-timeout 40s xvfb-run -a -s '-screen 0 1600x1000x24' env HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_CACHE_HOME="$home/.cache" XDG_DATA_HOME="$home/.local/share" COMPANION_SHADER="$shader" LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 obs --multi --disable-shutdown-check --no-updater --disable-missing-files-check >"$root/obs.log" 2>&1
+timeout 55s xvfb-run -a -s '-screen 0 1600x1000x24' env HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_CACHE_HOME="$home/.cache" XDG_DATA_HOME="$home/.local/share" COMPANION_SHADER="$shader" LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 obs --multi --disable-shutdown-check --no-updater --disable-missing-files-check >"$root/obs.log" 2>&1
 rc=$?
 set -e
 grep COMPANIONMACRO "$root/obs.log" || true
 [[ "$rc" == 0 ]]
 grep -q 'COMPANIONMACRO failures=0' "$root/obs.log"
-[[ $(grep -c 'COMPANIONMACRO .*=[1]$' "$root/obs.log") == 10 ]]
+[[ $(grep -c 'COMPANIONMACRO .*=[1]$' "$root/obs.log") == 24 ]]
 # Verify that the real codec worker was active, not merely accepting settings.
 python3 - "$root/obs.log" <<'PYJSON'
 import re, sys

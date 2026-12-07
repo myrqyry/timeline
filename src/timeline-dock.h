@@ -47,6 +47,7 @@ public:
 	// Public accessor so the MacroStripDock can share this executor and fire actions
 	// through the same backend without duplicating OBS API usage.
 	ObsExecutor *obsExecutor() const { return executor; }
+	bool morphBlocked() const { return (scheduler && scheduler->isPlaying()) || automationRecorder.active(); }
 	// GUI-thread only; module publishes a copy for optional consumers.
 	mqr_musical_transport_v1 musicalTransportSnapshot() const;
 	synapse_music_intent_v1 musicIntentSnapshot(const mqr_musical_transport_v1 &) const;

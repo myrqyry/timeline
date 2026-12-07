@@ -1,0 +1,40 @@
+#pragma once
+#include "linked-control-targets.h"
+#include <QElapsedTimer>
+#include <QPointer>
+#include <QTimer>
+#include <functional>
+
+class QAction;
+class QDialog;
+
+// Session-only operator-controlled morph. All writes happen on the GUI thread.
+class ProductionMorph final : public QObject {
+public:
+	ProductionMorph(MacroStripDock *dock, std::function<bool()> blocked);
+	~ProductionMorph() override;
+
+private:
+	struct Lane {
+		MacroParameter::Ramp ramp;
+		MacroParameter::Spec spec;
+		double last;
+	};
+	void open();
+	void tick();
+	void stop(const QString &reason);
+	static void frontend(obs_frontend_event event, void *ptr);
+	QPointer<MacroStripDock> dock_;
+	QPointer<QAction> menu_;
+	QPointer<QDialog> dialog_;
+	std::function<bool()> blocked_;
+	QTimer timer_;
+	QElapsedTimer clock_;
+	QList<Lane> lanes_;
+	QJsonObject record_;
+	QString scope_, status_ = "Idle", target_;
+	int duration_ = 1500, position_ = 100;
+	QString easing_ = "ease-in-out";
+	bool ready_ = false, exited_ = false, applying_ = false;
+	quint64 generation_ = 0;
+};

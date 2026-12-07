@@ -645,3 +645,22 @@ temporary module/fixture copies removed. No live profile or settings
 changes. No new HyperShader binary, hardware sample-accuracy claim,
 automatic cue identity binding, branch merge or push. Concurrent
 native test cleanup and further shader modulation work excluded.
+
+## Production Morph native checkpoint
+
+Tools action runs a session-only morph from actual current primary and
+follower readbacks to a chosen linked position, one 80 ms monotonic
+clock, numeric endpoints and existing easing. Shares linked choice
+resolution with Crowd Conductor, validates all lanes before each sample,
+manual/external/schema/lifecycle abort, refuses competing armed Crowd
+Conductor and main Timeline playback/recording. Sequential writes, no
+rollback/atomic or frame/sample-sync guarantee. Native 24/24 built,
+staged and installed; staged Crowd+Chatterino 28/28; strict CTest 5/5
+(151 Qt cases no skips). Installed SHA-256
+fa177665a3d9bdf1b9f3cb55ebe8acc864bd801ba71dc6afcd54a93ff32df847
+both Timeline module layouts. Rollback and logs archived to Windows
+AI-Storage/archives/timeline-production-morph.w7Qx16. Existing normal
+profile and unrelated working-tree changes preserved. See
+docs/PRODUCTION_MORPH.md. Next: shared progress observation and bounded
+overlay presentation integration; persistent look pairs/scheduled cues
+remain future work.
