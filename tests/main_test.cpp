@@ -4,6 +4,7 @@
 #include <QElapsedTimer>
 #include <QScopeGuard>
 #include <QDoubleSpinBox>
+#include <QSpinBox>
 #include <QGraphicsSceneMouseEvent>
 #include <QGraphicsSceneHoverEvent>
 #include <QTest>
@@ -3958,6 +3959,137 @@ private slots:
 		QVERIFY(MacroParameter::writePair(selected->binding, 0.5, selected->bindingY, 8));
 		QCOMPARE(MacroParameter::read(selected->binding).value(), 0.5);
 		QCOMPARE(MacroParameter::read(selected->bindingY).value(), 8.0);
+	}
+
+	void testLinkedMacroEditor()
+	{
+		auto *source = obs_source_create("timeline_parameter_probe", "Link editor primary", nullptr, nullptr);
+		auto *other =
+			obs_source_create("timeline_parameter_probe", "Link editor destination", nullptr, nullptr);
+		QVERIFY(source && other);
+		auto cleanup = qScopeGuard([&] {
+			obs_source_remove(source);
+			obs_source_release(source);
+			obs_source_remove(other);
+			obs_source_release(other);
+		});
+		MacroButton initial;
+		initial.kind = MacroControlKind::Knob;
+		initial.binding = {QString::fromUtf8(obs_source_get_uuid(source)),
+				   {},
+				   "gain",
+				   MacroParameterType::Float};
+		QWidget host;
+		bool configured = false;
+		QTimer::singleShot(0, &host, [&] {
+			auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+			if (!dialog)
+				return;
+			auto *choose = dialog->findChild<QPushButton *>("macro-link-target-0");
+			auto *from = dialog->findChild<QSpinBox *>("macro-link-from-0");
+			auto *to = dialog->findChild<QSpinBox *>("macro-link-to-0");
+			auto *curve = dialog->findChild<QComboBox *>("macro-link-curve-0");
+			auto *buttons = dialog->findChild<QDialogButtonBox *>();
+			if (!choose || !from || !to || !curve || !buttons) {
+				dialog->reject();
+				return;
+			}
+			QTimer::singleShot(0, dialog, [&] {
+				auto *picker = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+				if (!picker || picker == dialog)
+					return;
+				auto *target = picker->findChild<QComboBox *>("macro-parameter-target");
+				auto *property = picker->findChild<QComboBox *>("macro-parameter-property");
+				if (!target || !property) {
+					picker->reject();
+					return;
+				}
+				target->setCurrentIndex(target->findText("Link editor destination"));
+				property->setCurrentIndex(property->findText("Controls / Count"));
+				if (property->currentIndex() >= 0)
+					picker->accept();
+				else
+					picker->reject();
+			});
+			choose->click();
+			from->setValue(75);
+			to->setValue(25);
+			curve->setCurrentIndex(curve->findData("ease-out"));
+			configured = choose->text().contains("Count") &&
+				     buttons->button(QDialogButtonBox::Ok)->isEnabled();
+			if (configured)
+				dialog->accept();
+			else
+				dialog->reject();
+		});
+		const auto edited = editLinkedMacro(&host, initial);
+		QVERIFY(configured && edited);
+		QCOMPARE(edited->links.size(), 1);
+		QCOMPARE(edited->links.first().binding.sourceUuid, QString::fromUtf8(obs_source_get_uuid(other)));
+		QCOMPARE(edited->links.first().from, 75.0);
+		QCOMPARE(edited->links.first().to, 25.0);
+		QCOMPARE(edited->links.first().curve, QString("ease-out"));
+		QCOMPARE(MacroParameter::read(edited->links.first().binding).value(), 4.0);
+	}
+
+	void testLinkedMacroKnob()
+	{
+		auto *source = obs_source_create("timeline_parameter_probe", "Linked primary", nullptr, nullptr);
+		auto *other = obs_source_create("timeline_parameter_probe", "Linked follower", nullptr, nullptr);
+		QVERIFY(source && other);
+		auto cleanup = qScopeGuard([&] {
+			obs_source_remove(source);
+			obs_source_release(source);
+			obs_source_remove(other);
+			obs_source_release(other);
+		});
+		const QString a = QString::fromUtf8(obs_source_get_uuid(source));
+		const QString b = QString::fromUtf8(obs_source_get_uuid(other));
+		const auto makeBinding = [](const QString &uuid, const QString &key, const QString &type) {
+			return QJsonObject{{"sourceUuid", uuid}, {"key", key}, {"type", type}};
+		};
+		const QJsonObject primary = makeBinding(a, "gain", "float");
+		const QJsonArray links{QJsonObject{{"binding", makeBinding(a, "count", "int")},
+						   {"from", 100},
+						   {"to", 0},
+						   {"curve", "linear"}},
+				       QJsonObject{{"binding", makeBinding(b, "gain", "float")},
+						   {"from", 0},
+						   {"to", 100},
+						   {"curve", "ease-in"}}};
+		QJsonObject record{{"id", "linked"},           {"label", "Instrument"}, {"type", -1},
+				   {"control", "linked-knob"}, {"binding", primary},    {"links", links}};
+		QTemporaryDir dir;
+		MacroStripDock dock(nullptr, dir.filePath("macro.json"));
+		QVERIFY(dock.fromJson(QJsonObject{{"version", 1}, {"buttons", QJsonArray{record}}}));
+		const auto persisted = dock.toJson()["buttons"].toArray().first().toObject();
+		QCOMPARE(persisted["control"].toString(), QString("linked-knob"));
+		QCOMPARE(persisted["links"].toArray().size(), 2);
+		dock.resize(600, dock.minimumHeight());
+		dock.show();
+		QCoreApplication::processEvents();
+		auto *dial = dock.findChild<QDial *>("macro-parameter-knob");
+		QVERIFY(dial && dial->isEnabled());
+		const MacroParameterBinding first{a, {}, "gain", MacroParameterType::Float};
+		const MacroParameterBinding second{a, {}, "count", MacroParameterType::Integer};
+		const MacroParameterBinding third{b, {}, "gain", MacroParameterType::Float};
+		dial->setValue(20);
+		QTRY_COMPARE(MacroParameter::read(first).value(), 0.0);
+		QTRY_COMPARE(MacroParameter::read(second).value(), 6.0);
+		QTRY_COMPARE(MacroParameter::read(third).value(), -0.5);
+		QVERIFY(MacroParameter::write(first, 1.0));
+		QTRY_COMPARE(dial->value(), 40);
+		QCOMPARE(MacroParameter::read(second).value(), 6.0);
+		QCOMPARE(MacroParameter::read(third).value(), -0.5);
+		record["links"] =
+			QJsonArray{QJsonObject{{"binding", primary}, {"from", 0}, {"to", 100}, {"curve", "linear"}}};
+		QVERIFY(!dock.fromJson(QJsonObject{{"version", 1}, {"buttons", QJsonArray{record}}}));
+		QCOMPARE(dock.toJson()["buttons"].toArray().first().toObject()["links"].toArray().size(), 2);
+		QVERIFY(MacroParameter::write({b, {}, "enabled", MacroParameterType::Boolean}, 0));
+		dial->setValue(0);
+		QTest::qWait(200);
+		QCOMPARE(MacroParameter::read(first).value(), 1.0);
+		QCOMPARE(MacroParameter::read(second).value(), 6.0);
 	}
 
 	void testMacroXYPadPairBindingsAndGeometry()

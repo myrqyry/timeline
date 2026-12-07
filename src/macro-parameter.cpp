@@ -613,6 +613,47 @@ bool numericPair(const MacroParameterBinding &x, const MacroParameterBinding &y)
 	return numeric(x) && numeric(y) && bindingIdentity(x) != bindingIdentity(y);
 }
 
+bool validLinks(const MacroParameterBinding &primary, const QList<LinkedMapping> &links)
+{
+	if (links.size() > MaxLinkedMappings)
+		return false;
+	QSet<QString> seen{bindingIdentity(primary)};
+	for (const auto &link : links) {
+		const auto identity = bindingIdentity(link.binding);
+		if (!numericPair(primary, link.binding) || seen.contains(identity) || !std::isfinite(link.from) ||
+		    !std::isfinite(link.to) || link.from < 0 || link.from > 100 || link.to < 0 || link.to > 100 ||
+		    std::round(link.from) != link.from || std::round(link.to) != link.to ||
+		    (link.curve != "linear" && link.curve != "ease-in" && link.curve != "ease-out" &&
+		     link.curve != "ease-in-out"))
+			return false;
+		seen.insert(identity);
+	}
+	return true;
+}
+
+std::optional<QList<DefinedValue>> linkedValues(const MacroParameterBinding &primary, double value,
+						const QList<LinkedMapping> &links)
+{
+	if (links.isEmpty() || !validLinks(primary, links) || !std::isfinite(value))
+		return std::nullopt;
+	const auto spec = describe(primary);
+	if (!spec || spec->steps() <= 0)
+		return std::nullopt;
+	const int index = std::clamp(spec->indexOf(value), 0, spec->steps());
+	const double quantized = spec->valueAt(index);
+	const double position = double(index) / spec->steps();
+	QList<DefinedValue> writes{{primary, quantized}};
+	for (const auto &link : links) {
+		const auto target = describe(link.binding);
+		if (!target || target->steps() <= 0)
+			return std::nullopt;
+		const double percent = rampValue({{link.binding, link.from}, link.to, link.curve}, position);
+		const int mapped = int(std::round(target->steps() * percent / 100.0));
+		writes.append({link.binding, target->valueAt(mapped)});
+	}
+	return writes;
+}
+
 bool writePair(const MacroParameterBinding &x, double xValue, const MacroParameterBinding &y, double yValue)
 {
 	if (!numericPair(x, y) || !std::isfinite(xValue) || !std::isfinite(yValue))

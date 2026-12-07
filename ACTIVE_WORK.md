@@ -534,3 +534,23 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   check passes; hosted clang-format 19 and native OBS visual
   qualification for Timeline remain open. Built module not installed
   because the current feature branch has concurrent work; no push.
+
+- Creative broadcast feature F-06 (2026-12-06): linked Macro Strip knobs/sliders
+  drive their primary plus up to four independent numeric OBS parameters,
+  with whole-percent start/end, inversion and four response curves. Reuses
+  exact bindings, existing property schema and 80 ms coalescing; passive
+  readback does not drive followers. Validates all targets before dispatch;
+  independent OBS writes are not transactional. Automation records individual
+  successful writes. Explicit linked serialization fails closed in older readers.
+  RED reproduced absent linked-knob support; GREEN focused knob and nested
+  editor regressions; strict Qt/libobs 151 passes, zero failures/skips, CTest
+  3/3. Real isolated OBS32 native Color Source probe 7/7 on build, install
+  stage and actual installed module (three parameters, two sources, inversion,
+  passive readback and missing follower). Installed matching SHA-256
+  dfd5f13f43920b87de9d9440d83ae634ea8f1bd08703be462b99fe65dd148360
+  atomically to both existing module paths while OBS was closed; retained
+  previous binary in build_x86_64/linked-macro-backup.elH9gg. No ordinary
+  profile edits, restart or push. Actual HyperDSP/HyperShader/Framerot provider
+  combinations, hardware MIDI/OSC control, audio-rate smoothing and shared
+  external modulation remain separate gates. Existing unrelated dirty native
+  automation scripts and CHAT_TRIGGERS.md were preserved.

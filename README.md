@@ -148,6 +148,29 @@ parameter control. Right-click empty strip space and choose **Add** for the same
 | Text entry | Edit a source caption or another exposed string property. |
 | XY controller | Adjust two numeric properties with a single two-axis gesture. |
 
+### Link one control to multiple parameters
+
+Right-click an existing knob or slider and select **Linked parameters…**.
+Choose up to four additional numeric destinations using the same source/filter
+picker as ordinary controls. Each destination has its own start/end percentages
+of its available discrete parameter range and response curve (linear, ease in,
+ease out or ease in/out). Set start above end for an inverted mapping.
+
+The primary binding still supplies the displayed value and readback. Only
+direct user adjustments drive the followers; editing the mapping or changing
+the primary elsewhere does not trigger them. The existing coalesced write
+path is retained. If any destination is unavailable, the control refuses the
+group before its first write. Independent OBS objects are not transactional:
+a target disappearing or changing schema during the dispatch can still cause
+a partial write. Successful writes are recorded individually by automation
+capture.
+
+Linked configurations are saved as explicit linked-knob/linked-slider records.
+Older versions that do not understand these records reject them rather than
+silently discarding destinations; back up your Macro Strip configuration before
+downgrading. This is a generic OBS parameter control, not a dedicated audio-rate
+modulation bus. Prefer provider-owned smoothing for audio-sensitive parameters.
+
 ### Arrange your strips
 
 Create dedicated control banks for scenes, audio, effects or any other part

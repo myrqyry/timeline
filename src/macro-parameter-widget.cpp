@@ -3,6 +3,9 @@
 #include "macro-caption.h"
 #include "interaction-motion.h"
 #include <QDoubleSpinBox>
+#include <QSpinBox>
+#include <QGridLayout>
+#include <array>
 #include <QFontMetrics>
 
 #include <QAbstractSlider>
@@ -641,6 +644,7 @@ public:
 		  binding(button.binding),
 		  kind(button.kind),
 		  toggleValues(button.toggleValues),
+		  links(button.links),
 		  subtitle(button.bottomLabel),
 		  showValue(button.showsLiveCaption())
 	{
@@ -916,9 +920,25 @@ private:
 		const auto value = pending;
 		pending.reset();
 		if (value && isVisible() && isEnabled()) {
-			const bool written = MacroParameter::write(binding, *value);
-			if (written && onCommitted)
-				onCommitted(binding, *value);
+			bool written = false;
+			if (links.isEmpty()) {
+				written = MacroParameter::write(binding, *value);
+				if (written && onCommitted)
+					onCommitted(binding, *value);
+			} else if (const auto values = MacroParameter::linkedValues(binding, *value, links)) {
+				// All destinations are checked before the first write. Independent
+				// OBS objects are not transactional; report each successful write.
+				written = true;
+				for (const auto &entry : *values) {
+					const double v = entry.value.toDouble();
+					if (!MacroParameter::write(entry.binding, v, true)) {
+						written = false;
+						break;
+					}
+					if (onCommitted)
+						onCommitted(entry.binding, v);
+				}
+			}
 			// Readback during a drag must not move the knob under the cursor.
 			// A failed write still invalidates an unavailable binding immediately.
 			if (!written || !(slider && slider->isSliderDown()))
@@ -939,12 +959,19 @@ private:
 			bottom->setText(shown);
 		bottom->setToolTip(showValue ? shown : subtitle);
 		label->setToolTip(title + " · " + shown);
-		setToolTip(label->toolTip() + "\n" + spec->label + " (" + binding.key + ")");
+		setToolTip(label->toolTip() + "\n" + spec->label + " (" + binding.key + ")" +
+			   (links.isEmpty() ? QString() : "\n" + tr("%1 linked destinations").arg(links.size())));
 	}
 	void refresh(bool schema)
 	{
-		if (schema)
+		if (schema) {
 			spec = monitor->describe(binding);
+			linksReady = MacroParameter::validLinks(binding, links);
+			for (const auto &link : links) {
+				const auto target = monitor->describe(link.binding);
+				linksReady = linksReady && target && target->steps() > 0;
+			}
+		}
 		if (toggle && toggleValues) {
 			const auto state = spec ? monitor->toggleState(binding, *spec, *toggleValues) : std::nullopt;
 			const QSignalBlocker block(toggle);
@@ -998,7 +1025,8 @@ private:
 			return;
 		}
 		auto value = spec ? monitor->read(binding) : std::nullopt;
-		const bool valid = spec.has_value() && value.has_value();
+		const bool valid = spec.has_value() && value.has_value() &&
+				   (links.isEmpty() || (linksReady && spec->steps() > 0));
 		if (slider) {
 			const QSignalBlocker block(slider);
 			slider->setEnabled(valid);
@@ -1024,13 +1052,18 @@ private:
 			label->setToolTip(title + " · " + tr("Unavailable"));
 			if (showValue)
 				bottom->setText(tr("Unavailable"));
-			setToolTip(tr("Bound source, filter or property is unavailable. Right-click to edit."));
+			setToolTip(
+				links.isEmpty()
+					? tr("Bound source, filter or property is unavailable. Right-click to edit.")
+					: tr("Primary or linked parameter unavailable. Right-click to edit destinations."));
 		}
 	}
 	MacroUserWrite onCommitted;
 	MacroParameterBinding binding;
 	MacroControlKind kind;
 	std::optional<MacroParameter::ToggleValues> toggleValues;
+	QList<MacroParameter::LinkedMapping> links;
+	bool linksReady = false;
 	std::optional<MacroParameter::Spec> spec;
 	std::optional<double> pending;
 	QAbstractSlider *slider = nullptr;
@@ -1568,7 +1601,147 @@ std::optional<MacroButton> editMacroParameter(QWidget *parent, const MacroButton
 {
 	if (initial.kind == MacroControlKind::XY)
 		return editXYParameter(parent, initial);
-	return editParameter(parent, initial, nullptr);
+	auto result = editParameter(parent, initial, nullptr);
+	if (result && !result->links.isEmpty() &&
+	    ((result->kind != MacroControlKind::Knob && result->kind != MacroControlKind::Slider) ||
+	     !MacroParameter::validLinks(result->binding, result->links)))
+		return std::nullopt;
+	return result;
+}
+
+std::optional<MacroButton> editLinkedMacro(QWidget *parent, const MacroButton &initial)
+{
+	if (initial.kind != MacroControlKind::Knob && initial.kind != MacroControlKind::Slider)
+		return std::nullopt;
+	QDialog dialog(parent);
+	dialog.setWindowTitle(QObject::tr("Linked parameter destinations"));
+	dialog.setMinimumWidth(580);
+	auto *layout = new QVBoxLayout(&dialog);
+	auto *hint = new QLabel(
+		QObject::tr(
+			"Move the primary control to drive these destinations. Start and end are percentages of each destination's range. Reverse them to invert a mapping."),
+		&dialog);
+	hint->setWordWrap(true);
+	layout->addWidget(hint);
+	auto *grid = new QGridLayout;
+	layout->addLayout(grid);
+	grid->addWidget(new QLabel(QObject::tr("Destination"), &dialog), 0, 0);
+	grid->addWidget(new QLabel(QObject::tr("Start"), &dialog), 0, 1);
+	grid->addWidget(new QLabel(QObject::tr("End"), &dialog), 0, 2);
+	grid->addWidget(new QLabel(QObject::tr("Curve"), &dialog), 0, 3);
+	grid->setColumnStretch(0, 1);
+	struct Row {
+		MacroParameterBinding binding;
+		QPushButton *choose, *clear;
+		QSpinBox *from, *to;
+		QComboBox *curve;
+	};
+	std::array<Row, MacroParameter::MaxLinkedMappings> rows{};
+	auto *status = new QLabel(&dialog);
+	status->setWordWrap(true);
+	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+	auto collect = [&] {
+		QList<MacroParameter::LinkedMapping> result;
+		for (const auto &row : rows)
+			if (!row.binding.key.isEmpty())
+				result.append({row.binding, double(row.from->value()), double(row.to->value()),
+					       row.curve->currentData().toString()});
+		return result;
+	};
+	auto validate = [&] {
+		const auto links = collect();
+		bool valid = MacroParameter::validLinks(initial.binding, links);
+		// Removing all links is allowed even when the primary is missing.
+		for (const auto &link : links)
+			valid = valid && MacroParameter::describe(link.binding).has_value();
+		valid = valid && (links.isEmpty() || MacroParameter::describe(initial.binding).has_value());
+		status->setText(valid ? QObject::tr("%1 linked destinations").arg(links.size())
+				      : QObject::tr("Choose distinct, available numeric parameters."));
+		buttons->button(QDialogButtonBox::Ok)->setEnabled(valid);
+	};
+	auto refreshRow = [&](Row &row) {
+		QString text = QObject::tr("Choose parameter…");
+		if (!row.binding.key.isEmpty()) {
+			text = row.binding.key + QObject::tr(" (unavailable)");
+			for (const auto &target : MacroParameter::targets())
+				if (target.sourceUuid == row.binding.sourceUuid &&
+				    target.filterUuid == row.binding.filterUuid)
+					if (const auto spec = MacroParameter::describe(row.binding))
+						text = target.label + " / " + spec->label;
+		}
+		row.choose->setText(text);
+		const bool assigned = !row.binding.key.isEmpty();
+		for (QWidget *widget : {static_cast<QWidget *>(row.from), static_cast<QWidget *>(row.to),
+					static_cast<QWidget *>(row.curve), static_cast<QWidget *>(row.clear)})
+			widget->setEnabled(assigned);
+	};
+	for (int i = 0; i < int(rows.size()); ++i) {
+		auto &row = rows[i];
+		row.choose = new QPushButton(&dialog);
+		row.choose->setObjectName("macro-link-target-" + QString::number(i));
+		row.clear = new QPushButton(QObject::tr("Clear"), &dialog);
+		row.from = new QSpinBox(&dialog);
+		row.to = new QSpinBox(&dialog);
+		row.curve = new QComboBox(&dialog);
+		row.from->setObjectName("macro-link-from-" + QString::number(i));
+		row.to->setObjectName("macro-link-to-" + QString::number(i));
+		row.curve->setObjectName("macro-link-curve-" + QString::number(i));
+		row.clear->setObjectName("macro-link-clear-" + QString::number(i));
+		for (auto *spin : {row.from, row.to}) {
+			spin->setRange(0, 100);
+			spin->setSuffix("%");
+		}
+		row.to->setValue(100);
+		row.curve->addItem(QObject::tr("Linear"), "linear");
+		row.curve->addItem(QObject::tr("Ease in"), "ease-in");
+		row.curve->addItem(QObject::tr("Ease out"), "ease-out");
+		row.curve->addItem(QObject::tr("Ease in/out"), "ease-in-out");
+		if (i < initial.links.size()) {
+			const auto &link = initial.links[i];
+			row.binding = link.binding;
+			row.from->setValue(int(std::round(link.from)));
+			row.to->setValue(int(std::round(link.to)));
+			row.curve->setCurrentIndex(row.curve->findData(link.curve));
+		}
+		grid->addWidget(row.choose, i + 1, 0);
+		grid->addWidget(row.from, i + 1, 1);
+		grid->addWidget(row.to, i + 1, 2);
+		grid->addWidget(row.curve, i + 1, 3);
+		grid->addWidget(row.clear, i + 1, 4);
+		refreshRow(row);
+		QObject::connect(row.choose, &QPushButton::clicked, &dialog, [&, i] {
+			MacroButton target;
+			target.kind = MacroControlKind::Slider;
+			target.binding = rows[i].binding;
+			if (const auto choice =
+				    editParameter(&dialog, target, nullptr, QObject::tr("Choose linked parameter")))
+				rows[i].binding = choice->binding;
+			refreshRow(rows[i]);
+			validate();
+		});
+		QObject::connect(row.clear, &QPushButton::clicked, &dialog, [&, i] {
+			rows[i].binding = {};
+			refreshRow(rows[i]);
+			validate();
+		});
+	}
+	layout->addWidget(status);
+	layout->addWidget(buttons);
+	QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+	QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+	validate();
+	if (dialog.exec() != QDialog::Accepted)
+		return std::nullopt;
+	auto result = initial;
+	result.links = collect();
+	if (!MacroParameter::validLinks(result.binding, result.links))
+		return std::nullopt;
+	if (!result.links.isEmpty()) {
+		const auto spec = MacroParameter::describe(result.binding);
+		if (!spec || !MacroParameter::linkedValues(result.binding, spec->min, result.links))
+			return std::nullopt;
+	}
+	return result;
 }
 
 std::optional<MacroButton> editDefinedParameter(QWidget *parent, const MacroButton &initial,

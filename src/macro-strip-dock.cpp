@@ -595,6 +595,11 @@ void MacroStripDock::rebuildFromModel()
 			QMenu menu;
 			QAction *edit = menu.addAction(QObject::tr("Edit"));
 			QAction *display = menu.addAction(QObject::tr("Labels and appearance…"));
+			QAction *links = nullptr;
+			const auto current = m_model.findById(id);
+			if (current &&
+			    (current->kind == MacroControlKind::Slider || current->kind == MacroControlKind::Knob))
+				links = menu.addAction(QObject::tr("Linked parameters…"));
 			QAction *left =
 				menu.addAction(m_strips[m_activeStrip].vertical ? tr("Move Up") : tr("Move Left"));
 			QAction *right =
@@ -608,7 +613,12 @@ void MacroStripDock::rebuildFromModel()
 				safeThis->editButton(id);
 			else if (picked == display)
 				safeThis->editDisplay(id);
-			else if (picked == left)
+			else if (picked == links) {
+				if (const auto current = safeThis->m_model.findById(id))
+					if (const auto edited = editLinkedMacro(safeThis, *current))
+						if (safeThis)
+							safeThis->m_model.replaceButtonById(id, *edited);
+			} else if (picked == left)
 				safeThis->moveLeft(id);
 			else if (picked == right)
 				safeThis->moveRight(id);

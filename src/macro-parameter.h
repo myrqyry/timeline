@@ -21,6 +21,15 @@ struct DefinedValue {
 	MacroParameterBinding binding;
 	QVariant value;
 };
+struct LinkedMapping {
+	MacroParameterBinding binding;
+	double from = 0, to = 100; // Percent of the destination's current declared range.
+	QString curve = "linear";
+};
+inline constexpr int MaxLinkedMappings = 4;
+bool validLinks(const MacroParameterBinding &primary, const QList<LinkedMapping> &links);
+std::optional<QList<DefinedValue>> linkedValues(const MacroParameterBinding &primary, double value,
+						const QList<LinkedMapping> &links);
 struct ToggleValues {
 	QVariant a, b;
 };

@@ -20,6 +20,7 @@ struct MacroButton {
 	bool themeGridColor = false; // Assigned grid slots can follow their palette role.
 	MacroControlKind kind = MacroControlKind::Action;
 	MacroParameterBinding binding;
+	QList<MacroParameter::LinkedMapping> links;               // Slider/knob followers only.
 	MacroParameterBinding bindingY;                           // XY controls only.
 	std::optional<MacroParameter::ToggleValues> toggleValues; // Non-boolean toggle presets.
 	QString bottomLabel;

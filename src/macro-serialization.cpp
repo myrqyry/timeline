@@ -91,6 +91,18 @@ QJsonObject MacroSerialization::toJsonObject(const MacroButtonModel &model)
 					 : b.kind == MacroControlKind::XY ? "xy"
 									  : "text";
 			obj["binding"] = encodeBinding(b.binding);
+			if (!b.links.isEmpty() &&
+			    (b.kind == MacroControlKind::Slider || b.kind == MacroControlKind::Knob)) {
+				// Old readers must reject, not silently drop the extra destinations.
+				obj["control"] = b.kind == MacroControlKind::Slider ? "linked-slider" : "linked-knob";
+				QJsonArray links;
+				for (const auto &link : b.links)
+					links.append(QJsonObject{{"binding", encodeBinding(link.binding)},
+								 {"from", link.from},
+								 {"to", link.to},
+								 {"curve", link.curve}});
+				obj["links"] = links;
+			}
 			if (b.kind == MacroControlKind::Toggle && b.toggleValues) {
 				obj["toggleA"] = QJsonValue::fromVariant(b.toggleValues->a);
 				obj["toggleB"] = QJsonValue::fromVariant(b.toggleValues->b);
@@ -189,7 +201,10 @@ bool MacroSerialization::fromJsonDocument(const QJsonDocument &doc, MacroButtonM
 				b.gridActions.push_back(cell);
 			}
 		} else if (obj.contains("control")) {
-			const QString kind = obj["control"].toString();
+			QString kind = obj["control"].toString();
+			const bool linked = kind == "linked-slider" || kind == "linked-knob";
+			if (linked)
+				kind = kind.mid(7);
 			const auto binding = decodeBinding(obj["binding"]);
 			const bool preset = kind == "state-toggle";
 			const MacroParameter::ToggleValues values{obj["toggleA"].toVariant(),
@@ -212,6 +227,31 @@ bool MacroSerialization::fromJsonDocument(const QJsonDocument &doc, MacroButtonM
 				 : kind == "xy"                 ? MacroControlKind::XY
 								: MacroControlKind::Text;
 			b.binding = *binding;
+			if (linked || obj.contains("links")) {
+				const auto links = obj["links"].toArray();
+				if (!linked || links.isEmpty() || links.size() > MacroParameter::MaxLinkedMappings) {
+					if (errorMessage)
+						*errorMessage = "Invalid linked macro destinations";
+					return false;
+				}
+				for (const auto &entry : links) {
+					const auto link = entry.toObject();
+					const auto target = decodeBinding(link["binding"]);
+					if (!target || !link["from"].isDouble() || !link["to"].isDouble() ||
+					    !link["curve"].isString()) {
+						if (errorMessage)
+							*errorMessage = "Invalid linked macro mapping";
+						return false;
+					}
+					b.links.append({*target, link["from"].toDouble(), link["to"].toDouble(),
+							link["curve"].toString()});
+				}
+				if (!MacroParameter::validLinks(b.binding, b.links)) {
+					if (errorMessage)
+						*errorMessage = "Invalid or duplicate linked macro destination";
+					return false;
+				}
+			}
 			if (preset)
 				b.toggleValues = values;
 			if (y)
