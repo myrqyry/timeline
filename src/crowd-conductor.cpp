@@ -1,4 +1,7 @@
 #include "crowd-conductor.h"
+#include "shared-synapse/audience_envelope_v1.hpp"
+#include <obs-module.h>
+#include <mutex>
 #include <QAction>
 #include <QComboBox>
 #include <QCoreApplication>
@@ -18,6 +21,24 @@
 #include <cstring>
 
 namespace {
+std::mutex audienceMutex;
+synapse::AudienceEnvelopeV1 audienceSnapshot{};
+uint64_t audienceSession = 0; // GUI thread only.
+void invalidateAudience()
+{
+	std::lock_guard<std::mutex> lock(audienceMutex);
+	audienceSnapshot = {};
+}
+void publishAudience(double level, int participants)
+{
+	synapse::AudienceEnvelopeV1 frame{};
+	frame.timestamp_ns = os_gettime_ns();
+	frame.session = audienceSession;
+	frame.level = float(level);
+	frame.participants = uint32_t(participants);
+	std::lock_guard<std::mutex> lock(audienceMutex);
+	audienceSnapshot = frame;
+}
 bool guiThread()
 {
 	return QCoreApplication::instance() && QThread::currentThread() == QCoreApplication::instance()->thread();
@@ -79,6 +100,17 @@ bool sameValue(const MacroParameter::DefinedValue &entry)
 	return now && std::abs(*now - entry.value.toDouble()) < 1e-6;
 }
 } // namespace
+MODULE_EXPORT bool timeline_audience_envelope_v1(synapse::AudienceEnvelopeV1 *out, uint32_t size)
+{
+	if (!out || size != sizeof(*out))
+		return false;
+	*out = {};
+	std::unique_lock<std::mutex> lock(audienceMutex, std::try_to_lock);
+	if (!lock || !synapse::valid_audience_v1(audienceSnapshot, os_gettime_ns()))
+		return false;
+	*out = audienceSnapshot;
+	return true;
+}
 CrowdConductor::CrowdConductor(MacroStripDock *dock) : dock_(dock)
 {
 	clock_.start();
@@ -109,6 +141,7 @@ CrowdConductor::~CrowdConductor()
 }
 void CrowdConductor::stop(const QString &reason)
 {
+	invalidateAudience();
 	timer_.stop();
 	activity_.reset();
 	last_.clear();
@@ -232,6 +265,9 @@ void CrowdConductor::open()
 	envelope_ = 0;
 	started_ = false;
 	status_ = "Armed";
+	if (++audienceSession == 0)
+		++audienceSession;
+	publishAudience(0, 0);
 	menu_->setText("Timeline Crowd Conductor (armed)");
 	timer_.start();
 }
@@ -274,9 +310,12 @@ void CrowdConductor::tick()
 			stop("Parameter changed externally or disappeared");
 			return;
 		}
-	const double target = CrowdActivity::level(activity_->count(clock_.elapsed()), full_);
-	if (!started_ && target == 0)
+	const int participants = activity_->count(clock_.elapsed());
+	const double target = CrowdActivity::level(participants, full_);
+	if (!started_ && target == 0) {
+		publishAudience(0, participants);
 		return;
+	}
 	started_ = true;
 	envelope_ = CrowdActivity::smooth(envelope_, target);
 	if (std::abs(envelope_ - target) < .005)
@@ -292,8 +331,10 @@ void CrowdConductor::tick()
 		stop("Linked target unavailable");
 		return;
 	}
-	if (std::all_of(values->begin(), values->end(), sameValue))
+	if (std::all_of(values->begin(), values->end(), sameValue)) {
+		publishAudience(envelope_, participants);
 		return;
+	}
 	applying_ = true;
 	for (const auto &entry : *values) {
 		if (!MacroParameter::write(entry.binding, entry.value.toDouble(), true)) {
@@ -319,6 +360,7 @@ void CrowdConductor::tick()
 		}
 		last_.append({entry.binding, *actual});
 	}
+	publishAudience(envelope_, participants);
 }
 void CrowdConductor::frontend(obs_frontend_event event, void *ptr)
 {

@@ -30,4 +30,4 @@ set -e
 grep CROWDMACRO "$root/obs.log" || true
 [[ "$rc" == 0 ]]
 grep -q 'CROWDMACRO failures=0' "$root/obs.log"
-[[ $(grep -c 'CROWDMACRO .*=[1]$' "$root/obs.log") == 9 ]]
+[[ $(grep -c 'CROWDMACRO .*=[1]$' "$root/obs.log") == 20 ]]

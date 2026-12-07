@@ -7,6 +7,8 @@
 #include <QTest>
 #include <QTimer>
 #include <cmath>
+#include <thread>
+#include "../../src/shared-synapse/audience_envelope_v1.hpp"
 #include <QAction>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -136,8 +138,20 @@ void probe()
 	check("real_control", a && b && dial && dial->isEnabled() && menu);
 	if (a && b && dial && dial->isEnabled() && menu) {
 		const auto initial = setting(a, "width"), follower = setting(b, "width");
+		synapse::AudienceEnvelopeV1 frame{};
+		auto *module = obs_get_module("timeline");
+		auto reader = module ? reinterpret_cast<synapse::AudienceEnvelopeReaderV1>(
+					       os_dlsym(obs_get_module_lib(module), "timeline_audience_envelope_v1"))
+				     : nullptr;
+		check("shared_reader_export", reader != nullptr);
+		check("disarmed_unavailable", reader && !synapse::read_audience_v1(frame) && !frame.timestamp_ns);
+		check("wrong_size_refused", reader && !reader(&frame, sizeof(frame) - 1));
+
 		check("arm", arm(menu));
 		QTest::qWait(250);
+		check("armed_idle_snapshot",
+		      synapse::read_audience_v1(frame) && frame.level == 0 && frame.participants == 0);
+		const auto session = frame.session;
 		emitChat("1", "viewer-a");
 		emitChat("2", "viewer-a");
 		emitChat("3", "viewer-b", "replay");
@@ -148,10 +162,23 @@ void probe()
 		emitChat("6", "viewer-b");
 		QTest::qWait(2400);
 		const auto high = setting(a, "width"), linked = setting(b, "width");
+		check("live_shared_envelope", synapse::read_audience_v1(frame) && frame.level > .9f &&
+						      frame.participants == 2 && frame.session == session);
+		const auto old = frame;
+		synapse::AudienceEnvelopeV1 workerFrame{};
+		bool workerOk = false;
+		std::thread worker([&] { workerOk = synapse::read_audience_v1(workerFrame); });
+		worker.join();
+		check("worker_reader", workerOk && workerFrame.session == session && workerFrame.level > .9f);
+
+		check("stale_snapshot_refused",
+		      !synapse::valid_audience_v1(old, old.timestamp_ns + synapse::audience_fresh_ns + 1));
+
 		check("two_viewers_drive_linked_control", high != initial && linked != follower &&
 								  dial->value() > dial->maximum() * 0.55 &&
 								  dial->value() <= dial->maximum() * 0.61);
 		QTest::qWait(8700);
+		check("shared_decay", synapse::read_audience_v1(frame) && frame.level < .3f && frame.participants == 0);
 		check("decays_without_input", setting(a, "width") < high && dial->value() < dial->maximum() * 0.25);
 		// Manual movement must stop the audience rather than fight the operator.
 		dial->setFocus();
@@ -162,7 +189,10 @@ void probe()
 		emitChat("8", "viewer-b");
 		QTest::qWait(500);
 		check("manual_takeover", !menu->text().contains("(armed)") && setting(a, "width") == manual);
+		check("manual_invalidates_snapshot", !synapse::read_audience_v1(frame) && !frame.timestamp_ns);
 		check("rearm", arm(menu));
+		check("new_session", synapse::read_audience_v1(frame) && frame.session != session && frame.level == 0);
+
 		emitChat("9", "viewer-a");
 		emitChat("10", "viewer-b");
 		QTest::qWait(700);
@@ -172,6 +202,7 @@ void probe()
 		emitChat("11", "viewer-c");
 		QTest::qWait(500);
 		check("target_loss_disarms", !menu->text().contains("(armed)") && setting(a, "width") == detached);
+		check("lost_target_invalidates_snapshot", !synapse::read_audience_v1(frame) && !frame.timestamp_ns);
 	} else
 		for (const auto *name : {"arm", "no_unqualified_writes", "two_viewers_drive_linked_control",
 					 "decays_without_input", "manual_takeover", "rearm", "target_loss_disarms"})

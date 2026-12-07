@@ -587,3 +587,16 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   chain in one run are not yet verified. No profile changes, push, or
   separate Chatbus/Overlay Kit changes. Preserved unrelated pre-existing
   native test cleanup edits.
+
+- F-17 shared audience observation: exports timeline_audience_envelope_v1
+  using the canonical Synapse header (byte-identical snapshot in
+  src/shared-synapse). 32-byte caller-owned record, 750 ms monotonic
+  expiry, bounded participant count and normalized level, per-arm session
+  identity, try-lock reader, no private chat fields. Idle/decay heartbeat
+  at 5 Hz; manual/lifecycle/target loss clears observation. Native red
+  confirmed missing export; green staged and installed OBS32 probes 20/20,
+  including worker-thread reader and invalidation/rearm. Installed
+  SHA-256 75706d2cf0f2b6a3d6cef53919d638f14dd7aef37a363cea620867664fe7f80e,
+  rollback build_x86_64/audience-backup.ULGgQw. No normal profile edits.
+  Direct shader/DSP/browser consumer integration and real provider events
+  not yet qualified; this is the shared producer/SDK checkpoint.
