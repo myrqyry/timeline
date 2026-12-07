@@ -611,3 +611,18 @@ channel 183 versus 76 baseline at 90 BPM. Remaining: actual audio sample
 clock, Sound stems, HyperDSP macro routing, playback identity and other
 cue consumers. No install/push. Concurrent chat-trigger docs/scripts
 were deliberately excluded.
+
+## Local media clock follow-up
+
+Added session-only source picker for the musical transport and intent
+heartbeat. Local ffmpeg_source, 100% speed, UUID and local_file path
+binding; missing/stopped/changed sources unavailable, no silent scheduler
+fallback. Automation scheduler unchanged. RED real OBS probe against
+previous build failed new binding checks. GREEN actual local WAV media
+playback + HyperShader transport probe 50/50, including authored beat
+pixel 168 versus 76 nominal blue lane, playback, pause, forward/backward
+seek, changed file, explicit rebind, speed rejection/recovery, stop,
+removal and scheduler isolation. Timeline CTest 5/5. No installation or
+push; existing unrelated native test cleanup edits excluded. Media
+clock is not hardware sample-accurate; file-to-cue identity is manual.
+Next: semantic macro/transition routing and live Sound-derived events.

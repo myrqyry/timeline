@@ -52,6 +52,7 @@ public:
 	synapse_music_intent_v1 musicIntentSnapshot(const mqr_musical_transport_v1 &) const;
 	Q_INVOKABLE bool importMusicIntentFile(const QString &fileName);
 	Q_INVOKABLE void clearMusicIntent();
+	Q_INVOKABLE bool bindMusicMediaSource(const QString &uuid);
 
 	// Receives only successful Macro Strip user writes on the GUI thread.
 	void recordParameterChange(const MacroParameterBinding &binding, double value);
@@ -229,6 +230,7 @@ private:
 	bool showRecordButton = true;
 	bool showEndTimeOnDock = true;
 	MusicIntentTrack musicIntent;
+	QString musicMediaUuid, musicMediaPath;
 	QAction *musicIntentStatus = nullptr;
 	double bpm = 120.0;
 	bool gridToBpm = false;

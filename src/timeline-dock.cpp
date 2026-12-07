@@ -59,6 +59,7 @@ static const std::vector<double> ZOOM_LEVELS = {5.0,   10.0,  15.0,  20.0,  30.0
 						100.0, 150.0, 200.0, 300.0, 500.0, 750.0, 1000.0};
 
 namespace {
+QString musicMediaFile(obs_source_t *source);
 class PinnedTimelineRuler final : public QWidget {
 public:
 	using Painter = std::function<void(QPainter *)>;
@@ -656,6 +657,41 @@ void TimelineDock::setupUi()
 			QMessageBox::warning(this, tr("Music intent cues"), tr("Invalid cue file. Previous track retained."));
 	});
 	musicMenu->addAction(tr("Clear cue track"), this, &TimelineDock::clearMusicIntent);
+	auto *clockMenu = musicMenu->addMenu(tr("Musical clock source"));
+	connect(clockMenu, &QMenu::aboutToShow, this, [this, clockMenu] {
+		clockMenu->clear();
+		auto *schedulerAction = clockMenu->addAction(tr("Timeline playhead"), this, [this] {
+			bindMusicMediaSource({});
+		});
+		schedulerAction->setCheckable(true);
+		schedulerAction->setChecked(musicMediaUuid.isEmpty());
+		struct Picker {
+			TimelineDock *dock;
+			QMenu *menu;
+			QString selected;
+			bool found = false;
+		} picker{this, clockMenu, musicMediaUuid};
+		obs_enum_sources([](void *opaque, obs_source_t *source) {
+			auto &p = *static_cast<Picker *>(opaque);
+			if (musicMediaFile(source).isEmpty())
+				return true;
+			const auto uuid = QString::fromUtf8(obs_source_get_uuid(source));
+			auto *action = p.menu->addAction(QString::fromUtf8(obs_source_get_name(source)), p.dock,
+				[dock = p.dock, uuid] {
+					if (!dock->bindMusicMediaSource(uuid))
+						QMessageBox::warning(dock, tr("Musical clock source"), tr("Local media unavailable. Previous binding retained."));
+				});
+			action->setCheckable(true);
+			action->setChecked(uuid == p.selected);
+			p.found |= uuid == p.selected;
+			return true;
+		}, &picker);
+		if (!musicMediaUuid.isEmpty() && !picker.found) {
+			auto *missing = clockMenu->addAction(tr("Bound media unavailable"));
+			missing->setEnabled(false);
+		}
+	});
+
 
 	auto *fitAction =
 		settingsMenu->addAction(obs_module_text("TimelineDock.ZoomFit"), this, &TimelineDock::onZoomFitClicked);
@@ -1121,8 +1157,65 @@ void TimelineDock::onGridModeChanged(int index)
 	debounceSaveTimer->start();
 }
 
+namespace {
+// Local, normal-speed FFmpeg sources expose a recording-relative clock.
+// Do not claim a network/live/playlist clock identifies the authored song.
+QString musicMediaFile(obs_source_t *source)
+{
+	if (!source || obs_source_removed(source) || !obs_source_enabled(source) ||
+	    QString::fromUtf8(obs_source_get_unversioned_id(source)) != QStringLiteral("ffmpeg_source"))
+		return {};
+	auto *settings = obs_source_get_settings(source);
+	if (!settings)
+		return {};
+	const auto path = obs_data_get_bool(settings, "is_local_file") &&
+				  obs_data_get_int(settings, "speed_percent") == 100
+				  ? QString::fromUtf8(obs_data_get_string(settings, "local_file"))
+				  : QString();
+	obs_data_release(settings);
+	return path;
+}
+}
+
+bool TimelineDock::bindMusicMediaSource(const QString &uuid)
+{
+	if (uuid.isEmpty()) {
+		musicMediaUuid.clear();
+		musicMediaPath.clear();
+		return true;
+	}
+	auto *source = obs_get_source_by_uuid(uuid.toUtf8().constData());
+	const auto path = musicMediaFile(source);
+	if (source)
+		obs_source_release(source);
+	if (path.isEmpty() || !QFileInfo(path).isFile())
+		return false;
+	musicMediaUuid = uuid;
+	musicMediaPath = path;
+	return true;
+}
+
 mqr_musical_transport_v1 TimelineDock::musicalTransportSnapshot() const
 {
+	if (!musicMediaUuid.isEmpty()) {
+		auto *source = obs_get_source_by_uuid(musicMediaUuid.toUtf8().constData());
+		mqr_musical_transport_v1 out{};
+		if (source && musicMediaFile(source) == musicMediaPath) {
+			const auto state = obs_source_media_get_state(source);
+			if (state == OBS_MEDIA_STATE_PLAYING || state == OBS_MEDIA_STATE_PAUSED) {
+				const auto duration = obs_source_media_get_duration(source);
+				const auto position = obs_source_media_get_time(source);
+				// State may change while the source is being read.
+				if (duration > 0 && position >= 0 && position <= duration &&
+				    state == obs_source_media_get_state(source))
+					out = {os_gettime_ns(), double(position), double(duration), bpm,
+					       uint32_t(state == OBS_MEDIA_STATE_PLAYING), 0, 4, 0};
+			}
+		}
+		if (source)
+			obs_source_release(source);
+		return out; // Explicit binding never silently switches back to scheduler.
+	}
 	return {os_gettime_ns(),
 		std::max(0.0, scheduler->getCurrentTime()),
 		std::max(0.0, scheduler->getEndTime()),
@@ -1147,6 +1240,7 @@ bool TimelineDock::importMusicIntentFile(const QString &fileName)
 void TimelineDock::clearMusicIntent()
 {
 	musicIntent.clear();
+	bindMusicMediaSource({});
 	if (musicIntentStatus)
 		musicIntentStatus->setText(tr("No cue track loaded"));
 }

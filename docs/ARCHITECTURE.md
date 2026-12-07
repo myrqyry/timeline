@@ -1170,3 +1170,31 @@ and snapshot validity. A real corrected Rhythm Fighter export with
 was not resolved by importing. The existing HyperShader isolated OBS
 transport probe passed 37 checks, including a real shader pixel reacting
 to an authored pulse. No user profile installation.
+
+### Local media playback clock
+
+Settings → Music intent cues → Musical clock source lets the user select
+the Timeline playhead or an existing local, normal-speed OBS Media Source
+(ffmpeg_source). Selection binds the source UUID and configured file path,
+not its mutable display name. It does not control playback, seek the
+scheduler, run automation actions, or change the configured BPM. The
+existing 16 ms GUI heartbeat reads the media's recording-relative
+position, duration and playing/paused state, publishing the same
+transport and intent ABI with matching timestamps. Paused phase holds
+and intent levels are zero. Opening, buffering, ended, stopped, disabled,
+removed, changed-file, and unsupported-speed sources are unavailable;
+a selected invalid source never falls back to the scheduler. Explicit
+selection can rebind a new file. Clearing the cue track or replacing
+the timeline/collection clears the session-only media selection.
+
+The recording must be the one associated with the cue file; path matching
+does not authenticate the cue provenance or detect replacement of file
+contents at the same path. BPM is still manually set. This is a media
+playhead clock with bounded wall-time prediction, not an audio device
+sample clock or measured end-to-end audio/video synchronization.
+The scheduler remains independent. The isolated real OBS transport
+probe passed 50 checks (including actual WAV playback, seeks, pause,
+shader readback, path replacement, rebind, speed rejection, stop and
+removal). The new binding's native methods were exercised directly;
+the menu's interactive visual appearance was not separately qualified.
+Timeline CTest 5/5 passed. No live profile changes.
