@@ -24,3 +24,18 @@
 **Why:** Agents need authoritative active context; users installing OBS plugins do not need agent instructions. Git history preserves provenance.
 
 **Evidence:** Draft PR #3, `CMakeLists.txt`, `cmake/macos/helpers.cmake`, `AGENTS.md`.
+
+## 2026-12-06 — Shared musical transport follows explicit local media identity
+
+**Decision:** Keep the automation scheduler independent of the musical
+transport. Bind authored music intent to an explicitly selected local
+FFmpeg media source, its UUID and file identity, at unit playback speed.
+Missing, stopped, changed or unsupported sources invalidate the musical
+observation; do not silently switch to the automation clock.
+
+**Why:** Consumers need coherent beat and lyric envelopes through pause,
+seek and source changes without changing scheduled OBS automation.
+
+**Evidence:** `2a1b8aa`, `4aa2046`; 50 native playback/HyperShader
+checks and 14 audience checks on installed Timeline. No hardware
+sample-accuracy or automatic cue-file identity claim.

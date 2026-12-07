@@ -32,6 +32,16 @@ Timeline is an OBS Studio dock plugin for composing and running scheduled OBS ac
 
 ## Verification baseline
 
+- December 6, 2026: committed local media-clock runtime `2a1b8aa`
+  passed all five configured CTest groups and the committed HyperShader
+  50-check transport fixture. Both installed Timeline layouts verified
+  with the same 50 transport and 14 audience checks. Deployment receipt
+  `4aa2046` in ACTIVE_WORK.md. Music intent follows an explicitly bound
+  local FFmpeg source; playback position is not a hardware sample clock.
+  This checkpoint is on the existing runtime-improvements branch, not
+  published main. Other concurrent runtime changes remain unqualified.
+
+
 - November 19, 2026: production source `f6ae128` passed all 101 strict native Qt/libobs tests and installed successfully in OBS32.2.0. Both docks/WebSocket vendor registered under isolated startup; configuration checksums unchanged. Current headless widget screenshots and repeatable capture instructions included. Native interactive acceptance, ramp performance and other platform runtimes remain unverified.
 
 - Before Meristem adoption, draft PR #3 head `54040a4` passed Linux OBS31/OBS32 test jobs and the six Linux/Windows/macOS OBS31/OBS32 build matrix, including formatting. That **does not validate later Meristem changes**.
