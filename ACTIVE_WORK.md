@@ -554,3 +554,16 @@ Implement the accepted 100-item improvement program in [the roadmap](.meristem/T
   combinations, hardware MIDI/OSC control, audio-rate smoothing and shared
   external modulation remain separate gates. Existing unrelated dirty native
   automation scripts and CHAT_TRIGGERS.md were preserved.
+
+- F-06 companion qualification: real installed Timeline, HyperDSP Stereo,
+  HyperShader Ripple Glass and Framerot loaded together under isolated OBS32.
+  Added tests/native/run-linked-macro-companions.sh and its native probe.
+  Initial fixture exposed a shader path outside the isolated asset root;
+  corrected the fixture without relaxing shader security. Two successful
+  runs after correction; final 10/10 checks, measured DSP side-energy fraction
+  0.001279 to 0.718669, shader compile-ready/render-active, codec worker
+  75/75 completed, zero drops/errors. Verified midpoint curves, UUID rename
+  persistence, detach refusal and reattach recovery. Codec worker activity
+  is not a pixel-level proof of the wet/dry blend. No performance certification
+  (software GL fixture), hardware MIDI/OSC or external modulation verification.
+  Exact installed binaries unchanged. No ordinary profile changes or push.
