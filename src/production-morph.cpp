@@ -1,4 +1,6 @@
 #include "production-morph.h"
+#include "production-snapshot.h"
+#include <QHBoxLayout>
 #include "shared-synapse/morph_progress_v1.hpp"
 #include <QDateTime>
 #include <mutex>
@@ -178,6 +180,12 @@ void ProductionMorph::open()
 		easing->addItem(item.first, item.second);
 	easing->setCurrentIndex(easing->findData(easing_));
 	form->addRow("Linked control", target);
+	auto *destination = new QComboBox;
+	destination->setObjectName("morph-destination");
+	destination->addItem("Linked position", "position");
+	destination->addItem("Saved look A", "a");
+	destination->addItem("Saved look B", "b");
+	form->addRow("Destination", destination);
 	form->addRow("Destination position", position);
 	form->addRow("Duration", duration);
 	form->addRow("Curve", easing);
@@ -202,10 +210,22 @@ void ProductionMorph::open()
 		[opacity](int i) { opacity->setEnabled(i > 0); });
 	form->addRow("Browser layer (optional)", browser);
 	form->addRow("Browser destination opacity", opacity);
+	auto *captureA = new QPushButton("Capture / replace A");
+	captureA->setObjectName("morph-capture-a");
+	auto *captureB = new QPushButton("Capture / replace B");
+	captureB->setObjectName("morph-capture-b");
+	auto *captureRow = new QHBoxLayout;
+	captureRow->addWidget(captureA);
+	captureRow->addWidget(captureB);
+	form->addRow("Saved looks", captureRow);
+	auto *lookStatus = new QLabel;
+	lookStatus->setWordWrap(true);
+	form->addRow(lookStatus);
 
-	auto *hint = new QLabel("Session only. Stop using this Tools action or adjust a control manually. "
-				"A changed or missing target aborts the whole morph at its last values. "
-				"Unavailable during Timeline playback/recording, Crowd Conductor, or Studio Mode.");
+	auto *hint = new QLabel(
+		"Saved looks capture native values; browser opacity is the authored value above. Stop using this Tools action or adjust a control manually. "
+		"A changed or missing target aborts the whole morph at its last values. "
+		"Unavailable during Timeline playback/recording, Crowd Conductor, or Studio Mode.");
 	hint->setWordWrap(true);
 	form->addRow(hint);
 	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
@@ -216,6 +236,89 @@ void ProductionMorph::open()
 	connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
 	connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 	const auto original = collection();
+	char *rawDirectory = obs_module_config_path("production-morph-snapshots");
+	const auto directory = QString::fromUtf8(rawDirectory ? rawDirectory : "");
+	bfree(rawDirectory);
+	auto currentShape = [&]() -> std::optional<ProductionSnapshot::Shape> {
+		if (!ready_ || blocked_() || obs_frontend_preview_program_mode_active() || original != collection() ||
+		    target->currentIndex() < 0)
+			return {};
+		const auto chosen = available.at(target->currentIndex());
+		const auto fresh = choices(dock_);
+		if (std::none_of(fresh.begin(), fresh.end(), [&](const auto &entry) {
+			    return entry.id == chosen.id && entry.record == chosen.record;
+		    }))
+			return {};
+		const auto macro = decode(chosen.record);
+		return macro ? ProductionSnapshot::captureShape(*macro) : std::nullopt;
+	};
+	auto slotPath = [&](const QString &slot) {
+		return target->currentIndex() < 0
+			       ? QString()
+			       : ProductionSnapshot::path(directory, original, target->currentData().toString(), slot);
+	};
+	auto loadLook = [&](const QString &slot,
+			    const ProductionSnapshot::Shape &shape) -> std::optional<ProductionSnapshot::Look> {
+		auto saved = ProductionSnapshot::read(slotPath(slot));
+		if (!saved || !ProductionSnapshot::matches(*saved, shape))
+			return {};
+		if (!saved->browser.isEmpty()) {
+			OBSSourceAutoRelease source(obs_get_source_by_uuid(saved->browser.toUtf8().constData()));
+			const auto identity = browserIdentity(source);
+			if (identity.isEmpty() || ProductionSnapshot::hash(identity.toUtf8()) != saved->browserHash ||
+			    browser->findData(saved->browser) < 0)
+				return {};
+		}
+		return saved;
+	};
+	auto refresh = [&] {
+		const auto shape = currentShape();
+		const auto mode = destination->currentData().toString();
+		const bool positional = mode == "position";
+		const auto a = shape ? loadLook("a", *shape) : std::nullopt;
+		const auto b = shape ? loadLook("b", *shape) : std::nullopt;
+		const auto selected = mode == "a" ? a : b;
+		position->setEnabled(positional);
+		browser->setEnabled(positional);
+		captureA->setEnabled(positional && shape.has_value() && !directory.isEmpty());
+		captureB->setEnabled(positional && shape.has_value() && !directory.isEmpty());
+		if (!positional && selected) {
+			browser->setCurrentIndex(browser->findData(selected->browser));
+			opacity->setValue(selected->opacity);
+		}
+		opacity->setEnabled(positional && browser->currentIndex() > 0);
+		buttons->button(QDialogButtonBox::Ok)
+			->setEnabled(shape.has_value() && (positional || selected.has_value()));
+		lookStatus->setText(
+			QString("A: %1 · B: %2")
+				.arg(a ? "Ready" : "Missing or incompatible", b ? "Ready" : "Missing or incompatible"));
+	};
+	auto capture = [&](const QString &slot) {
+		auto shape = currentShape();
+		if (!shape || destination->currentData().toString() != "position")
+			return;
+		const auto uuid = browser->currentData().toString();
+		QString identityHash;
+		if (!uuid.isEmpty()) {
+			OBSSourceAutoRelease source(obs_get_source_by_uuid(uuid.toUtf8().constData()));
+			const auto identity = browserIdentity(source);
+			if (identity.isEmpty()) {
+				lookStatus->setText("Browser source unavailable");
+				return;
+			}
+			identityHash = ProductionSnapshot::hash(identity.toUtf8());
+		}
+		const bool saved =
+			ProductionSnapshot::save(slotPath(slot), *shape, uuid, identityHash, opacity->value());
+		refresh();
+		if (!saved)
+			lookStatus->setText("Capture failed; previous saved file preserved.");
+	};
+	connect(captureA, &QPushButton::clicked, &dialog, [&] { capture("a"); });
+	connect(captureB, &QPushButton::clicked, &dialog, [&] { capture("b"); });
+	connect(target, qOverload<int>(&QComboBox::currentIndexChanged), &dialog, [&] { refresh(); });
+	connect(destination, qOverload<int>(&QComboBox::currentIndexChanged), &dialog, [&] { refresh(); });
+	refresh();
 	const bool accepted = dialog.exec() == QDialog::Accepted;
 	dialog_.clear();
 	if (!accepted || !ready_ || blocked_() || obs_frontend_preview_program_mode_active() ||
@@ -238,12 +341,24 @@ void ProductionMorph::open()
 		stop("Primary unavailable");
 		return;
 	}
-	const auto values = MacroParameter::linkedValues(
+	auto values = MacroParameter::linkedValues(
 		macro->binding, spec->valueAt(int(std::round(spec->steps() * position->value() / 100.0))),
 		macro->links);
 	if (!values) {
 		stop("Linked target unavailable");
 		return;
+	}
+	const auto mode = destination->currentData().toString();
+	std::optional<ProductionSnapshot::Look> saved;
+	if (mode != "position") {
+		const auto shape = currentShape();
+		if (!shape || (saved = loadLook(mode, *shape)) == std::nullopt) {
+			stop("Saved look unavailable");
+			return;
+		}
+		values = shape->values;
+		for (qsizetype i = 0; i < values->size(); ++i)
+			(*values)[i].value = saved->values[i];
 	}
 	QList<Lane> prepared;
 	for (const auto &entry : *values) {
@@ -258,7 +373,7 @@ void ProductionMorph::open()
 				 *live,
 				 *actual});
 	}
-	browserUuid_ = browser->currentData().toString();
+	browserUuid_ = saved ? saved->browser : browser->currentData().toString();
 	browserIdentity_.clear();
 	if (!browserUuid_.isEmpty()) {
 		OBSSourceAutoRelease source(obs_get_source_by_uuid(browserUuid_.toUtf8().constData()));
@@ -268,7 +383,7 @@ void ProductionMorph::open()
 			return;
 		}
 	}
-	browserOpacity_ = opacity->value();
+	browserOpacity_ = saved ? saved->opacity : opacity->value();
 	lanes_ = std::move(prepared);
 	record_ = chosen.record;
 	target_ = chosen.id;

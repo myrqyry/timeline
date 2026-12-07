@@ -67,3 +67,36 @@ Actual OBS32/CEF portable wall qualification 35/35, staged and
 installed. Selected browser alpha 255 to 185 to 102, unrelated
 browser 255 throughout; abort holds. Installed codec 251/251, no
 drops/errors. Overlay Kit 1167 tests/237 files and build passed.
+
+## Reusable A/B looks
+
+Select a linked Macro Strip control in the Production Morph dialog,
+leave Destination at Linked position, and arrange the live values.
+Optionally select a browser and author its destination opacity.
+Capture / replace A or B saves each native parameter independently,
+quantized to its current declared increment; capture never changes
+live settings. To recall, select Saved look A or Saved look B and
+Morph. The current live values become the starting points. Browser
+opacity is the explicitly authored endpoint, not a captured DOM value.
+
+Two JSON slots per linked control are stored under the writable OBS
+module config production-morph-snapshots directory, keyed by collection
+name and control ID. Atomic saves preserve unreadable files; invalid
+version, fingerprint, range, missing target, or changed browser
+identity prevents recall. Browser location is fingerprinted, not stored
+as a URL. Renaming the collection or changing its control ID makes the
+old slot inaccessible; incompatible bindings can be explicitly
+recaptured. No automatic recall at startup. Files are read afresh in
+each dialog, rather than relying on an in-memory cache.
+
+Real OBS32/CEF fixture captures and recalls independently diverged
+DSP stereo width (2 / .7), shader opacity (.57 / .31), codec mix
+(0 / 25), browser scene-item X (120 / -60 px), and authored browser
+opacity (30 / 80%). Tests confirm no capture writes, native geometry,
+unselected-browser isolation, saved files, lost-target and corrupt-file
+refusal and corrupt-file preservation. 50/50 on built, staged and
+installed modules; installed codec 296/296, zero drops/errors.
+Strict CTest 5/5. Process restart persistence is not separately
+qualified. Internal stage-region geometry, arbitrary whole-scene
+snapshots, named preset banks, and scheduled multi-parameter cues
+remain open.

@@ -24,7 +24,7 @@ shader="$cfg/plugins/hypershader/data/shaders/root/filter.ripple_glass.effect"
 test -f "$shader"
 mkdir -p "$cfg/plugins/linked-macro-companions-probe/bin/64bit"
 g++ -std=c++17 -fPIC -shared "$repo/tests/native/linked-macro-companions-probe.cpp" -o "$cfg/plugins/linked-macro-companions-probe/bin/64bit/linked-macro-companions-probe.so" $(pkg-config --cflags --libs Qt6Widgets Qt6Test) -I/usr/include/obs -lobs -lobs-frontend-api
-expected=31
+expected=44
 if [[ -n "${3:-}" ]]; then
     template="$(realpath "$3")"
     export MORPH_BROWSER_FIXTURE="$root/morph-overlay.html"
@@ -38,17 +38,19 @@ html=html.replace(marker,'data-view="wall" data-portable-query="live=0"')
 html=html.replace('</body>','<script>setTimeout(()=>{const el=document.createElement("div");el.style.cssText="position:absolute;inset:0;background:red;z-index:10000";document.querySelector("#overlay-root").append(el);},300);</script></body>')
 Path(sys.argv[2]).write_text(html)
 PYHTML
-    expected=35
+    expected=50
 fi
 printf '[General]\nFirstRun=true\nBrowserHWAccel=false\n' >"$cfg/user.ini"
 printf '[General]\nFirstRun=true\nBrowserHWAccel=false\n' >"$cfg/global.ini"
 python3 - "$cfg/plugin_config/timeline/macro_buttons.json" <<'PYJSON'
-import json,sys
+import json,sys,os
 def binding(parent,child,key,kind):
     return dict(sourceUuid=parent*8+"-"+parent*4+"-"+parent*4+"-"+parent*4+"-"+parent*12,filterUuid=child*8+"-"+child*4+"-"+child*4+"-"+child*4+"-"+child*12,key=key,type=kind)
 record=dict(id="instrument",label="AV instrument",type=-1,control="linked-knob",binding=binding("a","c","width","float"),links=[
     dict(binding=binding("b","d","compose_effect_opacity","float"),**{"from":20,"to":80,"curve":"linear"}),
     dict(binding=binding("b","e","wet_mix","int"),**{"from":40,"to":0,"curve":"ease-in"})])
+placement="ffffffff-ffff-ffff-ffff-ffffffffffff" if os.getenv("MORPH_BROWSER_FIXTURE") else "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+record["links"].append(dict(binding=dict(sourceUuid="scene-item:v1:77777777-7777-7777-7777-777777777777:10:"+placement,filterUuid="",key="position-x",type="float",domain="transform"),**{"from":50,"to":51,"curve":"linear"}))
 with open(sys.argv[1],"w") as f: json.dump(dict(version=1,buttons=[record]),f)
 PYJSON
 set +e

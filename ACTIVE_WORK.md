@@ -664,3 +664,17 @@ profile and unrelated working-tree changes preserved. See
 docs/PRODUCTION_MORPH.md. Next: shared progress observation and bounded
 overlay presentation integration; persistent look pairs/scheduled cues
 remain future work.
+
+## Production Morph A/B checkpoint
+
+Shared browser progress checkpoint committed across Timeline 84a7ca4,
+Overlay Kit 52ef2be, Renderloom a50ebd8. Reusable per-linked-control
+A/B slots now capture independent numeric readbacks (including scene
+item placement), optional explicitly authored browser opacity. Atomic
+per-collection/control slot files, schema fingerprint and browser
+identity guard, corrupt evidence preserved. Native OBS32/CEF 50/50
+built/staged/installed; strict CTest 5/5. Installed SHA-256
+33e4b7992104480f5ff614f721815c164e7a0a2c127caaa5faaa6f12a192d7e1
+both layouts. See docs/PRODUCTION_MORPH.md. Restart persistence not
+separately qualified; next scheduled group cue and internal Overlay
+Kit stage geometry morph. No public deployment or push.

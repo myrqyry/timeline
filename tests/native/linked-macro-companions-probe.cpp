@@ -4,6 +4,9 @@
 #include <QDockWidget>
 #include <QMainWindow>
 #include <QDial>
+#include <QDir>
+#include <QFile>
+#include <QJsonDocument>
 #include <QAction>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -157,11 +160,19 @@ void probe()
 		obs_source_filter_add(video, shader);
 		obs_source_filter_add(video, codec);
 	}
-	auto *scene = obs_scene_create("Companion instrument verification");
+	auto *sceneSource =
+		create("scene", "Companion instrument verification", "77777777-7777-7777-7777-777777777777");
+	auto *scene = sceneSource ? obs_scene_from_source(sceneSource) : nullptr;
+	if (!scene) {
+		check("scene_fixture", false);
+		main->close();
+		return;
+	}
+	obs_sceneitem_t *placement = nullptr;
 	if (audio)
 		obs_scene_add(scene, audio);
 	if (video)
-		obs_scene_add(scene, video);
+		placement = obs_scene_add(scene, video);
 	obs_source_t *browser = nullptr, *decoy = nullptr;
 	const auto fixture = qgetenv("MORPH_BROWSER_FIXTURE");
 	if (!fixture.isEmpty()) {
@@ -176,10 +187,12 @@ void probe()
 			       settings);
 		obs_data_release(settings);
 		if (browser)
-			obs_scene_add(scene, browser);
+			placement = obs_scene_add(scene, browser);
 		if (decoy)
 			obs_scene_add(scene, decoy);
 	}
+	if (placement)
+		obs_sceneitem_set_id(placement, 10);
 	obs_frontend_set_current_scene(obs_scene_get_source(scene));
 	if (dock) {
 		dock->show();
@@ -268,7 +281,8 @@ void probe()
 		check("morph_idle_unavailable", reader && !reader(&frame, sizeof(frame)) && !frame.timestamp);
 		check("morph_wrong_size_refused", reader && !reader(&frame, sizeof(frame) - 1));
 
-		auto startMorph = [&](int percent, int duration, int browserOpacity = -1) {
+		auto startMorph = [&](int percent, int duration, int browserOpacity = -1,
+				      QString destination = "position") {
 			if (!morph)
 				return false;
 			bool accepted = false;
@@ -282,6 +296,14 @@ void probe()
 				auto *curve = dialog->findChild<QComboBox *>("morph-easing");
 				auto *buttons = dialog->findChild<QDialogButtonBox *>();
 				if (target && target->count() && position && time && curve && buttons) {
+					auto *mode = dialog->findChild<QComboBox *>("morph-destination");
+					if (destination != "position") {
+						if (!mode || mode->findData(destination) < 0) {
+							dialog->reject();
+							return;
+						}
+						mode->setCurrentIndex(mode->findData(destination));
+					}
 					position->setValue(percent);
 					time->setValue(duration);
 					curve->setCurrentIndex(curve->findData("linear"));
@@ -415,6 +437,121 @@ void probe()
 		check("reattached_filter_recovers", near(setting(dsp, "width"), 2) &&
 							    near(setting(shader, "compose_effect_opacity"), .8) &&
 							    near(setting(codec, "wet_mix"), 0));
+		auto set = [&](obs_source_t *source, const char *key, double value) {
+			auto *patch = obs_data_create();
+			if (std::strcmp(key, "wet_mix") == 0)
+				obs_data_set_int(patch, key, int(value));
+			else
+				obs_data_set_double(patch, key, value);
+			obs_source_update(source, patch);
+			obs_data_release(patch);
+		};
+		auto capture = [&](const char *slot, int opacity) {
+			bool captured = false;
+			QTimer::singleShot(0, qApp, [&] {
+				auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+				if (!dialog)
+					return;
+				auto *button = dialog->findChild<QPushButton *>(slot);
+				auto *bs = dialog->findChild<QComboBox *>("morph-browser");
+				auto *op = dialog->findChild<QSpinBox *>("morph-browser-opacity");
+				if (button && button->isEnabled()) {
+					if (opacity >= 0 && bs && op) {
+						bs->setCurrentIndex(
+							bs->findData("ffffffff-ffff-ffff-ffff-ffffffffffff"));
+						op->setValue(opacity);
+					}
+					button->click();
+					captured = true;
+				}
+				dialog->reject();
+			});
+			morph->trigger();
+			return captured;
+		};
+		auto move = [&](float x) {
+			if (placement) {
+				vec2 v;
+				obs_sceneitem_get_pos(placement, &v);
+				v.x = x;
+				obs_sceneitem_set_pos(placement, &v);
+			}
+		};
+		auto x = [&] {
+			vec2 v{};
+			if (placement)
+				obs_sceneitem_get_pos(placement, &v);
+			return placement ? v.x : NAN;
+		};
+		move(120);
+		set(shader, "compose_effect_opacity", .57);
+		QTest::qWait(150);
+		check("snapshot_capture_a", capture("morph-capture-a", fixture.isEmpty() ? -1 : 30));
+		check("snapshot_capture_no_write", near(setting(dsp, "width"), 2) &&
+							   near(setting(shader, "compose_effect_opacity"), .57) &&
+							   near(setting(codec, "wet_mix"), 0));
+		move(-60);
+		set(dsp, "width", .7);
+		set(shader, "compose_effect_opacity", .31);
+		set(codec, "wet_mix", 25);
+		QTest::qWait(150);
+		check("snapshot_capture_b", capture("morph-capture-b", fixture.isEmpty() ? -1 : 80));
+		check("snapshot_recall_a", startMorph(50, 600, -1, "a"));
+		QTest::qWait(850);
+		check("snapshot_a_independent_values", near(setting(dsp, "width"), 2) &&
+							       near(setting(shader, "compose_effect_opacity"), .57) &&
+							       near(setting(codec, "wet_mix"), 0));
+		check("snapshot_a_native_placement", near(x(), 120));
+		if (!fixture.isEmpty())
+			check("snapshot_a_browser_endpoint",
+			      std::abs(pixel(browser)[3] - 76) <= 4 && pixel(decoy)[3] > 220);
+		check("snapshot_recall_b", startMorph(50, 600, -1, "b"));
+		QTest::qWait(850);
+		check("snapshot_b_independent_values", near(setting(dsp, "width"), .7) &&
+							       near(setting(shader, "compose_effect_opacity"), .31) &&
+							       near(setting(codec, "wet_mix"), 25));
+		check("snapshot_b_native_placement", near(x(), -60));
+		if (!fixture.isEmpty())
+			check("snapshot_b_browser_endpoint",
+			      std::abs(pixel(browser)[3] - 204) <= 4 && pixel(decoy)[3] > 220);
+		obs_source_filter_remove(video, codec);
+		QTest::qWait(150);
+		check("snapshot_missing_target_no_write", !startMorph(50, 600, -1, "a") &&
+								  near(setting(dsp, "width"), .7) &&
+								  near(setting(shader, "compose_effect_opacity"), .31));
+		obs_source_filter_add(video, codec);
+		QTest::qWait(150);
+		// Verify persistent storage, then simulate an unreadable saved look
+		// within the isolated profile. Explicit capture must not overwrite it.
+		QDir dir(QDir::homePath() + "/.config/obs-studio/plugin_config/timeline/production-morph-snapshots");
+		const auto files = dir.entryList({"*-a.json"}, QDir::Files);
+		QFile file(files.size() == 1 ? dir.filePath(files.first()) : QString());
+		QByteArray original;
+		if (file.open(QIODevice::ReadOnly)) {
+			original = file.readAll();
+			file.close();
+		}
+		check("snapshot_files_persisted",
+		      !original.isEmpty() && dir.entryList({"*-b.json"}, QDir::Files).size() == 1);
+		const QByteArray corrupt = "{invalid snapshot";
+		bool wrote = false;
+		if (!original.isEmpty() && file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+			wrote = file.write(corrupt) == corrupt.size();
+			file.close();
+		}
+		check("snapshot_corrupt_recall_refused",
+		      wrote && !startMorph(50, 600, -1, "a") && near(setting(dsp, "width"), .7) && near(x(), -60));
+		capture("morph-capture-a", -1);
+		QByteArray after;
+		if (file.open(QIODevice::ReadOnly)) {
+			after = file.readAll();
+			file.close();
+		}
+		check("snapshot_corrupt_file_preserved", wrote && after == corrupt);
+		if (wrote && file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+			file.write(original);
+			file.close();
+		}
 	} else {
 		for (const auto *name :
 		     {"minimum_mapping", "midpoint_curves", "maximum_mapping", "rename_retains_binding",
@@ -426,7 +563,7 @@ void probe()
 	for (auto *source : {dsp, shader, codec, audio, video, browser, decoy})
 		if (source)
 			obs_source_release(source);
-	obs_scene_release(scene);
+	obs_source_release(sceneSource);
 	blog(LOG_INFO, "COMPANIONMACRO failures=%d", failures);
 	main->close();
 }
