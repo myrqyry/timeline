@@ -5,6 +5,8 @@ module="$(realpath "$1")"
 streaming="$(realpath "$2")"
 data="$(realpath "$3")"
 url="${4:-https://www.youtube.com/watch?v=aqz-KE-bpKQ}"
+expected=7
+[[ -z "${STREAMING_MEDIA_PROBE_NEXT:-}" ]] || expected=8
 source "$repo/tests/native/automation-runtime.sh"
 root=$(mktemp -d "${TMPDIR:-/tmp}/timeline-streaming-event.XXXXXX")
 echo "Evidence: $root"
@@ -27,7 +29,7 @@ set -e
 echo "OBS EXIT=$rc"
 grep CHATTRIG "$root/obs.log" || true
 [[ "$rc" == 0 ]]
-[[ $(grep -c 'CHATTRIG .*=[1]$' "$root/obs.log") == 7 ]]
+[[ $(grep -c 'CHATTRIG .*=[1]$' "$root/obs.log") == "${expected}" ]]
 ! grep -q 'CHATTRIG .*=[0]$' "$root/obs.log" || exit 1
 # The existing verifier permits an explicitly named probe module only; allow our
 # second user module by removing its single exact inventory line in a private copy.

@@ -710,3 +710,13 @@ natural end and Timeline changed the target scene item. Auto-advance
 and recovery disabled. Built-in FFmpeg media-event regression 12/12
 after extending the probe. No production changes required, no install
 or push. Added reproducible network probe and updated MEDIA_EVENTS.md.
+
+## 2026-12-07 — Media automation queue advancement
+
+Extended the existing Streaming Media Source probe with a second public
+YouTube URL and auto-advance. Actual OBS checks 8/8: initial start,
+manual stop, restart, near-end seek, next item playing with queue
+consumed, and prior completion action applied. Exit 0. Existing
+production behavior sufficient for this case; no production changes.
+Rapid replacement timing remains conservatively fenced, not guaranteed.
+Recovery and audio-only integration remain unqualified.

@@ -359,12 +359,34 @@ static void mediaEventProbe()
 			finish();
 			return;
 		}
+		const auto nextUrl = qEnvironmentVariable("STREAMING_MEDIA_PROBE_NEXT");
+		if (!nextUrl.isEmpty()) {
+			auto *queue = obs_data_create();
+			obs_data_set_bool(queue, "auto_advance", true);
+			obs_data_set_string(queue, "queue", QJsonDocument(QJsonArray{nextUrl}).toJson(QJsonDocument::Compact).constData());
+			obs_source_update(media, queue);
+			obs_data_release(queue);
+		}
 		obs_source_media_set_time(media, duration - 8000);
 		const bool sought = wait(30000, [=] {
 			return obs_source_media_get_time(media) >= duration - 7500 &&
 			       obs_source_media_get_state(media) == OBS_MEDIA_STATE_PLAYING;
 		});
 		check("streaming_near_end_playback", sought);
+		if (!nextUrl.isEmpty()) {
+			const bool advanced = wait(75000, [=] {
+				auto *settings = obs_source_get_settings(media);
+				const bool next = QString::fromUtf8(obs_data_get_string(settings, "url")) == nextUrl &&
+						  QJsonDocument::fromJson(obs_data_get_string(settings, "queue")).array().isEmpty();
+				obs_data_release(settings);
+				return next && obs_source_media_get_state(media) == OBS_MEDIA_STATE_PLAYING &&
+				       obs_source_media_get_time(media) > 500;
+			});
+			check("streaming_auto_advanced", advanced);
+			check("streaming_auto_advance_completion", !obs_sceneitem_visible(ended));
+			finish();
+			return;
+		}
 		const bool completed = wait(30000, [=] {
 			return obs_source_media_get_state(media) == OBS_MEDIA_STATE_ENDED &&
 			       !obs_sceneitem_visible(ended);
