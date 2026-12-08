@@ -19,6 +19,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QPlainTextEdit>
 #include <QHBoxLayout>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -912,6 +913,30 @@ void ChatTriggers::open()
 						     : "Stored variables are invalid; variable actions disabled.");
 	status->setWordWrap(true);
 	conditionForm->addRow(status);
+	// Automation is suspended for the lifetime of this editor, so this is a
+	// stable, collection-local snapshot, not an independently editable store.
+	auto *inspect = new QPushButton("Show stored variables");
+	inspect->setObjectName("automation-variable-inspect");
+	inspect->setCheckable(true);
+	inspect->setEnabled(variables_.valid());
+	conditionForm->addRow(inspect);
+	auto *snapshot = new QPlainTextEdit;
+	snapshot->setObjectName("automation-variable-snapshot");
+	snapshot->setAccessibleName("Stored automation variables");
+	snapshot->setReadOnly(true);
+	snapshot->setLineWrapMode(QPlainTextEdit::NoWrap);
+	snapshot->setMaximumHeight(140);
+	QStringList rows;
+	const auto &values = variables_.values();
+	for (auto it = values.constBegin(); it != values.constEnd(); ++it)
+		rows.append(QString("%1 = %2").arg(it.key()).arg(it.value().toInt()));
+	snapshot->setPlainText(rows.isEmpty() ? QStringLiteral("No stored variables.") : rows.join(QLatin1Char('\n')));
+	conditionForm->addRow(snapshot);
+	snapshot->hide();
+	connect(inspect, &QPushButton::toggled, &dialog, [inspect, snapshot](bool shown) {
+		inspect->setText(shown ? "Hide stored variables" : "Show stored variables");
+		snapshot->setVisible(shown);
+	});
 	auto updateCondition = [&] {
 		const bool gated = !conditionOp->currentData().toString().isEmpty();
 		conditionName->setEnabled(gated);

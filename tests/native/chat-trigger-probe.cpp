@@ -12,6 +12,7 @@
 #include <QLineEdit>
 #include <QMainWindow>
 #include <QPushButton>
+#include <QPlainTextEdit>
 #include <QTimer>
 #include <QSpinBox>
 #include <QFile>
@@ -1029,9 +1030,19 @@ static void workflowEditorProbe()
 		}
 		check("workflow_containment", triggerNode->isAncestorOf(trigger) && conditionNode->isAncestorOf(op) &&
 						      actionNode->isAncestorOf(kind));
-		check("workflow_default_fields", cmd->isVisible() && !timer->isVisible() && targetBox->isVisible() &&
-							 !path->isVisible() && !variable->isVisible() &&
-							 !conditionName->isVisible());
+		auto *inspect = dialog->findChild<QPushButton *>("automation-variable-inspect");
+		auto *snapshot = dialog->findChild<QPlainTextEdit *>("automation-variable-snapshot");
+		bool emptyInspector = inspect && snapshot && snapshot->isReadOnly() && snapshot->isHidden();
+		if (emptyInspector) {
+			inspect->click();
+			emptyInspector = snapshot->isVisible() && snapshot->toPlainText() == "No stored variables.";
+			inspect->click();
+			emptyInspector &= snapshot->isHidden();
+		}
+		check("workflow_default_fields_and_empty_inspector",
+		      cmd->isVisible() && !timer->isVisible() && targetBox->isVisible() &&
+			      !path->isVisible() && !variable->isVisible() && !conditionName->isVisible() &&
+			      emptyInspector);
 		trigger->setCurrentIndex(trigger->findData("timer"));
 		kind->setCurrentIndex(kind->findData("timeline"));
 		op->setCurrentIndex(op->findData(">="));
@@ -1441,8 +1452,16 @@ static void probe()
 		QTimer::singleShot(1250, main, [=] {
 			emitChat("pending-before-edit");
 			pressAutomation(1);
-			QTimer::singleShot(100, main, [] {
+			bool storedInspector = false;
+			QTimer::singleShot(100, main, [&storedInspector] {
 				if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget())) {
+					auto *inspect = dialog->findChild<QPushButton *>("automation-variable-inspect");
+					auto *snapshot = dialog->findChild<QPlainTextEdit *>("automation-variable-snapshot");
+					if (inspect && snapshot) {
+						inspect->click();
+						storedInspector = snapshot->isVisible() && snapshot->isReadOnly() &&
+								  snapshot->toPlainText() == "points = 2";
+					}
 					emitChat("during-edit");
 					pressAutomation(1);
 					dialog->reject();
@@ -1450,7 +1469,8 @@ static void probe()
 			});
 			menu->trigger();
 			QCoreApplication::processEvents();
-			check("editing_cancels_pending", obs_sceneitem_visible(item));
+			check("editing_cancels_pending_and_shows_stored_variable",
+			      obs_sceneitem_visible(item) && storedInspector);
 			QCoreApplication::processEvents();
 			check("hotkey_editing_cancels_pending", obs_sceneitem_visible(other));
 			const auto id = automationHotkey(1);

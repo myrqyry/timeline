@@ -678,3 +678,12 @@ built/staged/installed; strict CTest 5/5. Installed SHA-256
 both layouts. See docs/PRODUCTION_MORPH.md. Restart persistence not
 separately qualified; next scheduled group cue and internal Overlay
 Kit stage geometry morph. No public deployment or push.
+
+## 2026-12-07 — Automation variable inspector
+
+Expandable, read-only collection-local integer snapshot in Condition node.
+Automation is suspended while editing; corrupt storage remains disabled
+and preserved. RED isolated workflow probe failed on missing inspector;
+GREEN workflow 14/14, native chat/restart/legacy 70/70, strict CTest 5/5.
+No schema changes or install. Concurrent native runner cleanup excluded.
+Next: UUID-scoped native media playback triggers, with lifecycle fencing.
