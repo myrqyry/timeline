@@ -1,7 +1,27 @@
 #!/usr/bin/env bash
-# Source after creating the disposable evidence directory. System OBS modules
-# otherwise leak into even a fresh HOME, including third-party unload code.
-# Follow the existing run-macro-layout.sh mount-namespace pattern.
+# Run from the runner shell, not from command substitution, so its EXIT trap
+# sees the probe's final status. Preserve failed runs for diagnosis.
+automation_runtime_create_scratch() {
+  root=$(mktemp -d -- "${TMPDIR:-/tmp}/$1.XXXXXX") || return
+  trap 'automation_runtime_finish_scratch "$?" "$root"' EXIT
+  echo "Evidence: $root"
+}
+
+automation_runtime_finish_scratch() {
+  local status="$1" scratch="$2"
+  if [[ "$status" -ne 0 || "${OBS_TEST_KEEP_EVIDENCE:-}" == 1 ]]; then
+    echo "Evidence retained: $scratch" >&2
+  elif ! rm -rf -- "$scratch"; then
+    echo "Could not clean test scratch: $scratch" >&2
+    return 1
+  else
+    echo "Removed successful test scratch: $scratch"
+  fi
+  return "$status"
+}
+
+# System OBS modules otherwise leak into even a fresh HOME, including
+# third-party unload code. Follow run-macro-layout.sh's mount namespace.
 automation_runtime_setup() {
   local root="$1"
   automation_probe="$2"

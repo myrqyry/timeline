@@ -26,6 +26,9 @@ public:
 
 private:
 	void open();
+	void openInspector();
+	void trace(const QString &stage, quint64 count = 1);
+	QString traceSnapshot() const;
 	void invalidate();
 	void receive(calldata_t *data);
 	void dispatch(int index, const QJsonObject &rule);
@@ -69,7 +72,10 @@ private:
 	static void save(obs_data_t *data, bool saving, void *ptr);
 	static bool validRule(const QJsonObject &rule);
 	Run run_;
-	QPointer<QAction> menu_;
+	QPointer<QAction> menu_, inspectorMenu_;
+	QPointer<QDialog> inspector_;
+	QHash<QString, quint64> traceCounts_;
+	QQueue<QString> traceRecent_;
 	QPointer<QDialog> dialog_;
 	AutomationSequenceQueue sequences_;
 	AutomationVariables variables_;

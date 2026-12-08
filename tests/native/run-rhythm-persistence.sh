@@ -2,9 +2,8 @@
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 module="$(realpath "$1")"
-root=$(mktemp -d /tmp/timeline-chat-trigger.XXXXXX)
-echo "Evidence: $root"
 source "$repo/tests/native/automation-runtime.sh"
+automation_runtime_create_scratch timeline-chat-trigger
 automation_runtime_setup "$root" chat-trigger-probe
 g++ -std=c++17 -fPIC -shared "$repo/tests/native/chat-trigger-probe.cpp" -o "$root/probe.so" $(pkg-config --cflags --libs Qt6Widgets) -I/usr/include/obs -lobs -lobs-frontend-api
 home="$root/home";cfg="$home/.config/obs-studio"
@@ -51,7 +50,7 @@ PY2
   automation_runtime_verify "$root/$phase.log"
   [[ "$rc" == 0 ]]
   grep CHATTRIG "$root/$phase.log"
-  ! grep -q 'CHATTRIG .*=[0]$' "$root/$phase.log"
+  ! grep -q 'CHATTRIG .*=[0]$' "$root/$phase.log" || exit 1
   if [[ "$phase" != seed ]]; then
     python3 - "$scene" "$phase" "$root/expected.txt" <<'PY2'
 import json,pathlib,sys

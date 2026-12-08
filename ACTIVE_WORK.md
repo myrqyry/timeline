@@ -733,3 +733,16 @@ reward 10/10 and strict CTest 5/5. Native test uses generated normalized
 events, not a live provider; dedupe not durable exactly-once, no bulk grants,
 viewer conditions/chains, chat replies or public overlay. Documented in
 docs/VIEWER_COUNTERS.md. No install or push.
+
+## 2026-12-07 — Automation inspector
+
+Added a separate modeless native Tools window with a 500 ms read-only
+snapshot, fixed-label session counters and 100 noteworthy outcomes, without
+pausing automation or retaining payloads/identities. Existing receipt,
+dedupe, gates, viewer batches, action and sequence result paths instrumented;
+admission distinct from reported completion, not a full sequence lifecycle
+journal. RED existing viewer test fails absent inspector; GREEN native viewer
+8/8, chat/restart/legacy 70/70 including inspector assertions. Existing
+unrelated runner/doc edits left untouched. No cross-process Overlay Kit or
+Synapse bridge, live provider qualification, install or push. See
+docs/AUTOMATION_INSPECTOR.md.

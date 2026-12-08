@@ -338,6 +338,9 @@ scoped, not durable exactly-once delivery. This is not an external authorization
 ## Validation
 
 Run `tests/native/run-chat-trigger.sh build_x86_64/timeline.so` on Linux OBS32.
+Successful runs of these native automation probes remove their temporary
+evidence folders. Failures keep the folder shown in the output; set
+`OBS_TEST_KEEP_EVIDENCE=1` to keep evidence from a successful run as well.
 The test stages Timeline and a separate synthetic producer/probe module in a
 disposable OBS home. It opens the actual Tools dialog, saves direct, variable, gated and sequence rules,
 publishes the Chatterino12 signal shape, observes actual libobs scene-item

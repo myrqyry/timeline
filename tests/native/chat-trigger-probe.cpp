@@ -110,6 +110,25 @@ static void emitReward(const QString &platform, const QString &id, const QString
 	signal_handler_signal(obs_get_signal_handler(), "chatterino7_chat_event_v1", &cd);
 	calldata_free(&cd);
 }
+static bool inspectAutomationTrace(QMainWindow *main, const QStringList &expected)
+{
+	auto *menu = main->findChild<QAction *>("timeline-automation-inspector");
+	if (!menu)
+		return false;
+	menu->trigger();
+	auto *dialog = main->findChild<QDialog *>("timeline-automation-inspector-dialog");
+	auto *snapshot = dialog ? dialog->findChild<QPlainTextEdit *>("timeline-automation-inspector-snapshot") : nullptr;
+	bool ok = dialog && !dialog->isModal() && snapshot && snapshot->isReadOnly();
+	if (snapshot) {
+		const auto text = snapshot->toPlainText();
+		for (const auto &entry : expected)
+			ok &= text.contains(entry);
+		ok &= !text.contains("alice2") && !text.contains("!points") && !text.contains("reward-points");
+	}
+	if (dialog)
+		dialog->close();
+	return ok;
+}
 static void viewerCounterProbe()
 {
 	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
@@ -188,7 +207,9 @@ static void viewerCounterProbe()
 		emitReward("twitch", "v7", "reward-points", "room", "live", "unfulfilled", 0, {}, false, "8", "bob");
 		emitReward("twitch", "v7", "reward-points", "room", "live", "fulfilled", 0, {}, false, "8", "bob");
 		QCoreApplication::processEvents();
-		check("viewer_burst_dedup_isolation", inspect("bob [8] = 7\nalice2 [7] = 4"));
+		check("viewer_burst_dedup_isolation", inspect("bob [8] = 7\nalice2 [7] = 4") &&
+		      inspectAutomationTrace(main, {"Social events received: 9", "Duplicate event: 2",
+		                                   "No matching rule: 2", "Non-live event: 1", "Viewer updates applied: 4"}));
 		// Editing invalidates queued work, even if it is admitted just before open.
 		emitChat("v8", "room", "7", "live", "!points", "alice2");
 		check("viewer_edit_cancels_pending", inspect("bob [8] = 7\nalice2 [7] = 4"));
@@ -1791,7 +1812,9 @@ static void probe()
 			menu->trigger();
 			QCoreApplication::processEvents();
 			check("editing_cancels_pending_and_shows_stored_variable",
-			      obs_sceneitem_visible(item) && storedInspector);
+			      obs_sceneitem_visible(item) && storedInspector &&
+				      inspectAutomationTrace(main, {"No matching rule: 3", "Duplicate event: 1",
+				                                   "Non-live event: 1", "Rule cooldown: 1", "Action applied:"}));
 			QCoreApplication::processEvents();
 			check("hotkey_editing_cancels_pending", obs_sceneitem_visible(other));
 			const auto id = automationHotkey(1);

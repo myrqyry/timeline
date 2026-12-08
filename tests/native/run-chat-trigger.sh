@@ -2,9 +2,8 @@
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 module="$(realpath "$1")"
-root=$(mktemp -d /tmp/timeline-chat-trigger.XXXXXX)
-echo "Evidence: $root"
 source "$repo/tests/native/automation-runtime.sh"
+automation_runtime_create_scratch timeline-chat-trigger
 automation_runtime_setup "$root" chat-trigger-probe
 g++ -std=c++17 -fPIC -shared "$repo/tests/native/chat-trigger-probe.cpp" -o "$root/probe.so" $(pkg-config --cflags --libs Qt6Widgets) -I/usr/include/obs -lobs -lobs-frontend-api
 home="$root/home";cfg="$home/.config/obs-studio"
@@ -22,7 +21,7 @@ echo "OBS_EXIT=$rc"
 grep CHATTRIG "$root/obs.log" || true
 [[ "$rc" == 0 ]]
 [[ $(grep -c 'CHATTRIG .*=[1]$' "$root/obs.log") == 53 ]]
-! grep -q 'CHATTRIG .*=[0]$' "$root/obs.log"
+! grep -q 'CHATTRIG .*=[0]$' "$root/obs.log" || exit 1
 
 # Verify the exact saved binding is loaded by a second actual OBS process.
 set +e
@@ -34,7 +33,7 @@ echo "RESTART_EXIT=$rc"
 grep CHATTRIG "$root/restart.log" || true
 [[ "$rc" == 0 ]]
 [[ $(grep -c 'CHATTRIG .*=[1]$' "$root/restart.log") == 14 ]]
-! grep -q 'CHATTRIG .*=[0]$' "$root/restart.log"
+! grep -q 'CHATTRIG .*=[0]$' "$root/restart.log" || exit 1
 
 # Simulate the previous released storage shape using the original rule's data.
 # This edits only the disposable test collection, never a user collection.
@@ -64,7 +63,7 @@ echo "LEGACY_EXIT=$rc"
 grep CHATTRIG "$root/legacy.log" || true
 [[ "$rc" == 0 ]]
 [[ $(grep -c 'CHATTRIG .*=[1]$' "$root/legacy.log") == 3 ]]
-! grep -q 'CHATTRIG .*=[0]$' "$root/legacy.log"
+! grep -q 'CHATTRIG .*=[0]$' "$root/legacy.log" || exit 1
 python3 - "$cfg/basic/scenes" <<'PY2'
 import json,pathlib,sys
 docs=[json.loads(p.read_text()) for p in pathlib.Path(sys.argv[1]).glob("*.json")]

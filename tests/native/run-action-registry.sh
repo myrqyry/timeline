@@ -2,9 +2,8 @@
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 module="$(realpath "$1")"
-root=$(mktemp -d /tmp/timeline-action-registry.XXXXXX)
-echo "Evidence: $root"
 source "$repo/tests/native/automation-runtime.sh"
+automation_runtime_create_scratch timeline-action-registry
 automation_runtime_setup "$root" action-registry-probe
 g++ -std=c++17 -fPIC -shared "$repo/tests/native/action-registry-probe.cpp" -o "$root/probe.so" $(pkg-config --cflags --libs Qt6Widgets) -I/usr/include/obs -lobs -lobs-frontend-api
 home="$root/home";cfg="$home/.config/obs-studio"
@@ -22,4 +21,4 @@ echo "OBS_EXIT=$rc"
 grep ACTIONREG "$root/obs.log" || true
 [[ "$rc" == 0 ]]
 [[ $(grep -c 'ACTIONREG .*=[1]$' "$root/obs.log") == 48 ]]
-! grep -q 'ACTIONREG .*=[0]$' "$root/obs.log"
+! grep -q 'ACTIONREG .*=[0]$' "$root/obs.log" || exit 1

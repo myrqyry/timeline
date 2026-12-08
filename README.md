@@ -43,6 +43,14 @@ Real recording start/stop and controlled chat/reward events are qualified;
 authenticated reward delivery and live streaming/replay lifecycle events
 remain separately unqualified.
 
+Timeline also supports [native media playback triggers](docs/MEDIA_EVENTS.md),
+[production morphs](docs/PRODUCTION_MORPH.md), and persistent
+[viewer counters and leaderboards](docs/VIEWER_COUNTERS.md).
+Open **Tools → Timeline Automation Inspector** to inspect session counters
+and recent rule outcomes without pausing automation. See the
+[inspector guide](docs/AUTOMATION_INSPECTOR.md) for the privacy boundary,
+readiness and event/completion distinctions.
+
 ## Timeline
 
 Build reusable sequences without leaving OBS.

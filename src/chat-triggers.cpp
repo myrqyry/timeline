@@ -12,6 +12,8 @@
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QScrollArea>
+#include <QScrollBar>
+#include <algorithm>
 #include <QScreen>
 #include <QResizeEvent>
 #include <QJsonDocument>
@@ -412,6 +414,11 @@ ChatTriggers::ChatTriggers(Run run)
 		menu_->setObjectName("timeline-chat-triggers");
 		connect(menu_, &QAction::triggered, this, [this] { open(); });
 	}
+	inspectorMenu_ = static_cast<QAction *>(obs_frontend_add_tools_menu_qaction("Timeline Automation Inspector"));
+	if (inspectorMenu_) {
+		inspectorMenu_->setObjectName("timeline-automation-inspector");
+		connect(inspectorMenu_, &QAction::triggered, this, [this] { openInspector(); });
+	}
 	obs_frontend_add_save_callback(save, this);
 	obs_frontend_add_event_callback(frontend, this);
 	signal_handler_connect_global(obs_get_signal_handler(), signal, this);
@@ -432,6 +439,10 @@ ChatTriggers::~ChatTriggers()
 		dialog_->reject();
 	if (menu_)
 		delete menu_.data();
+	if (inspector_)
+		delete inspector_.data();
+	if (inspectorMenu_)
+		delete inspectorMenu_.data();
 }
 bool ChatTriggers::validRule(const QJsonObject &rule)
 {
@@ -579,6 +590,7 @@ void ChatTriggers::suspendInputs()
 	disconnectMedia();
 	intervalTimer_.stop();
 	timerDue_.clear();
+	trace("Viewer updates cancelled", quint64(viewerPending_.size()));
 	viewerPending_.clear();
 }
 void ChatTriggers::resumeInputs()
@@ -742,8 +754,83 @@ void ChatTriggers::invalidate()
 	seen_.clear();
 	seenOrder_.clear();
 	lastDispatch_.clear();
+	trace("Rule cancelled", quint64(pending_.size()));
 	pending_.clear();
 }
+void ChatTriggers::trace(const QString &stage, quint64 count)
+{
+	if (!count)
+		return;
+	auto &total = traceCounts_[stage];
+	total += qMin(count, std::numeric_limits<quint64>::max() - total);
+	// Do not let routine unrelated messages crowd out action evidence.
+	if (stage == "Social events received" || stage == "No matching rule")
+		return;
+	if (traceRecent_.size() >= 100)
+		traceRecent_.dequeue();
+	traceRecent_.enqueue(QString("%1  %2%3").arg(clock_.elapsed()).arg(stage,
+		count > 1 ? QString(" (%1)").arg(count) : QString()));
+}
+
+QString ChatTriggers::traceSnapshot() const
+{
+	QStringList rows;
+	rows << QString("Automation: %1").arg(!ready_ ? "not ready" : dialog_ ? "editing (paused)" :
+		obs_frontend_preview_program_mode_active() ? "Studio Mode (paused)" : "ready");
+	rows << QString("Enabled rules: %1 / %2").arg(std::count_if(rules_.constBegin(), rules_.constEnd(),
+		[](const QJsonValue &value) { return value.toObject()["enabled"].toBool(); })).arg(rules_.size());
+	static const char *labels[] = {"Social events received", "Input paused", "No rules configured",
+		"Malformed event", "Non-live event", "Unsupported or stale event", "No matching rule", "Duplicate event",
+		"Viewer updates queued", "Viewer updates applied", "Viewer updates refused", "Viewer updates cancelled",
+		"Rule cooldown", "Rule queued", "Rule cancelled", "Condition unavailable or changed",
+		"Action applied", "Action refused", "Chain applied", "Chain refused or incomplete",
+		"Sequence admitted", "Sequence queued", "Sequence refused", "Sequence completed", "Sequence incomplete"};
+	for (const auto *label : labels)
+		rows << QString("%1: %2").arg(label).arg(traceCounts_.value(QString::fromLatin1(label)));
+	rows << "" << "Recent outcomes (milliseconds since plugin load; newest first)";
+	for (auto it = traceRecent_.crbegin(); it != traceRecent_.crend(); ++it)
+		rows << *it;
+	return rows.join(QLatin1Char('\n'));
+}
+
+void ChatTriggers::openInspector()
+{
+	if (inspector_) {
+		inspector_->show();
+		inspector_->raise();
+		return;
+	}
+	auto *dialog = new QDialog(static_cast<QWidget *>(obs_frontend_get_main_window()));
+	inspector_ = dialog;
+	dialog->setObjectName("timeline-automation-inspector-dialog");
+	dialog->setWindowTitle("Timeline Automation Inspector");
+	dialog->setAttribute(Qt::WA_DeleteOnClose);
+	auto *layout = new QVBoxLayout(dialog);
+	auto *hint = new QLabel("Session-local counts and recent outcomes. No message contents or viewer identities. "
+		"Sequence admission is not completion. Observing does not pause automation.");
+	hint->setWordWrap(true);
+	layout->addWidget(hint);
+	auto *snapshot = new QPlainTextEdit(dialog);
+	snapshot->setObjectName("timeline-automation-inspector-snapshot");
+	snapshot->setAccessibleName("Automation diagnostics");
+	snapshot->setReadOnly(true);
+	snapshot->setLineWrapMode(QPlainTextEdit::NoWrap);
+	layout->addWidget(snapshot, 1);
+	auto *timer = new QTimer(dialog);
+	connect(timer, &QTimer::timeout, dialog, [this, snapshot] {
+		const auto text = traceSnapshot();
+		if (snapshot->toPlainText() == text || snapshot->textCursor().hasSelection())
+			return;
+		const int position = snapshot->verticalScrollBar()->value();
+		snapshot->setPlainText(text);
+		snapshot->verticalScrollBar()->setValue(position);
+	});
+	snapshot->setPlainText(traceSnapshot());
+	timer->start(500);
+	dialog->resize(570, 680);
+	dialog->show();
+}
+
 void ChatTriggers::open()
 {
 	if (!ready_)
@@ -756,6 +843,7 @@ void ChatTriggers::open()
 	suspendInputs();
 	++generation_;
 	sequences_.cancel();
+	trace("Rule cancelled", quint64(pending_.size()));
 	pending_.clear();
 	const auto generation = generation_;
 	QDialog dialog(static_cast<QWidget *>(obs_frontend_get_main_window()));
@@ -1578,16 +1666,27 @@ void ChatTriggers::signal(void *ptr, const char *name, calldata_t *data)
 }
 void ChatTriggers::receive(calldata_t *data)
 {
-	if (!ready_ || dialog_ || rules_.isEmpty() || obs_frontend_preview_program_mode_active())
+	trace("Social events received");
+	if (!ready_ || dialog_ || obs_frontend_preview_program_mode_active()) {
+		trace("Input paused");
 		return;
+	}
+	if (rules_.isEmpty()) {
+		trace("No rules configured");
+		return;
+	}
 	const char *raw = nullptr;
-	if (!calldata_get_string(data, "json", &raw) || !raw)
+	if (!calldata_get_string(data, "json", &raw) || !raw) {
+		trace("Malformed event");
 		return;
+	}
 	size_t length = 0;
 	while (length <= 65536 && raw[length])
 		++length;
-	if (!length || length > 65536)
+	if (!length || length > 65536) {
+		trace("Malformed event");
 		return;
+	}
 	const auto event = QJsonDocument::fromJson(QByteArray(raw, int(length))).object();
 	const auto type = event["type"].toString();
 	const auto platform = event["platform"].toString();
@@ -1595,9 +1694,15 @@ void ChatTriggers::receive(calldata_t *data)
 	const auto id = event["id"].toString();
 	const auto timestamp = event["timestamp"];
 	const double age = double(QDateTime::currentMSecsSinceEpoch()) - timestamp.toDouble();
-	if (event["origin"] != "live" || (platform != "twitch" && platform != "kick") || id.isEmpty() ||
-	    id.size() > 256 || id.contains(QChar::Null) || !timestamp.isDouble() || age < -5000 || age > 30000)
+	if (event["origin"] != "live") {
+		trace("Non-live event");
 		return;
+	}
+	if ((platform != "twitch" && platform != "kick") || id.isEmpty() ||
+	    id.size() > 256 || id.contains(QChar::Null) || !timestamp.isDouble() || age < -5000 || age > 30000) {
+		trace("Unsupported or stale event");
+		return;
+	}
 	const auto message = event["message"].toObject();
 	const auto user = message["user"].toObject();
 	const auto payload = event["data"].toObject();
@@ -1605,8 +1710,10 @@ void ChatTriggers::receive(calldata_t *data)
 	const auto rewardId = reward["id"].toString();
 	if (type == "message") {
 		if (message["platform"] != platform || message["channelName"] != channel ||
-		    user["platform"] != platform || event["user"].toObject()["id"] != user["id"] || message["id"] != id)
+		    user["platform"] != platform || event["user"].toObject()["id"] != user["id"] || message["id"] != id) {
+			trace("Malformed event");
 			return;
+		}
 	} else if (type == "reward-redemption") {
 		const auto status = payload["status"].toString();
 		const auto actor = event["user"].toObject();
@@ -1614,9 +1721,12 @@ void ChatTriggers::receive(calldata_t *data)
 		if (!identity.match(rewardId).hasMatch() || payload["redemptionId"] != id ||
 		    actor["platform"] != platform || actor["username"].toString().isEmpty() ||
 		    (payload.contains("status") && status != "unfulfilled" && status != "fulfilled") ||
-		    reward.contains("kind") || reward.contains("type") || payload.contains("bits"))
+		    reward.contains("kind") || reward.contains("type") || payload.contains("bits")) {
+			trace("Unsupported or stale event");
 			return;
+		}
 	} else {
+		trace("Unsupported or stale event");
 		return;
 	}
 	int index = -1;
@@ -1648,12 +1758,16 @@ void ChatTriggers::receive(calldata_t *data)
 			rule = candidate;
 		}
 	}
-	if (index < 0 && viewerIndex < 0)
+	if (index < 0 && viewerIndex < 0) {
+		trace("No matching rule");
 		return;
+	}
 	const auto identity = QString::fromUtf8(
 		QJsonDocument(QJsonArray{type, platform, channel, id}).toJson(QJsonDocument::Compact));
-	if (seen_.contains(identity))
+	if (seen_.contains(identity)) {
+		trace("Duplicate event");
 		return;
+	}
 	if (seenOrder_.size() >= 512)
 		seen_.remove(seenOrder_.dequeue());
 	seen_.insert(identity);
@@ -1667,6 +1781,7 @@ void ChatTriggers::receive(calldata_t *data)
 void ChatTriggers::enqueueViewer(const QJsonObject &rule, const QJsonObject &actor)
 {
 	if (viewerPending_.size() >= ViewerCounters::pendingCapacity) {
+		trace("Viewer updates refused");
 		blog(LOG_WARNING, "[Timeline] Viewer counter queue full; event refused");
 		return;
 	}
@@ -1674,6 +1789,7 @@ void ChatTriggers::enqueueViewer(const QJsonObject &rule, const QJsonObject &act
 	viewerPending_.append({rule["platform"].toString(), rule["channel"].toString(), rule["name"].toString(),
 			       actor["id"].toString(), actor["username"].toString(), rule["operation"].toString(),
 			       rule["amount"]});
+	trace("Viewer updates queued");
 	if (!schedule)
 		return;
 	const auto generation = generation_;
@@ -1683,11 +1799,15 @@ void ChatTriggers::enqueueViewer(const QJsonObject &rule, const QJsonObject &act
 			return;
 		const auto batch = std::exchange(viewerPending_, QList<ViewerUpdate>{});
 		if (!ready_ || dialog_ || scope.isEmpty() || scope != collection() ||
-		    obs_frontend_preview_program_mode_active())
+		    obs_frontend_preview_program_mode_active()) {
+			trace("Viewer updates cancelled", quint64(batch.size()));
 			return;
+		}
 		int applied = 0;
 		for (const auto &u : batch)
 			applied += viewerCounters_.update(u.platform, u.channel, u.name, u.id, u.username, u.op, u.amount);
+		trace("Viewer updates applied", quint64(applied));
+		trace("Viewer updates refused", quint64(batch.size() - applied));
 		if (applied)
 			obs_frontend_save();
 		if (applied != batch.size())
@@ -1716,8 +1836,10 @@ void ChatTriggers::applyChain(const QJsonArray &chain, const QString &scope, qui
 		return generation == generation_ && ready_ && !dialog_ && !obs_frontend_preview_program_mode_active() &&
 		       scope == collection();
 	};
-	if (!sameScope() || !preflightChain(chain))
+	if (!sameScope() || !preflightChain(chain)) {
+		trace("Chain refused or incomplete");
 		return;
+	}
 	bool changed = false;
 	int completed = 0;
 	for (const QJsonValue entry : chain) {
@@ -1740,6 +1862,7 @@ void ChatTriggers::applyChain(const QJsonArray &chain, const QString &scope, qui
 	}
 	if (changed && sameScope())
 		obs_frontend_save();
+	trace(completed == chain.size() ? "Chain applied" : "Chain refused or incomplete");
 	blog(completed == chain.size() ? LOG_INFO : LOG_WARNING,
 	     "[Timeline] Automation action chain: %d/%d steps applied", completed, int(chain.size()));
 }
@@ -1748,31 +1871,39 @@ void ChatTriggers::dispatch(int index, const QJsonObject &rule)
 {
 	if (!ready_ || dialog_ || obs_frontend_preview_program_mode_active())
 		return;
-	if (pending_.contains(index) || clock_.elapsed() - lastDispatch_.value(index, -1000) < 1000)
+	if (pending_.contains(index) || clock_.elapsed() - lastDispatch_.value(index, -1000) < 1000) {
+		trace("Rule cooldown");
 		return;
+	}
 	const auto current = collection();
 	if (current.isEmpty())
 		return;
 	const auto generation = generation_;
 
 	pending_.insert(index);
+	trace("Rule queued");
 	QMetaObject::invokeMethod(
 		this,
 		[this, generation, current, index, rule] {
 			if (generation != generation_)
 				return;
 			pending_.remove(index);
-			if (!ready_ || dialog_ || obs_frontend_preview_program_mode_active())
+			if (!ready_ || dialog_ || obs_frontend_preview_program_mode_active()) {
+				trace("Rule cancelled");
 				return;
+			}
 			if (current != collection() ||
-			    (rule["trigger"] == "media" && !mediaStateMatches(index, rule)))
+			    (rule["trigger"] == "media" && !mediaStateMatches(index, rule))) {
+				trace("Rule cancelled");
 				return;
+			}
 			lastDispatch_.insert(index, clock_.elapsed());
 			auto action = rule;
 			bool expected = true;
 			if (rule.contains("otherwise")) {
 				const auto decision = variables_.evaluate(rule["condition"].toObject());
 				if (!decision) {
+					trace("Condition unavailable or changed");
 					blog(LOG_INFO, "[Timeline] Branch refused: condition unavailable");
 					return;
 				}
@@ -1788,8 +1919,10 @@ void ChatTriggers::dispatch(int index, const QJsonObject &rule)
 			};
 			const auto followups = rule[expected ? "then" : "otherwiseThen"].toArray();
 			if (!followups.isEmpty() && action["kind"] != "timeline") {
-				if (!condition())
+				if (!condition()) {
+					trace("Condition unavailable or changed");
 					return;
+				}
 				QJsonArray chain{action};
 				for (const QJsonValue step : followups)
 					chain.append(step);
@@ -1797,11 +1930,13 @@ void ChatTriggers::dispatch(int index, const QJsonObject &rule)
 				return;
 			}
 			if (action["kind"] == "counter") {
-				const bool ok = condition() &&
+				const bool conditionOk = condition();
+				const bool ok = conditionOk &&
 						variables_.update(action["name"].toString(),
 								  action["operation"].toString(), action["amount"]);
 				if (ok)
 					obs_frontend_save();
+				trace(!conditionOk ? "Condition unavailable or changed" : ok ? "Action applied" : "Action refused");
 				blog(ok ? LOG_INFO : LOG_WARNING, "[Timeline] Automation variable %s",
 				     ok ? "updated" : "refused");
 				return;
@@ -1815,11 +1950,13 @@ void ChatTriggers::dispatch(int index, const QJsonObject &rule)
 						       (followups.isEmpty() || preflightChain(followups));
 					},
 					[this, followups, failure, current, generation](bool successful) {
+						trace(successful ? "Sequence completed" : "Sequence incomplete");
 						const auto &next = successful ? followups : failure;
 						if (!next.isEmpty())
 							applyChain(next, current, generation);
 					});
 				using Admission = AutomationSequenceQueue::Admission;
+				trace(admitted == Admission::Queued ? "Sequence queued" : admitted == Admission::Started ? "Sequence admitted" : "Sequence refused");
 				blog(admitted == Admission::Refused ? LOG_WARNING : LOG_INFO,
 				     "[Timeline] Automation sequence %s",
 				     admitted == Admission::Queued    ? "queued"
@@ -1830,7 +1967,9 @@ void ChatTriggers::dispatch(int index, const QJsonObject &rule)
 							  {"collection", current},
 							  {"target", action["target"]},
 							  {"value", action["visible"]}};
-				const bool ok = condition() && run_(request);
+				const bool conditionOk = condition();
+				const bool ok = conditionOk && run_(request);
+				trace(!conditionOk ? "Condition unavailable or changed" : ok ? "Action applied" : "Action refused");
 				blog(ok ? LOG_INFO : LOG_WARNING, "[Timeline] Automation trigger %s",
 				     ok ? "applied" : "refused");
 			}
