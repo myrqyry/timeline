@@ -14,6 +14,10 @@
 #include <QPushButton>
 #include <QPlainTextEdit>
 #include <QTimer>
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QThread>
+#include <functional>
 #include <QSpinBox>
 #include <QFile>
 #include <QDir>
@@ -217,6 +221,8 @@ static void mediaEventProbe()
 {
 	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
 	const bool restart = qEnvironmentVariableIsSet("MEDIA_EVENT_RESTART");
+	const auto streamingUrl = qEnvironmentVariable("STREAMING_MEDIA_PROBE_URL");
+	const bool streaming = !streamingUrl.isEmpty();
 	auto *sceneSource = restart ? obs_get_source_by_name("Media event probe scene") : nullptr;
 	auto *scene = restart ? (sceneSource ? obs_scene_from_source(sceneSource) : nullptr)
 			      : obs_scene_create("Media event probe scene");
@@ -229,7 +235,8 @@ static void mediaEventProbe()
 	obs_data_set_bool(settings, "restart_on_activate", false);
 	obs_data_set_bool(settings, "close_when_inactive", false);
 	auto *media = restart ? obs_get_source_by_name("Renamed media event source")
-			      : obs_source_create("ffmpeg_source", "Media event source", settings, nullptr);
+			      : obs_source_create(streaming ? "streaming_media_youtube" : "ffmpeg_source",
+						  "Media event source", streaming ? nullptr : settings, nullptr);
 	auto *unrelated = obs_source_create("ffmpeg_source", "Unrelated event source", settings, nullptr);
 	obs_data_release(settings);
 	auto *started = scene && marker ? (restart ? obs_scene_find_sceneitem_by_id(scene, 1) : obs_scene_add(scene, marker)) : nullptr;
@@ -304,6 +311,67 @@ static void mediaEventProbe()
 			return;
 		}
 		obs_source_set_name(media, "Renamed media event source");
+	}
+	if (streaming) {
+		// Real public-provider playback; no synthetic media lifecycle events.
+		auto wait = [](int ms, const std::function<bool()> &predicate) {
+			QElapsedTimer clock;
+			clock.start();
+			while (clock.elapsed() < ms) {
+				QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+				if (predicate())
+					return true;
+				QThread::msleep(20);
+			}
+			return false;
+		};
+		auto *patch = obs_data_create();
+		obs_data_set_string(patch, "url", qPrintable(streamingUrl));
+		obs_data_set_bool(patch, "auto_advance", false);
+		obs_data_set_bool(patch, "auto_recover", false);
+		obs_source_update(media, patch);
+		obs_data_release(patch);
+		obs_source_media_restart(media);
+		auto playing = [=] {
+			return obs_source_media_get_state(media) == OBS_MEDIA_STATE_PLAYING &&
+			       obs_source_media_get_time(media) > 500 && obs_source_get_width(media) > 0 &&
+			       !obs_sceneitem_visible(started) && obs_sceneitem_visible(ended);
+		};
+		const bool first = wait(75000, playing);
+		check("streaming_native_start", first);
+		if (!first) {
+			finish();
+			return;
+		}
+		obs_source_media_stop(media);
+		const bool stopped = wait(5000, [=] {
+			return obs_source_media_get_state(media) == OBS_MEDIA_STATE_STOPPED;
+		});
+		wait(1300, [] { return false; });
+		check("streaming_manual_stop_not_completion", stopped && obs_sceneitem_visible(ended));
+		showMarkers();
+		obs_source_media_restart(media);
+		const bool replay = wait(75000, playing);
+		check("streaming_native_restart", replay);
+		const auto duration = obs_source_media_get_duration(media);
+		if (!replay || duration <= 10000) {
+			check("streaming_native_end", false);
+			finish();
+			return;
+		}
+		obs_source_media_set_time(media, duration - 8000);
+		const bool sought = wait(30000, [=] {
+			return obs_source_media_get_time(media) >= duration - 7500 &&
+			       obs_source_media_get_state(media) == OBS_MEDIA_STATE_PLAYING;
+		});
+		check("streaming_near_end_playback", sought);
+		const bool completed = wait(30000, [=] {
+			return obs_source_media_get_state(media) == OBS_MEDIA_STATE_ENDED &&
+			       !obs_sceneitem_visible(ended);
+		});
+		check("streaming_native_end", completed);
+		finish();
+		return;
 	}
 	QTimer::singleShot(1100, main, [=] {
 		showMarkers();

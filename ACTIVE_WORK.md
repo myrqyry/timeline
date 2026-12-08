@@ -699,3 +699,14 @@ Strict CTest 5/5, workflow 14/14, output lifecycle 16/16. New runner
 rechecked after making scratch cleanup independent of unrelated edits.
 See docs/MEDIA_EVENTS.md. Other media providers not independently qualified;
 rapid replacements can be conservatively dropped. No installation or push.
+
+## 2026-12-07 — Streaming Media Source interoperability
+
+Isolated actual OBS with Timeline 4398807 and Streaming Media Source
+Windows-drive build (f7a31cf checkout), public YouTube video and bundled
+extractor runtime: native cross-plugin checks 7/7, process exit 0.
+Manual stop never fired completion; replay and near-end seek reached
+natural end and Timeline changed the target scene item. Auto-advance
+and recovery disabled. Built-in FFmpeg media-event regression 12/12
+after extending the probe. No production changes required, no install
+or push. Added reproducible network probe and updated MEDIA_EVENTS.md.
