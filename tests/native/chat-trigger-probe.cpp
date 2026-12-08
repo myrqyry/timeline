@@ -213,6 +213,145 @@ static void rewardProbe()
 		finish();
 	});
 }
+static void mediaEventProbe()
+{
+	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	const bool restart = qEnvironmentVariableIsSet("MEDIA_EVENT_RESTART");
+	auto *sceneSource = restart ? obs_get_source_by_name("Media event probe scene") : nullptr;
+	auto *scene = restart ? (sceneSource ? obs_scene_from_source(sceneSource) : nullptr)
+			      : obs_scene_create("Media event probe scene");
+	auto *marker = restart ? obs_get_source_by_name("Media event marker")
+				: obs_source_create("color_source_v3", "Media event marker", nullptr, nullptr);
+	auto *settings = obs_data_create();
+	obs_data_set_bool(settings, "is_local_file", true);
+	obs_data_set_string(settings, "local_file", qPrintable(QDir::home().filePath("clip.mkv")));
+	obs_data_set_bool(settings, "looping", false);
+	obs_data_set_bool(settings, "restart_on_activate", false);
+	obs_data_set_bool(settings, "close_when_inactive", false);
+	auto *media = restart ? obs_get_source_by_name("Renamed media event source")
+			      : obs_source_create("ffmpeg_source", "Media event source", settings, nullptr);
+	auto *unrelated = obs_source_create("ffmpeg_source", "Unrelated event source", settings, nullptr);
+	obs_data_release(settings);
+	auto *started = scene && marker ? (restart ? obs_scene_find_sceneitem_by_id(scene, 1) : obs_scene_add(scene, marker)) : nullptr;
+	auto *ended = scene && marker ? (restart ? obs_scene_find_sceneitem_by_id(scene, 2) : obs_scene_add(scene, marker)) : nullptr;
+	auto *menu = main->findChild<QAction *>("timeline-chat-triggers");
+	const bool fixture = scene && marker && media && unrelated && started && ended && menu;
+	check("media_fixture", fixture);
+	if (!fixture) {
+		main->close();
+		return;
+	}
+	if (!restart)
+		obs_scene_add(scene, media);
+	obs_frontend_set_current_scene(obs_scene_get_source(scene));
+	obs_source_media_stop(media);
+	auto finish = [=] {
+		obs_frontend_save();
+		obs_source_release(unrelated);
+		obs_source_release(media);
+		obs_source_release(marker);
+		if (restart)
+			obs_source_release(sceneSource);
+		else
+			obs_scene_release(scene);
+		main->close();
+	};
+	auto showMarkers = [=] {
+		obs_sceneitem_set_visible(started, true);
+		obs_sceneitem_set_visible(ended, true);
+	};
+	showMarkers();
+	bool editorOk = restart;
+	if (!restart) {
+		auto target = [=](obs_sceneitem_t *item) {
+			return QString("scene-item:v1:%1:%2:%3")
+				.arg(QString::fromUtf8(obs_source_get_uuid(obs_scene_get_source(scene))))
+				.arg(obs_sceneitem_get_id(item))
+				.arg(QString::fromUtf8(obs_source_get_uuid(marker)));
+		};
+		QObject editContext;
+		QTimer::singleShot(100, &editContext, [&] {
+			auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+			auto *trigger = dialog ? dialog->findChild<QComboBox *>("chat-trigger-source") : nullptr;
+			auto *sourceBox = dialog ? dialog->findChild<QComboBox *>("automation-media-source") : nullptr;
+			auto *eventBox = dialog ? dialog->findChild<QComboBox *>("automation-media-event") : nullptr;
+			const auto uuid = QString::fromUtf8(obs_source_get_uuid(media));
+			editorOk = trigger && sourceBox && eventBox && trigger->findData("media") >= 0 &&
+				   sourceBox->findData(uuid) >= 0 && sourceBox->findData(QString::fromUtf8(obs_source_get_uuid(marker))) < 0 &&
+				   eventBox->findData("media-started") >= 0 && eventBox->findData("media-ended") >= 0;
+			check("media_editor", editorOk);
+			if (!editorOk) {
+				if (dialog)
+					dialog->reject();
+				return;
+			}
+			auto configure = [&](const char *event, obs_sceneitem_t *item) {
+				trigger->setCurrentIndex(trigger->findData("media"));
+				sourceBox->setCurrentIndex(sourceBox->findData(uuid));
+				eventBox->setCurrentIndex(eventBox->findData(event));
+				dialog->findChild<QCheckBox *>("chat-trigger-enabled")->setChecked(true);
+				auto *box = dialog->findChild<QComboBox *>("chat-trigger-target");
+				box->setCurrentIndex(box->findData(target(item)));
+			};
+			configure("media-started", started);
+			dialog->findChild<QPushButton *>("chat-trigger-add")->click();
+			configure("media-ended", ended);
+			dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+		});
+		menu->trigger();
+		if (!editorOk) {
+			finish();
+			return;
+		}
+		obs_source_set_name(media, "Renamed media event source");
+	}
+	QTimer::singleShot(1100, main, [=] {
+		showMarkers();
+		// Unrelated sources and a stopped selected source must not qualify.
+		obs_source_media_started(unrelated);
+		obs_source_media_ended(unrelated);
+		obs_source_media_ended(media);
+		QTimer::singleShot(250, main, [=] {
+			check("media_no_false_action", obs_sceneitem_visible(started) && obs_sceneitem_visible(ended));
+			obs_source_media_restart(media);
+			QTimer::singleShot(1200, main, [=] {
+				check("media_actual_started", !obs_sceneitem_visible(started) && obs_sceneitem_visible(ended));
+				QTimer::singleShot(3900, main, [=] {
+					check("media_actual_ended", !obs_sceneitem_visible(started) && !obs_sceneitem_visible(ended));
+					if (restart) {
+						finish();
+						return;
+					}
+					showMarkers();
+					obs_source_media_restart(media);
+					QTimer::singleShot(800, main, [=] {
+						obs_source_media_stop(media);
+						QTimer::singleShot(900, main, [=] {
+							check("media_manual_stop_not_completion", obs_sceneitem_visible(ended));
+							showMarkers();
+							QTimer::singleShot(100, main, [=] {
+								auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+								if (!dialog) {
+									check("media_edit_suspended", false);
+									return;
+								}
+								obs_source_media_restart(media);
+								QTimer::singleShot(5200, dialog, [=] {
+									check("media_edit_suspended", obs_sceneitem_visible(started) && obs_sceneitem_visible(ended));
+									dialog->reject();
+								});
+							});
+							menu->trigger();
+							QCoreApplication::processEvents();
+							check("media_no_catchup", obs_sceneitem_visible(started) && obs_sceneitem_visible(ended));
+							finish();
+						});
+					});
+				});
+			});
+		});
+	});
+}
 static void lifecycleProbe()
 {
 	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
@@ -1923,6 +2062,7 @@ static void frontend(enum obs_frontend_event e, void *)
 				   : qEnvironmentVariableIsSet("CHAIN_PROBE")            ? actionChainProbe
 				   : qEnvironmentVariableIsSet("BRANCH_PROBE")           ? branchProbe
 				   : qEnvironmentVariableIsSet("WORKFLOW_EDITOR_PROBE")  ? workflowEditorProbe
+				   : qEnvironmentVariableIsSet("MEDIA_EVENT_PROBE")      ? mediaEventProbe
 				   : qEnvironmentVariableIsSet("LIFECYCLE_PROBE")        ? lifecycleProbe
 				   : qEnvironmentVariableIsSet("REWARD_PROBE")           ? rewardProbe
 				   : qEnvironmentVariableIsSet("TIMER_PROBE")            ? timerProbe

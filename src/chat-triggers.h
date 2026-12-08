@@ -45,6 +45,23 @@ private:
 		std::atomic<bool> pending{false};
 	};
 	std::array<HotkeySlot, 8> hotkeys_;
+	// One bounded subscription per enabled media rule. A retained handler
+	// and weak source reference do not keep a removed media source alive.
+	struct MediaSlot {
+		ChatTriggers *owner = nullptr;
+		int index = 0;
+		signal_handler_t *handler = nullptr;
+		obs_weak_source_t *source = nullptr;
+		const char *signalName = nullptr;
+		std::atomic<quint64> pendingEpoch{0};
+	};
+	static constexpr int maxMediaRules = 32;
+	std::array<MediaSlot, maxMediaRules> mediaSlots_;
+	static void mediaSignal(void *ptr, calldata_t *);
+	void disconnectMedia();
+	void bindMedia();
+	bool mediaStateMatches(int index, const QJsonObject &rule) const;
+
 	// Odd = suspended; even = accepting. Every transition invalidates old callbacks.
 	std::atomic<quint64> hotkeyEpoch_{1};
 	static void signal(void *ptr, const char *name, calldata_t *data);

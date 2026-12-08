@@ -687,3 +687,15 @@ and preserved. RED isolated workflow probe failed on missing inspector;
 GREEN workflow 14/14, native chat/restart/legacy 70/70, strict CTest 5/5.
 No schema changes or install. Concurrent native runner cleanup excluded.
 Next: UUID-scoped native media playback triggers, with lifecycle fencing.
+
+## 2026-12-07 — Native media playback triggers
+
+Added source UUID-scoped playback started/ended rules to existing automation.
+Bound native signals, queued GUI dispatch, weak source references, state
+validation and editing/collection/Studio Mode fencing. RED native probe
+failed missing editor; GREEN 12/12 actual FFmpeg media and restart checks,
+including manual stop, unrelated signals, rename, editing and no catch-up.
+Strict CTest 5/5, workflow 14/14, output lifecycle 16/16. New runner
+rechecked after making scratch cleanup independent of unrelated edits.
+See docs/MEDIA_EVENTS.md. Other media providers not independently qualified;
+rapid replacements can be conservatively dropped. No installation or push.

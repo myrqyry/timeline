@@ -25,6 +25,7 @@
 #include <QSpinBox>
 #include <QRegularExpression>
 #include <QThread>
+#include <QUuid>
 #include <util/bmem.h>
 #include <cstring>
 #include <limits>
@@ -266,6 +267,34 @@ bool validLifecycle(const QString &id)
 			return true;
 	return false;
 }
+bool validMediaUuid(const QString &id)
+{
+	const QUuid uuid(id);
+	return !uuid.isNull() && uuid.toString(QUuid::WithoutBraces) == id;
+}
+const char *mediaSignalName(const QString &id)
+{
+	if (id == "media-started")
+		return "media_started";
+	if (id == "media-ended")
+		return "media_ended";
+	return nullptr;
+}
+bool controllableMedia(obs_source_t *source)
+{
+	return source && !obs_source_removed(source) &&
+	       (obs_source_get_output_flags(source) & OBS_SOURCE_CONTROLLABLE_MEDIA);
+}
+bool mediaAvailable(const QJsonObject &rule)
+{
+	if (rule["trigger"] != "media")
+		return true;
+	const auto uuid = rule["mediaSource"].toString();
+	if (!validMediaUuid(uuid))
+		return false;
+	OBSSourceAutoRelease source(obs_get_source_by_uuid(qPrintable(uuid)));
+	return controllableMedia(source);
+}
 bool validAlternateAction(const QJsonObject &action)
 {
 	const auto kind = action["kind"].toString();
@@ -326,6 +355,8 @@ QString matchKey(const QJsonObject &rule)
 		return "timer:" + rule["timerName"].toString();
 	if (rule["trigger"] == "lifecycle")
 		return "lifecycle:" + rule["event"].toString();
+	if (rule["trigger"] == "media")
+		return "media:" + rule["mediaSource"].toString() + ":" + rule["event"].toString();
 	if (rule["trigger"] == "reward")
 		return "reward:" +
 		       QString::fromUtf8(QJsonDocument(QJsonArray{rule["platform"], rule["channel"], rule["rewardId"]})
@@ -353,6 +384,11 @@ ChatTriggers::ChatTriggers(Run run)
 	  })
 {
 	clock_.start();
+	static_assert(maxMediaRules == maxRules);
+	for (size_t i = 0; i < mediaSlots_.size(); ++i) {
+		mediaSlots_[i].owner = this;
+		mediaSlots_[i].index = int(i);
+	}
 	intervalTimer_.setSingleShot(true);
 	intervalTimer_.setTimerType(Qt::PreciseTimer);
 	connect(&intervalTimer_, &QTimer::timeout, this, &ChatTriggers::timerTick);
@@ -491,6 +527,10 @@ bool ChatTriggers::validRule(const QJsonObject &rule)
 	} else if (rule["trigger"] == "lifecycle") {
 		if (version != 7 || !validLifecycle(rule["event"].toString()))
 			return false;
+	} else if (rule["trigger"] == "media") {
+		if (version != 7 || !validMediaUuid(rule["mediaSource"].toString()) ||
+		    !mediaSignalName(rule["event"].toString()))
+			return false;
 	} else if (rule.contains("trigger") || version >= 4 || (platform != "twitch" && platform != "kick") ||
 		   !channel.match(rule["channel"].toString()).hasMatch() ||
 		   !user.match(rule["user"].toString()).hasMatch() ||
@@ -519,6 +559,7 @@ bool ChatTriggers::validRule(const QJsonObject &rule)
 void ChatTriggers::suspendInputs()
 {
 	hotkeyEpoch_.store((hotkeyEpoch_.load() + 1) | quint64(1));
+	disconnectMedia();
 	intervalTimer_.stop();
 	timerDue_.clear();
 }
@@ -526,7 +567,11 @@ void ChatTriggers::resumeInputs()
 {
 	if (!ready_ || dialog_ || obs_frontend_preview_program_mode_active())
 		return;
+	// A repeated resume must retire subscriptions before publishing a new epoch.
+	hotkeyEpoch_.store((hotkeyEpoch_.load() + 1) | quint64(1));
+	disconnectMedia();
 	hotkeyEpoch_.store((hotkeyEpoch_.load() + 1) & ~quint64(1));
+	bindMedia();
 	intervalTimer_.stop();
 	timerDue_.clear();
 	const auto now = clock_.elapsed();
@@ -537,6 +582,85 @@ void ChatTriggers::resumeInputs()
 	}
 	armTimer();
 }
+void ChatTriggers::disconnectMedia()
+{
+	for (auto &slot : mediaSlots_) {
+		if (slot.handler)
+			signal_handler_disconnect(slot.handler, slot.signalName, mediaSignal, &slot);
+		slot.handler = nullptr;
+		slot.signalName = nullptr;
+		if (slot.source)
+			obs_weak_source_release(slot.source);
+		slot.source = nullptr;
+		slot.pendingEpoch.store(0);
+	}
+}
+
+void ChatTriggers::bindMedia()
+{
+	for (int i = 0; i < rules_.size() && i < int(mediaSlots_.size()); ++i) {
+		const auto rule = rules_.at(i).toObject();
+		if (!rule["enabled"].toBool() || rule["trigger"] != "media")
+			continue;
+		auto &slot = mediaSlots_[i];
+		OBSSourceAutoRelease source(obs_get_source_by_uuid(qPrintable(rule["mediaSource"].toString())));
+		if (!controllableMedia(source))
+			continue;
+		const auto *name = mediaSignalName(rule["event"].toString());
+		auto *handler = obs_source_get_signal_handler(source);
+		if (!handler || !name)
+			continue;
+		slot.source = obs_source_get_weak_source(source);
+		if (!slot.source)
+			continue;
+		slot.signalName = name;
+		slot.handler = handler;
+		signal_handler_connect_ref(handler, name, mediaSignal, &slot);
+	}
+}
+
+bool ChatTriggers::mediaStateMatches(int index, const QJsonObject &rule) const
+{
+	if (index < 0 || index >= int(mediaSlots_.size()))
+		return false;
+	const auto &slot = mediaSlots_[index];
+	if (!slot.source)
+		return false;
+	OBSSourceAutoRelease source(obs_weak_source_get_source(slot.source));
+	if (!controllableMedia(source) || QString::fromUtf8(obs_source_get_uuid(source)) != rule["mediaSource"].toString())
+		return false;
+	const auto state = obs_source_media_get_state(source);
+	// A stop, error, or replacement must not be interpreted as completion.
+	return rule["event"] == "media-ended" ? state == OBS_MEDIA_STATE_ENDED
+					     : state == OBS_MEDIA_STATE_PLAYING;
+}
+
+void ChatTriggers::mediaSignal(void *ptr, calldata_t *)
+{
+	auto &slot = *static_cast<MediaSlot *>(ptr);
+	auto *self = slot.owner;
+	const auto epoch = self->hotkeyEpoch_.load();
+	quint64 empty = 0;
+	if ((epoch & 1) || !slot.pendingEpoch.compare_exchange_strong(empty, epoch))
+		return;
+	// Native media callbacks may execute on decoder or video threads. Do
+	// not touch rules, source state, scene items, or frontend APIs here.
+	QMetaObject::invokeMethod(
+		self,
+		[self, &slot, epoch] {
+			auto expected = epoch;
+			if (!slot.pendingEpoch.compare_exchange_strong(expected, 0) ||
+			    self->hotkeyEpoch_.load() != epoch || !self->ready_ || self->dialog_ ||
+			    slot.index >= self->rules_.size())
+				return;
+			const auto rule = self->rules_.at(slot.index).toObject();
+			if (rule["enabled"].toBool() && rule["trigger"] == "media" &&
+			    self->mediaStateMatches(slot.index, rule))
+				self->dispatch(slot.index, rule);
+		},
+		Qt::QueuedConnection);
+}
+
 void ChatTriggers::armTimer()
 {
 	if (timerDue_.isEmpty())
@@ -658,12 +782,32 @@ void ChatTriggers::open()
 	trigger->addItem("Interval timer", "timer");
 	trigger->addItem("Channel reward redemption", "reward");
 	trigger->addItem("OBS lifecycle event", "lifecycle");
+	trigger->addItem("Media playback event", "media");
 	triggerForm->addRow("Trigger", trigger);
 	auto *lifecycle = new QComboBox;
 	lifecycle->setObjectName("chat-trigger-lifecycle-event");
 	for (const auto &entry : lifecycleEvents)
 		lifecycle->addItem(entry.label, entry.id);
 	triggerForm->addRow("OBS event", lifecycle);
+	auto *mediaSource = new QComboBox;
+	mediaSource->setObjectName("automation-media-source");
+	mediaSource->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+	mediaSource->setMinimumContentsLength(18);
+	mediaSource->addItem("Select media source", QString());
+	obs_enum_sources(
+		[](void *data, obs_source_t *source) {
+			if (controllableMedia(source))
+				static_cast<QComboBox *>(data)->addItem(QString::fromUtf8(obs_source_get_name(source)),
+									QString::fromUtf8(obs_source_get_uuid(source)));
+			return true;
+		},
+		mediaSource);
+	triggerForm->addRow("Media source", mediaSource);
+	auto *mediaEvent = new QComboBox;
+	mediaEvent->setObjectName("automation-media-event");
+	mediaEvent->addItem("Playback started", "media-started");
+	mediaEvent->addItem("Playback ended", "media-ended");
+	triggerForm->addRow("Media event", mediaEvent);
 	auto *hotkeySlot = new QComboBox;
 	hotkeySlot->setObjectName("chat-trigger-hotkey-slot");
 	for (int i = 1; i <= int(hotkeys_.size()); ++i)
@@ -706,23 +850,28 @@ void ChatTriggers::open()
 		const bool timer = trigger->currentData() == "timer";
 		const bool reward = trigger->currentData() == "reward";
 		const bool native = trigger->currentData() == "lifecycle";
+		const bool media = trigger->currentData() == "media";
 		lifecycle->setEnabled(native);
+		mediaSource->setEnabled(media);
+		mediaEvent->setEnabled(media);
 		hotkeySlot->setEnabled(hotkey);
 		timerName->setEnabled(timer);
 		seconds->setEnabled(timer);
-		platform->setEnabled(!hotkey && !timer && !native);
-		channel->setEnabled(!hotkey && !timer && !native);
-		user->setEnabled(!hotkey && !timer && !reward && !native);
-		command->setEnabled(!hotkey && !timer && !reward && !native);
+		platform->setEnabled(!hotkey && !timer && !native && !media);
+		channel->setEnabled(!hotkey && !timer && !native && !media);
+		user->setEnabled(!hotkey && !timer && !reward && !native && !media);
+		command->setEnabled(!hotkey && !timer && !reward && !native && !media);
 		rewardId->setEnabled(reward);
 		triggerForm->setRowVisible(lifecycle, native);
+		triggerForm->setRowVisible(mediaSource, media);
+		triggerForm->setRowVisible(mediaEvent, media);
 		triggerForm->setRowVisible(hotkeySlot, hotkey);
 		triggerForm->setRowVisible(timerName, timer);
 		triggerForm->setRowVisible(seconds, timer);
-		triggerForm->setRowVisible(platform, !hotkey && !timer && !native);
-		triggerForm->setRowVisible(channel, !hotkey && !timer && !native);
-		triggerForm->setRowVisible(user, !hotkey && !timer && !reward && !native);
-		triggerForm->setRowVisible(command, !hotkey && !timer && !reward && !native);
+		triggerForm->setRowVisible(platform, !hotkey && !timer && !native && !media);
+		triggerForm->setRowVisible(channel, !hotkey && !timer && !native && !media);
+		triggerForm->setRowVisible(user, !hotkey && !timer && !reward && !native && !media);
+		triggerForm->setRowVisible(command, !hotkey && !timer && !reward && !native && !media);
 		triggerForm->setRowVisible(rewardId, reward);
 		triggerHint->setText(
 			hotkey  ? "Assign this slot in OBS Settings → Hotkeys."
@@ -730,6 +879,7 @@ void ChatTriggers::open()
 			: reward
 				? "Any viewer redeeming this exact reward can trigger the action. Enable native event sharing in Chatterino12."
 			: native ? "Completed OBS output event, not a start or stop request."
+			: media ? "Native playback signal for this source. Manual stop and errors are not completion."
 				 : "Enable native event sharing for this channel in Chatterino12.");
 	};
 	connect(trigger, &QComboBox::currentIndexChanged, &dialog, [&](int) { updateTrigger(); });
@@ -1051,6 +1201,15 @@ void ChatTriggers::open()
 			for (const auto *key : {"platform", "channel", "user", "command"})
 				result.remove(key);
 		}
+		if (trigger->currentData() == "media") {
+			result["version"] = 7;
+			result["trigger"] = "media";
+			result["mediaSource"] = mediaSource->currentData().toString();
+			result["event"] = mediaEvent->currentData().toString();
+			result["kind"] = kind->currentData().toString();
+			for (const auto *key : {"platform", "channel", "user", "command"})
+				result.remove(key);
+		}
 		if (result.contains("condition") && !elseKind->currentData().toString().isEmpty()) {
 			QJsonObject other{{"kind", elseKind->currentData().toString()}};
 			if (other["kind"] == "visibility") {
@@ -1112,6 +1271,11 @@ void ChatTriggers::open()
 		trigger->setCurrentIndex(qMax(0, trigger->findData(rule["trigger"].toString())));
 		timerName->setText(rule["timerName"].toString());
 		lifecycle->setCurrentIndex(qMax(0, lifecycle->findData(rule["event"].toString())));
+		const auto savedMedia = rule["mediaSource"].toString();
+		if (!savedMedia.isEmpty() && mediaSource->findData(savedMedia) < 0)
+			mediaSource->addItem("Unavailable saved media source", savedMedia);
+		mediaSource->setCurrentIndex(qMax(0, mediaSource->findData(savedMedia)));
+		mediaEvent->setCurrentIndex(qMax(0, mediaEvent->findData(rule["event"].toString())));
 		rewardId->setText(rule["rewardId"].toString());
 		seconds->setValue(rule["seconds"].toInt(60));
 		hotkeySlot->setCurrentIndex(qMax(0, hotkeySlot->findData(rule["slot"].toInt())));
@@ -1177,7 +1341,13 @@ void ChatTriggers::open()
 			title = "Reward: " + rule["rewardId"].toString();
 		else if (type == "lifecycle")
 			title = "OBS: " + rule["event"].toString();
-		else
+		else if (type == "media") {
+			OBSSourceAutoRelease source(obs_get_source_by_uuid(qPrintable(rule["mediaSource"].toString())));
+			title = QString("Media: %1 · %2")
+					.arg(controllableMedia(source) ? QString::fromUtf8(obs_source_get_name(source))
+								       : QStringLiteral("Unavailable"))
+					.arg(rule["event"] == "media-ended" ? "Ended" : "Started");
+		} else
 			title = rule["command"].toString();
 		if (title.isEmpty())
 			title = "New rule";
@@ -1244,7 +1414,7 @@ void ChatTriggers::open()
 	});
 	refresh();
 	load();
-	for (auto *box : {trigger, lifecycle, hotkeySlot, platform, kind, visible, conditionOp, elseKind})
+	for (auto *box : {trigger, lifecycle, mediaSource, mediaEvent, hotkeySlot, platform, kind, visible, conditionOp, elseKind})
 		connect(box, &QComboBox::currentIndexChanged, &dialog, [&](int) { updateLabel(); });
 	for (auto *edit : {channel, command, rewardId, timerName})
 		connect(edit, &QLineEdit::textChanged, &dialog, [&](const QString &) { updateLabel(); });
@@ -1272,7 +1442,7 @@ void ChatTriggers::open()
 			const auto key = matchKey(rule);
 			const bool available =
 				!rule["enabled"].toBool() ||
-				(actionAvailable(rule) &&
+				(mediaAvailable(rule) && actionAvailable(rule) &&
 				 (!rule.contains("otherwise") || actionAvailable(rule["otherwise"].toObject())) &&
 				 followupsAvailable(rule, "then") && followupsAvailable(rule, "otherwiseThen") &&
 				 followupsAvailable(rule, "onFailure") && followupsAvailable(rule, "otherwiseFailure"));
@@ -1282,7 +1452,7 @@ void ChatTriggers::open()
 				load();
 				QMessageBox::warning(
 					&dialog, "Invalid trigger",
-					"Each chat rule needs a valid channel, provider user ID and exact command; reward rules need an exact provider, channel and reward ID; lifecycle rules need a unique event; hotkey rules need a unique slot; timers need a unique identifier and interval of 2–86400 seconds. Enabled targets must exist; sequence files must contain only bounded, exact visibility/filter/parameter cues with looping off. Variable names must be identifiers; conditions need a comparison and integer. Duplicate commands for the same identity are not allowed.");
+					"Each chat rule needs a valid channel, provider user ID and exact command; reward rules need an exact provider, channel and reward ID; lifecycle rules need a unique event; media rules need a unique source and event; hotkey rules need a unique slot; timers need a unique identifier and interval of 2–86400 seconds. Enabled targets must exist; sequence files must contain only bounded, exact visibility/filter/parameter cues with looping off. Variable names must be identifiers; conditions need a comparison and integer. Duplicate commands for the same identity are not allowed.");
 				return;
 			}
 			keys.insert(key);
@@ -1459,9 +1629,10 @@ void ChatTriggers::dispatch(int index, const QJsonObject &rule)
 			pending_.remove(index);
 			if (!ready_ || dialog_ || obs_frontend_preview_program_mode_active())
 				return;
-			lastDispatch_.insert(index, clock_.elapsed());
-			if (current != collection())
+			if (current != collection() ||
+			    (rule["trigger"] == "media" && !mediaStateMatches(index, rule)))
 				return;
+			lastDispatch_.insert(index, clock_.elapsed());
 			auto action = rule;
 			bool expected = true;
 			if (rule.contains("otherwise")) {
