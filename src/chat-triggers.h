@@ -73,6 +73,14 @@ private:
 	QPointer<QDialog> dialog_;
 	AutomationSequenceQueue sequences_;
 	AutomationVariables variables_;
+	ViewerCounters viewerCounters_;
+	struct ViewerUpdate {
+		QString platform, channel, name, id, username, op;
+		QJsonValue amount;
+	};
+	QList<ViewerUpdate> viewerPending_;
+	void enqueueViewer(const QJsonObject &rule, const QJsonObject &actor);
+
 	QJsonArray rules_;
 	QByteArray invalidSaved_;
 	QElapsedTimer clock_;

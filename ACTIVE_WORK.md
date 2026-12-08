@@ -720,3 +720,16 @@ consumed, and prior completion action applied. Exit 0. Existing
 production behavior sufficient for this case; no production changes.
 Rapid replacement timing remains conservatively fenced, not guaranteed.
 Recovery and audio-only integration remain unqualified.
+
+## 2026-12-07 — Viewer counters and local leaderboards
+
+Standalone version-13 chat/reward counter rules, stable provider viewer ID,
+collection/provider/channel-login/metric namespaces, integer bounds and
+4096-entry capacity; top-50 inspector, 128-event batch, session dedupe and
+generation fencing. No wildcard authorization for OBS actions. Existing global
+variables unchanged. RED missing store/editor; GREEN eight storage checks,
+eight actual OBS event-contract/editor/restart checks, workflow 14/14,
+reward 10/10 and strict CTest 5/5. Native test uses generated normalized
+events, not a live provider; dedupe not durable exactly-once, no bulk grants,
+viewer conditions/chains, chat replies or public overlay. Documented in
+docs/VIEWER_COUNTERS.md. No install or push.

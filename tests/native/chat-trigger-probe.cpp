@@ -30,10 +30,10 @@ static void check(const char *name, bool pass)
 	blog(pass ? LOG_INFO : LOG_ERROR, "CHATTRIG %s=%d", name, pass);
 }
 static void emitChat(const QString &id, const QString &channel = "room", const QString &user = "123",
-		     const QString &origin = "live", const QString &command = "!hide")
+		     const QString &origin = "live", const QString &command = "!hide", const QString &username = {})
 {
 	auto now = QDateTime::currentMSecsSinceEpoch();
-	QJsonObject identity{{"id", user}, {"platform", "twitch"}};
+	QJsonObject identity{{"id", user}, {"platform", "twitch"}, {"username", username}};
 	QJsonObject message{{"id", id},         {"platform", "twitch"}, {"channelName", channel},
 			    {"user", identity}, {"text", command},      {"timestamp", now}};
 	QJsonObject event{{"type", "message"}, {"platform", "twitch"}, {"channelName", channel}, {"origin", origin},
@@ -78,7 +78,7 @@ static void pressAutomation(int slot)
 static void emitReward(const QString &platform, const QString &id, const QString &reward,
 		       const QString &channel = "room", const QString &origin = "live",
 		       const QString &status = "unfulfilled", qint64 age = 0, const QString &redemption = {},
-		       bool automatic = false)
+		       bool automatic = false, const QString &viewer = "viewer-7", const QString &username = "viewer")
 {
 	QJsonObject rewardData{{"id", reward}, {"title", "Same reward title"}, {"cost", 100}};
 	if (automatic)
@@ -97,7 +97,7 @@ static void emitReward(const QString &platform, const QString &id, const QString
 				{"id", id},
 				{"timestamp", QDateTime::currentMSecsSinceEpoch() - age},
 				{"user",
-				 QJsonObject{{"platform", platform}, {"id", "viewer-7"}, {"username", "viewer"}}},
+				 QJsonObject{{"platform", platform}, {"id", viewer}, {"username", username}}},
 				{"data", data}};
 	auto bytes = QJsonDocument(event).toJson(QJsonDocument::Compact);
 	calldata_t cd;
@@ -110,6 +110,98 @@ static void emitReward(const QString &platform, const QString &id, const QString
 	signal_handler_signal(obs_get_signal_handler(), "chatterino7_chat_event_v1", &cd);
 	calldata_free(&cd);
 }
+static void viewerCounterProbe()
+{
+	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	auto *menu = main->findChild<QAction *>("timeline-chat-triggers");
+	const bool restart = qEnvironmentVariableIsSet("VIEWER_COUNTER_RESTART");
+	check("viewer_menu", menu != nullptr);
+	if (!menu) {
+		main->close();
+		return;
+	}
+	auto inspect = [&](const QString &expected) {
+		bool ok = false;
+		QObject context;
+		QTimer::singleShot(100, &context, [&] {
+			auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+			auto *group = dialog ? dialog->findChild<QComboBox *>("automation-viewer-ranking-group") : nullptr;
+			auto *button = dialog ? dialog->findChild<QPushButton *>("automation-viewer-ranking-toggle") : nullptr;
+			auto *snapshot = dialog ? dialog->findChild<QPlainTextEdit *>("automation-viewer-ranking") : nullptr;
+			if (group && button && snapshot && group->findData("twitch/room/points") >= 0) {
+				button->click();
+				group->setCurrentIndex(group->findData("twitch/room/points"));
+				ok = snapshot->isVisible() && snapshot->isReadOnly() && snapshot->toPlainText() == expected;
+			}
+			if (dialog)
+				dialog->reject();
+		});
+		menu->trigger();
+		return ok;
+	};
+	if (!restart) {
+		bool configured = false;
+		QObject context;
+		QTimer::singleShot(100, &context, [&] {
+			auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+			auto *kind = dialog ? dialog->findChild<QComboBox *>("chat-trigger-kind") : nullptr;
+			auto *trigger = dialog ? dialog->findChild<QComboBox *>("chat-trigger-source") : nullptr;
+			configured = kind && trigger && kind->findData("viewer-counter") >= 0;
+			check("viewer_editor", configured);
+			if (!configured) {
+				if (dialog)
+					dialog->reject();
+				return;
+			}
+			auto configure = [&](bool reward) {
+				trigger->setCurrentIndex(trigger->findData(reward ? "reward" : "chat"));
+				kind->setCurrentIndex(kind->findData("viewer-counter"));
+				dialog->findChild<QLineEdit *>("chat-trigger-channel")->setText("room");
+				dialog->findChild<QLineEdit *>("chat-trigger-command")->setText("!points");
+				dialog->findChild<QLineEdit *>("chat-trigger-reward-id")->setText("reward-points");
+				dialog->findChild<QCheckBox *>("chat-trigger-enabled")->setChecked(true);
+				dialog->findChild<QLineEdit *>("chat-trigger-variable")->setText("points");
+				auto *op = dialog->findChild<QComboBox *>("chat-trigger-variable-op");
+				op->setCurrentIndex(op->findData("add"));
+				dialog->findChild<QSpinBox *>("chat-trigger-variable-value")->setValue(reward ? 5 : 2);
+			};
+			configure(false);
+			check("viewer_any_identity_only", !dialog->findChild<QLineEdit *>("chat-trigger-user")->isVisible() && !dialog->findChild<QLineEdit *>("chat-trigger-user")->isEnabled());
+			dialog->findChild<QPushButton *>("chat-trigger-add")->click();
+			configure(true);
+			QTimer::singleShot(1200, dialog, [dialog] { dialog->reject(); });
+			dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+		});
+		menu->trigger();
+		if (!configured) {
+			main->close();
+			return;
+		}
+		// One GUI turn: different actors and repeated unique events must all count.
+		emitChat("v1", "room", "7", "live", "!points", "alice");
+		emitChat("v2", "room", "8", "live", "!points", "bob");
+		emitChat("v3", "room", "7", "live", "!points", "alice2");
+		emitChat("v3", "room", "7", "live", "!points", "alice2");
+		emitChat("v4", "room", "", "live", "!points", "invalid");
+		emitChat("v5", "room", "7", "replay", "!points", "alice2");
+		emitChat("v6", "elsewhere", "7", "live", "!points", "alice2");
+		emitReward("twitch", "v7", "reward-points", "room", "live", "unfulfilled", 0, {}, false, "8", "bob");
+		emitReward("twitch", "v7", "reward-points", "room", "live", "fulfilled", 0, {}, false, "8", "bob");
+		QCoreApplication::processEvents();
+		check("viewer_burst_dedup_isolation", inspect("bob [8] = 7\nalice2 [7] = 4"));
+		// Editing invalidates queued work, even if it is admitted just before open.
+		emitChat("v8", "room", "7", "live", "!points", "alice2");
+		check("viewer_edit_cancels_pending", inspect("bob [8] = 7\nalice2 [7] = 4"));
+	} else {
+		check("viewer_restart_snapshot", inspect("bob [8] = 7\nalice2 [7] = 4"));
+		emitChat("after-restart", "room", "7", "live", "!points", "alice3");
+		QCoreApplication::processEvents();
+		check("viewer_restart_rule", inspect("bob [8] = 7\nalice3 [7] = 6"));
+	}
+	obs_frontend_save();
+	main->close();
+}
+
 static void rewardProbe()
 {
 	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
@@ -2154,6 +2246,7 @@ static void frontend(enum obs_frontend_event e, void *)
 				   : qEnvironmentVariableIsSet("WORKFLOW_EDITOR_PROBE")  ? workflowEditorProbe
 				   : qEnvironmentVariableIsSet("MEDIA_EVENT_PROBE")      ? mediaEventProbe
 				   : qEnvironmentVariableIsSet("LIFECYCLE_PROBE")        ? lifecycleProbe
+				   : qEnvironmentVariableIsSet("VIEWER_COUNTER_PROBE")   ? viewerCounterProbe
 				   : qEnvironmentVariableIsSet("REWARD_PROBE")           ? rewardProbe
 				   : qEnvironmentVariableIsSet("TIMER_PROBE")            ? timerProbe
 											 : probe);

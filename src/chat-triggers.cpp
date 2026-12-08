@@ -29,6 +29,7 @@
 #include <util/bmem.h>
 #include <cstring>
 #include <limits>
+#include <utility>
 
 namespace {
 // Explicit row containers avoid QFormLayout's wrapped-row visibility and
@@ -244,6 +245,7 @@ private:
 	QList<QLabel *> arrows;
 };
 constexpr auto variablesKey = "timeline_automation_variables_v1";
+constexpr auto viewerCountersKey = "timeline_viewer_counters_v1";
 constexpr auto storageKey = "timeline_chat_trigger_v1";
 constexpr int maxRules = 32;
 constexpr auto eventName = "chatterino7_chat_event_v1";
@@ -316,7 +318,7 @@ bool validAlternateAction(const QJsonObject &action)
 }
 bool actionAvailable(const QJsonObject &action)
 {
-	if (action["kind"] == "counter")
+	if (action["kind"] == "counter" || action["kind"] == "viewer-counter")
 		return true;
 	if (action["kind"] == "timeline") {
 		QJsonDocument doc;
@@ -357,6 +359,10 @@ QString matchKey(const QJsonObject &rule)
 		return "lifecycle:" + rule["event"].toString();
 	if (rule["trigger"] == "media")
 		return "media:" + rule["mediaSource"].toString() + ":" + rule["event"].toString();
+	if (rule["trigger"] == "viewer-chat")
+		return "viewer-chat:" +
+		       QString::fromUtf8(QJsonDocument(QJsonArray{rule["platform"], rule["channel"], rule["command"]})
+						 .toJson(QJsonDocument::Compact));
 	if (rule["trigger"] == "reward")
 		return "reward:" +
 		       QString::fromUtf8(QJsonDocument(QJsonArray{rule["platform"], rule["channel"], rule["rewardId"]})
@@ -435,6 +441,17 @@ bool ChatTriggers::validRule(const QJsonObject &rule)
 	const auto platform = rule["platform"].toString();
 	const auto target = rule["target"].toString();
 	const auto version = rule["version"].toInt(-1);
+	if (version == 13) {
+		const bool reward = rule["trigger"] == "reward";
+		return rule.size() == 10 && rule["enabled"].isBool() &&
+		       (platform == "twitch" || platform == "kick") &&
+		       channel.match(rule["channel"].toString()).hasMatch() &&
+		       (reward ? user.match(rule["rewardId"].toString()).hasMatch()
+			       : rule["trigger"] == "viewer-chat" && command.match(rule["command"].toString()).hasMatch()) &&
+		       rule["kind"] == "viewer-counter" && AutomationVariables::validName(rule["name"].toString()) &&
+		       (rule["operation"] == "set" || rule["operation"] == "add") &&
+		       AutomationVariables::validNumber(rule["amount"]);
+	}
 	if (version == 12) {
 		const int prior = rule["outcomeVersion"].toInt(-1);
 		if (prior < 2 || prior > 11 || (!rule.contains("onFailure") && !rule.contains("otherwiseFailure")))
@@ -562,6 +579,7 @@ void ChatTriggers::suspendInputs()
 	disconnectMedia();
 	intervalTimer_.stop();
 	timerDue_.clear();
+	viewerPending_.clear();
 }
 void ChatTriggers::resumeInputs()
 {
@@ -845,6 +863,8 @@ void ChatTriggers::open()
 	auto *triggerHint = new QLabel;
 	triggerHint->setWordWrap(true);
 	triggerForm->addRow(triggerHint);
+	// Viewer counter rules may accept any actor, but never arbitrary OBS actions.
+	bool viewerAction = false;
 	auto updateTrigger = [&] {
 		const bool hotkey = trigger->currentData() == "hotkey";
 		const bool timer = trigger->currentData() == "timer";
@@ -859,7 +879,7 @@ void ChatTriggers::open()
 		seconds->setEnabled(timer);
 		platform->setEnabled(!hotkey && !timer && !native && !media);
 		channel->setEnabled(!hotkey && !timer && !native && !media);
-		user->setEnabled(!hotkey && !timer && !reward && !native && !media);
+		user->setEnabled(!hotkey && !timer && !reward && !native && !media && !viewerAction);
 		command->setEnabled(!hotkey && !timer && !reward && !native && !media);
 		rewardId->setEnabled(reward);
 		triggerForm->setRowVisible(lifecycle, native);
@@ -870,7 +890,7 @@ void ChatTriggers::open()
 		triggerForm->setRowVisible(seconds, timer);
 		triggerForm->setRowVisible(platform, !hotkey && !timer && !native && !media);
 		triggerForm->setRowVisible(channel, !hotkey && !timer && !native && !media);
-		triggerForm->setRowVisible(user, !hotkey && !timer && !reward && !native && !media);
+		triggerForm->setRowVisible(user, !hotkey && !timer && !reward && !native && !media && !viewerAction);
 		triggerForm->setRowVisible(command, !hotkey && !timer && !reward && !native && !media);
 		triggerForm->setRowVisible(rewardId, reward);
 		triggerHint->setText(
@@ -880,7 +900,8 @@ void ChatTriggers::open()
 				? "Any viewer redeeming this exact reward can trigger the action. Enable native event sharing in Chatterino12."
 			: native ? "Completed OBS output event, not a start or stop request."
 			: media ? "Native playback signal for this source. Manual stop and errors are not completion."
-				 : "Enable native event sharing for this channel in Chatterino12.");
+			: viewerAction ? "Any viewer using this exact command updates only their own counter."
+				       : "Enable native event sharing for this channel in Chatterino12.");
 	};
 	connect(trigger, &QComboBox::currentIndexChanged, &dialog, [&](int) { updateTrigger(); });
 
@@ -889,6 +910,7 @@ void ChatTriggers::open()
 	kind->addItem("Scene item visibility", "visibility");
 	kind->addItem("Run saved timeline", "timeline");
 	kind->addItem("Update integer variable", "counter");
+	kind->addItem("Update viewer counter", "viewer-counter");
 	actionForm->addRow("Action type", kind);
 	auto *path = new QLineEdit;
 	path->setObjectName("chat-trigger-sequence");
@@ -953,7 +975,8 @@ void ChatTriggers::open()
 	elseKind->setObjectName("automation-else-kind");
 	elseKind->addItem("Skip", "");
 	for (int i = 0; i < kind->count(); ++i)
-		elseKind->addItem(kind->itemText(i), kind->itemData(i));
+		if (kind->itemData(i) != "viewer-counter")
+			elseKind->addItem(kind->itemText(i), kind->itemData(i));
 	elseForm->addRow("Action type", elseKind);
 	auto *elseTarget = new QComboBox;
 	elseTarget->setObjectName("automation-else-target");
@@ -1087,6 +1110,43 @@ void ChatTriggers::open()
 		inspect->setText(shown ? "Hide stored variables" : "Show stored variables");
 		snapshot->setVisible(shown);
 	});
+	auto *rankingToggle = new QPushButton("Show viewer leaderboards");
+	rankingToggle->setObjectName("automation-viewer-ranking-toggle");
+	rankingToggle->setCheckable(true);
+	rankingToggle->setEnabled(viewerCounters_.valid());
+	conditionForm->addRow(rankingToggle);
+	auto *rankingGroup = new QComboBox;
+	rankingGroup->setObjectName("automation-viewer-ranking-group");
+	rankingGroup->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+	rankingGroup->setMinimumContentsLength(18);
+	for (const auto &group : viewerCounters_.groups())
+		rankingGroup->addItem(group, group);
+	conditionForm->addRow("Platform / channel / counter", rankingGroup);
+	auto *ranking = new QPlainTextEdit;
+	ranking->setObjectName("automation-viewer-ranking");
+	ranking->setAccessibleName("Viewer counter leaderboard");
+	ranking->setReadOnly(true);
+	ranking->setLineWrapMode(QPlainTextEdit::NoWrap);
+	ranking->setMaximumHeight(180);
+	conditionForm->addRow(ranking);
+	auto refreshRanking = [this, ranking, rankingGroup] {
+		const auto rows = viewerCounters_.ranking(rankingGroup->currentData().toString());
+		ranking->setPlainText(rows.isEmpty() ? QStringLiteral("No viewer counters.") : rows.join(QLatin1Char('\n')));
+	};
+	refreshRanking();
+	conditionForm->setRowVisible(rankingGroup, false);
+	ranking->hide();
+	connect(rankingGroup, &QComboBox::currentIndexChanged, &dialog, [refreshRanking](int) { refreshRanking(); });
+	connect(rankingToggle, &QPushButton::toggled, &dialog, [=](bool shown) {
+		rankingToggle->setText(shown ? "Hide viewer leaderboards" : "Show viewer leaderboards");
+		conditionForm->setRowVisible(rankingGroup, shown);
+		ranking->setVisible(shown);
+	});
+	if (!viewerCounters_.valid()) {
+		auto *invalid = new QLabel("Viewer counter storage is invalid; original data preserved.");
+		invalid->setWordWrap(true);
+		conditionForm->addRow(invalid);
+	}
 	auto updateCondition = [&] {
 		const bool gated = !conditionOp->currentData().toString().isEmpty();
 		conditionName->setEnabled(gated);
@@ -1113,7 +1173,9 @@ void ChatTriggers::open()
 		path->setEnabled(timeline);
 		queue->setEnabled(timeline);
 		browse->setEnabled(timeline);
-		const bool counter = kind->currentData() == "counter";
+		viewerAction = kind->currentData() == "viewer-counter";
+		updateTrigger();
+		const bool counter = kind->currentData() == "counter" || viewerAction;
 		target->setEnabled(!timeline && !counter);
 		visible->setEnabled(!timeline && !counter);
 		varName->setEnabled(counter);
@@ -1130,12 +1192,36 @@ void ChatTriggers::open()
 		actionForm->setRowVisible(thenEditor, true);
 		actionForm->setRowVisible(failureEditor, timeline);
 	};
+	auto *viewerHint = new QLabel("Viewer counters are standalone chat/reward actions; select Always and remove any follow-up actions. No other OBS actions are authorized by an open viewer command.");
+	viewerHint->setWordWrap(true);
+	actionForm->addRow(viewerHint);
+	viewerHint->hide();
+	connect(kind, &QComboBox::currentIndexChanged, &dialog, [=](int) {
+		viewerHint->setVisible(kind->currentData() == "viewer-counter");
+	});
 	connect(kind, &QComboBox::currentIndexChanged, &dialog, [&](int) { updateKind(); });
 
 	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
 	outer->addWidget(buttons);
 	connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 	auto capture = [&]() {
+		if (kind->currentData() == "viewer-counter") {
+			const bool reward = trigger->currentData() == "reward";
+			QJsonObject result{{"version", 13}, {"enabled", enabled->isChecked()},
+					   {"platform", platform->currentData().toString()},
+					   {"channel", channel->text().trimmed().toLower()},
+					   {"trigger", reward ? QStringLiteral("reward") : QStringLiteral("viewer-chat")},
+					   {"kind", "viewer-counter"}, {"name", varName->text().trimmed()},
+					   {"operation", varOp->currentData().toString()}, {"amount", amount->value()}};
+			if (reward)
+				result["rewardId"] = rewardId->text().trimmed();
+			else
+				result["command"] = command->text();
+			if ((!reward && trigger->currentData() != "chat") ||
+			    !conditionOp->currentData().toString().isEmpty() || !thenEditor->actions().isEmpty())
+				result["unsupported"] = true;
+			return result;
+		}
 		QJsonObject result{{"version", 1},
 				   {"enabled", enabled->isChecked()},
 				   {"platform", platform->currentData().toString()},
@@ -1268,7 +1354,8 @@ void ChatTriggers::open()
 	auto load = [&]() {
 		const auto rule = drafts.at(current).toObject();
 		enabled->setChecked(rule["enabled"].toBool());
-		trigger->setCurrentIndex(qMax(0, trigger->findData(rule["trigger"].toString())));
+		trigger->setCurrentIndex(qMax(0, trigger->findData(rule["trigger"] == "viewer-chat"
+								      ? QStringLiteral("chat") : rule["trigger"].toString())));
 		timerName->setText(rule["timerName"].toString());
 		lifecycle->setCurrentIndex(qMax(0, lifecycle->findData(rule["event"].toString())));
 		const auto savedMedia = rule["mediaSource"].toString();
@@ -1358,6 +1445,8 @@ void ChatTriggers::open()
 				title += " · Sequence";
 			else if (rule["kind"] == "counter")
 				title += " · Variable";
+			else if (rule["kind"] == "viewer-counter")
+				title += " · Viewer counter";
 			else
 				title += rule["visible"].toBool() ? " · Show" : " · Hide";
 			if (rule["condition"].toObject().contains("terms"))
@@ -1452,7 +1541,7 @@ void ChatTriggers::open()
 				load();
 				QMessageBox::warning(
 					&dialog, "Invalid trigger",
-					"Each chat rule needs a valid channel, provider user ID and exact command; reward rules need an exact provider, channel and reward ID; lifecycle rules need a unique event; media rules need a unique source and event; hotkey rules need a unique slot; timers need a unique identifier and interval of 2–86400 seconds. Enabled targets must exist; sequence files must contain only bounded, exact visibility/filter/parameter cues with looping off. Variable names must be identifiers; conditions need a comparison and integer. Duplicate commands for the same identity are not allowed.");
+					"Each chat rule needs a valid channel, provider user ID and exact command; reward rules need an exact provider, channel and reward ID; lifecycle rules need a unique event; media rules need a unique source and event; hotkey rules need a unique slot; timers need a unique identifier and interval of 2–86400 seconds. Enabled targets must exist; sequence files must contain only bounded, exact visibility/filter/parameter cues with looping off. Variable names must be identifiers; conditions need a comparison and integer. Viewer counters require a chat command or reward, Always, and no follow-up actions. Duplicate commands for the same identity are not allowed.");
 				return;
 			}
 			keys.insert(key);
@@ -1532,11 +1621,24 @@ void ChatTriggers::receive(calldata_t *data)
 	}
 	int index = -1;
 	QJsonObject rule;
+	int viewerIndex = -1;
+	QJsonObject viewerRule;
+	const auto actor = type == "message" ? user : event["user"].toObject();
 	for (int i = 0; i < rules_.size(); ++i) {
 		const auto candidate = rules_.at(i).toObject();
 		if (!candidate["enabled"].toBool() || candidate["platform"] != platform ||
 		    candidate["channel"] != channel)
 			continue;
+		if (candidate["kind"] == "viewer-counter") {
+			const bool match = type == "message"
+						   ? candidate["trigger"] == "viewer-chat" && candidate["command"] == message["text"]
+						   : candidate["trigger"] == "reward" && candidate["rewardId"] == rewardId;
+			if (match && ViewerCounters::validIdentity(actor["id"].toString())) {
+				viewerIndex = i;
+				viewerRule = candidate;
+			}
+			continue;
+		}
 		const bool match = type == "message"
 					   ? !candidate.contains("trigger") && candidate["user"] == user["id"] &&
 						     candidate["command"] == message["text"]
@@ -1544,10 +1646,9 @@ void ChatTriggers::receive(calldata_t *data)
 		if (match) {
 			index = i;
 			rule = candidate;
-			break;
 		}
 	}
-	if (index < 0)
+	if (index < 0 && viewerIndex < 0)
 		return;
 	const auto identity = QString::fromUtf8(
 		QJsonDocument(QJsonArray{type, platform, channel, id}).toJson(QJsonDocument::Compact));
@@ -1557,7 +1658,41 @@ void ChatTriggers::receive(calldata_t *data)
 		seen_.remove(seenOrder_.dequeue());
 	seen_.insert(identity);
 	seenOrder_.enqueue(identity);
-	dispatch(index, rule);
+	if (viewerIndex >= 0)
+		enqueueViewer(viewerRule, actor);
+	if (index >= 0)
+		dispatch(index, rule);
+}
+
+void ChatTriggers::enqueueViewer(const QJsonObject &rule, const QJsonObject &actor)
+{
+	if (viewerPending_.size() >= ViewerCounters::pendingCapacity) {
+		blog(LOG_WARNING, "[Timeline] Viewer counter queue full; event refused");
+		return;
+	}
+	const bool schedule = viewerPending_.isEmpty();
+	viewerPending_.append({rule["platform"].toString(), rule["channel"].toString(), rule["name"].toString(),
+			       actor["id"].toString(), actor["username"].toString(), rule["operation"].toString(),
+			       rule["amount"]});
+	if (!schedule)
+		return;
+	const auto generation = generation_;
+	const auto scope = collection();
+	QMetaObject::invokeMethod(this, [this, generation, scope] {
+		if (generation != generation_)
+			return;
+		const auto batch = std::exchange(viewerPending_, QList<ViewerUpdate>{});
+		if (!ready_ || dialog_ || scope.isEmpty() || scope != collection() ||
+		    obs_frontend_preview_program_mode_active())
+			return;
+		int applied = 0;
+		for (const auto &u : batch)
+			applied += viewerCounters_.update(u.platform, u.channel, u.name, u.id, u.username, u.op, u.amount);
+		if (applied)
+			obs_frontend_save();
+		if (applied != batch.size())
+			blog(LOG_WARNING, "[Timeline] Viewer counters: %d/%d updates applied", applied, int(batch.size()));
+	}, Qt::QueuedConnection);
 }
 
 bool ChatTriggers::preflightChain(const QJsonArray &chain) const
@@ -1712,11 +1847,13 @@ void ChatTriggers::save(obs_data_t *data, bool saving, void *ptr)
 					   : self.invalidSaved_;
 		obs_data_set_string(data, storageKey, bytes.constData());
 		obs_data_set_string(data, variablesKey, self.variables_.serialize().constData());
+		obs_data_set_string(data, viewerCountersKey, self.viewerCounters_.serialize().constData());
 		return;
 	}
 	self.invalidate();
 	self.rules_ = {};
 	self.variables_.load(QByteArray(obs_data_get_string(data, variablesKey)));
+	self.viewerCounters_.load(QByteArray(obs_data_get_string(data, viewerCountersKey)));
 	self.invalidSaved_.clear();
 	const char *raw = obs_data_get_string(data, storageKey);
 	if (!raw || !*raw)

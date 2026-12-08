@@ -65,5 +65,43 @@ int main(int argc, char **argv)
 	for (int i = 0; i < AutomationVariables::capacity; ++i)
 		filled &= copy.update(QString("n%1").arg(i), "set", i);
 	check("capacity", filled && !copy.update("overflow", "set", 0) && copy.update("n0", "set", 5));
+	ViewerCounters viewers;
+	check("viewer_distinct_identity",
+	      viewers.update("twitch", "room", "points", "7", "alice", "add", 5) &&
+	      viewers.update("twitch", "room", "points", "8", "bob", "add", 10) &&
+	      viewers.update("twitch", "room", "points", "7", "alice2", "add", 2) &&
+	      viewers.ranking("twitch/room/points") == QStringList{"bob [8] = 10", "alice2 [7] = 7"});
+	check("viewer_platform_room_metric_isolation",
+	      viewers.update("kick", "room", "points", "7", "alice", "set", 99) &&
+	      viewers.update("twitch", "other", "points", "7", "alice", "set", 55) &&
+	      viewers.update("twitch", "room", "wins", "7", "alice", "set", 3) &&
+	      viewers.groups().size() == 4 &&
+	      viewers.ranking("twitch/room/points").size() == 2);
+	check("viewer_bad_identity_and_type",
+	      !viewers.update("twitch", "room", "points", "", "alice", "add", 2) &&
+	      !viewers.update("twitch", "room", "points", "7/8", "alice", "add", 2) &&
+	      !viewers.update("twitch", "room", "points", "7", "alice", "add", 1.5) &&
+	      !viewers.update("twitch", "room", "points", "7", "alice", "add", true));
+	check("viewer_overflow_no_mutation",
+	      viewers.update("twitch", "room", "wins", "7", "alice", "set", AutomationVariables::limit) &&
+	      !viewers.update("twitch", "room", "wins", "7", "alice", "add", 1) &&
+	      viewers.ranking("twitch/room/wins") == QStringList{"alice [7] = 1000000000"});
+	ViewerCounters restored;
+	restored.load(viewers.serialize());
+	check("viewer_persistence", restored.valid() && restored.groups() == viewers.groups() &&
+	      restored.ranking("twitch/room/points") == viewers.ranking("twitch/room/points"));
+	const QByteArray corrupt = R"({"version":1,"entries":{"twitch/room/points/7":{"value":true,"username":"alice"}}})";
+	restored.load(corrupt);
+	check("viewer_corrupt_preserved", !restored.valid() && restored.serialize() == corrupt &&
+	      !restored.update("twitch", "room", "points", "7", "alice", "add", 1));
+	restored.load({});
+	check("viewer_collection_reset", restored.valid() && restored.groups().isEmpty());
+	bool viewersFilled = true;
+	for (int i = 0; i < ViewerCounters::capacity; ++i)
+		viewersFilled &= restored.update("twitch", "room", "points", QString::number(i), "", "set", i);
+	check("viewer_capacity_and_top_limit", viewersFilled &&
+	      !restored.update("twitch", "room", "points", "overflow", "", "set", 1) &&
+	      restored.update("twitch", "room", "points", "0", "", "add", 1) &&
+	      restored.ranking("twitch/room/points").size() == 50);
 	return failed ? 1 : 0;
 }
