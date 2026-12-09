@@ -5,7 +5,7 @@
 #include <QVariant>
 #include <optional>
 
-enum class MacroControlKind { Action, Slider, Knob, Toggle, Text, XY, ButtonGrid };
+enum class MacroControlKind { Action, Slider, Knob, Toggle, Text, XY, ButtonGrid, Morph };
 enum class MacroParameterType { Integer, Float, Boolean, Text };
 
 struct MacroParameterBinding {

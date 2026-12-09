@@ -9,6 +9,8 @@
 #include "theme-helpers.h"
 #include "scene-item-target.h"
 #include "filter-target.h"
+#include "linked-control-targets.h"
+#include <QSpinBox>
 
 #include <obs-module.h>
 
@@ -54,6 +56,51 @@
 #include <functional>
 
 namespace {
+QSet<QString> heldTargets;
+
+std::optional<bool> exactActionValue(const MacroButton &button)
+{
+	if (!button.supportsActionMode())
+		return {};
+	if (SceneItemTarget::isExplicit(button.data)) {
+		std::optional<bool> value;
+		SceneItemTarget::withExact(button.data, [&](obs_sceneitem_t *item) { value = obs_sceneitem_visible(item); });
+		return value;
+	}
+	OBSSourceAutoRelease filter(FilterTarget::resolve(button.data));
+	return filter ? std::optional<bool>(obs_source_enabled(filter)) : std::nullopt;
+}
+
+bool setExactActionValue(const MacroButton &button, bool value)
+{
+	if (!button.supportsActionMode())
+		return false;
+	if (SceneItemTarget::isExplicit(button.data))
+		return SceneItemTarget::setVisible(button.data, value);
+	OBSSourceAutoRelease filter(FilterTarget::resolve(button.data));
+	if (!filter)
+		return false;
+	obs_source_set_enabled(filter, value);
+	return true;
+}
+
+QAction *addActionModeMenu(QMenu &menu, const MacroButton &button)
+{
+	if (!button.supportsActionMode())
+		return nullptr;
+	auto *mode = menu.addMenu(QObject::tr("Action behavior"));
+	for (const auto &entry : QList<QPair<QString, MacroActionMode>>{
+		     {QObject::tr("Click"), MacroActionMode::Click},
+		     {QObject::tr("Momentary (hold)"), MacroActionMode::Hold},
+		     {QObject::tr("Latching (toggle)"), MacroActionMode::Latch}}) {
+		auto *action = mode->addAction(entry.first);
+		action->setCheckable(true);
+		action->setChecked(button.actionMode == entry.second);
+		action->setProperty("macro-action-mode", int(entry.second));
+	}
+	return mode->menuAction();
+}
+
 // Keep the existing flat layout-item order (grip, control, ..., stretch).
 // Wrapped mode positions each pair as a unit without reparenting live widgets.
 class MacroFlowLayout final : public QBoxLayout {
@@ -383,6 +430,7 @@ MacroStripDock::MacroStripDock(QWidget *parent, const QString &storageFilePath, 
 
 MacroStripDock::~MacroStripDock()
 {
+	suspendActionFeedback(true);
 	stopLayoutAnimation();
 	closeIndividualDocks();
 }
@@ -477,6 +525,8 @@ void MacroStripDock::syncIndividualDocks()
 			}
 			m_individualDocks.insert(strip.id, child);
 			connect(child, &MacroStripDock::parameterCommitted, this, &MacroStripDock::parameterCommitted);
+			connect(child, &MacroStripDock::morphRequested, this, &MacroStripDock::morphRequested);
+			connect(this, &MacroStripDock::morphStatusChanged, child, &MacroStripDock::morphStatusChanged);
 			connect(child, &MacroStripDock::saveRequested, this,
 				[this, child = QPointer<MacroStripDock>(child), id = strip.id] {
 					if (!child || m_individualDocks.value(id) != child)
@@ -664,9 +714,12 @@ void MacroStripDock::rebuildFromModel()
 		if (b.kind == MacroControlKind::Action) {
 			auto *action = new MacroButtonWidget(b, m_buttonContainer);
 			connect(action, &MacroButtonWidget::fireRequested, this, &MacroStripDock::onButtonFired);
+			connectHeldAction(action);
 			w = action;
 		} else if (b.kind == MacroControlKind::ButtonGrid) {
 			w = createGrid(b);
+		} else if (b.kind == MacroControlKind::Morph) {
+			w = createMorphWidget(b);
 		} else {
 			auto effective = b;
 			if (effective.orientation == MacroOrientation::FollowStrip)
@@ -688,6 +741,8 @@ void MacroStripDock::rebuildFromModel()
 			QAction *display = menu.addAction(QObject::tr("Labels and appearance…"));
 			QAction *links = nullptr;
 			const auto current = m_model.findById(id);
+			if (current)
+				addActionModeMenu(menu, *current);
 			if (current &&
 			    (current->kind == MacroControlKind::Slider || current->kind == MacroControlKind::Knob))
 				links = menu.addAction(QObject::tr("Linked parameters…"));
@@ -702,7 +757,13 @@ void MacroStripDock::rebuildFromModel()
 			QAction *picked = menu.exec(w->mapToGlobal(pos));
 			if (!safeThis || !picked)
 				return;
-			if (picked == edit)
+			if (picked->property("macro-action-mode").isValid()) {
+				auto button = safeThis->m_model.findById(id);
+				if (button && button->supportsActionMode()) {
+					button->actionMode = MacroActionMode(picked->property("macro-action-mode").toInt());
+					safeThis->m_model.replaceButtonById(id, *button);
+				}
+			} else if (picked == edit)
 				safeThis->editButton(id);
 			else if (picked == display)
 				safeThis->editDisplay(id);
@@ -831,6 +892,16 @@ void MacroStripDock::updateStripHeight()
 					 ? 0
 					 : std::min(220, bottomCaption->requiredWidth(bottomCaption->text()))}));
 			control = std::max(control, 2 * cellExtent);
+		} else if (widget->objectName() == "macro-morph-widget") {
+			const int extent = compact ? 26 : 32;
+			for (auto *button : widget->findChildren<QPushButton *>())
+				button->setFixedSize(extent, extent);
+			auto *caption = static_cast<StableCaption *>(widget->findChild<QLabel *>("macro-grid-caption"));
+			auto *bottomCaption = static_cast<StableCaption *>(widget->findChild<QLabel *>("macro-grid-bottom-caption"));
+			widget->setFixedWidth(std::max({2 * extent + 2,
+				std::min(220, caption->requiredWidth(caption->text())),
+				std::min(220, bottomCaption->requiredWidth(bottomCaption->text()))}));
+			control = std::max(control, extent);
 		} else {
 			setMacroParameterCompact(widget, compact);
 			const auto required = macroParameterRequiredRows(widget);
@@ -850,7 +921,7 @@ void MacroStripDock::updateStripHeight()
 		const int bottom = vertical ? rows.bottom : bottomHeight;
 		if (auto *action = qobject_cast<MacroButtonWidget *>(widget))
 			action->setRowHeights(label, control, bottom);
-		else if (widget->objectName() == "macro-button-grid") {
+		else if (widget->objectName() == "macro-button-grid" || widget->objectName() == "macro-morph-widget") {
 			widget->findChild<QLabel *>("macro-grid-caption")->setFixedHeight(label);
 			widget->findChild<QWidget *>("macro-grid-control-row")->setFixedHeight(control);
 			auto *caption = widget->findChild<QLabel *>("macro-grid-bottom-caption");
@@ -1075,8 +1146,10 @@ void MacroStripDock::suspendActionFeedback(bool suspended)
 	m_actionFeedbackSuspended = suspended;
 	if (suspended) {
 		m_actionFeedbackTimer.stop();
-		for (auto *widget : m_buttonContainer->findChildren<MacroButtonWidget *>())
+		for (auto *widget : m_buttonContainer->findChildren<MacroButtonWidget *>()) {
+			widget->cancelHold();
 			widget->setActionState(MacroButtonWidget::ActionState::Unknown);
+		}
 	} else if (isVisible()) {
 		refreshActionFeedback();
 		m_actionFeedbackTimer.start();
@@ -1238,6 +1311,112 @@ void MacroStripDock::removeStrip()
 	rebuildFromModel();
 }
 
+QWidget *MacroStripDock::createMorphWidget(const MacroButton &button)
+{
+	auto *widget = new QWidget(m_buttonContainer);
+	widget->setObjectName("macro-morph-widget");
+	widget->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+	auto *layout = new QVBoxLayout(widget);
+	layout->setContentsMargins(0, 0, 0, 0);
+	layout->setSpacing(0);
+	auto *caption = new StableCaption(widget, false);
+	caption->setObjectName("macro-grid-caption");
+	caption->setText(button.label.isEmpty() ? tr("A/B morph") : button.label);
+	caption->setAlignment(Qt::AlignCenter);
+	layout->addWidget(caption);
+	auto *row = new QWidget(widget);
+	row->setObjectName("macro-grid-control-row");
+	auto *pair = new QHBoxLayout(row);
+	pair->setContentsMargins(0, 0, 0, 0);
+	pair->setSpacing(2);
+	pair->addStretch();
+	for (const QString slot : {QStringLiteral("a"), QStringLiteral("b")}) {
+		auto *key = new QPushButton(slot.toUpper(), row);
+		key->setObjectName("macro-morph-" + slot);
+		key->setToolTip(tr("Recall saved look %1").arg(slot.toUpper()));
+		connect(key, &QPushButton::clicked, this, [this, button, slot] {
+			if (!m_editLayout && !m_actionFeedbackSuspended)
+				emit morphRequested(button.morphTarget, slot, button.morphDuration, button.morphEasing);
+		});
+		connect(this, &MacroStripDock::morphStatusChanged, key, [key, button, slot](const QString &target,
+											 const QString &status) {
+			if (target == button.morphTarget)
+				key->setToolTip(tr("Recall saved look %1 — %2").arg(slot.toUpper(), status));
+		});
+		pair->addWidget(key, 0, Qt::AlignVCenter);
+	}
+	pair->addStretch();
+	layout->addWidget(row);
+	auto *bottom = new StableCaption(widget, true);
+	bottom->setObjectName("macro-grid-bottom-caption");
+	bottom->setText(button.bottomLabel);
+	bottom->setAlignment(Qt::AlignCenter);
+	layout->addWidget(bottom);
+	return widget;
+}
+
+void MacroStripDock::editMorphWidget(const QString &id)
+{
+	auto current = m_model.findById(id);
+	if (!id.isEmpty() && (!current || current->kind != MacroControlKind::Morph))
+		return;
+	const auto available = LinkedControl::choices(m_workspaceOwner ? m_workspaceOwner.data() : this);
+	if (available.isEmpty()) {
+		QMessageBox::information(this, tr("A/B morph"), tr("Link a slider or knob to multiple parameters first."));
+		return;
+	}
+	MacroButton button = current.value_or(MacroButton{});
+	button.kind = MacroControlKind::Morph;
+	QDialog dialog(this);
+	dialog.setWindowTitle(tr("A/B morph control"));
+	auto *form = new QFormLayout(&dialog);
+	auto *label = new QLineEdit(button.label, &dialog);
+	label->setPlaceholderText(tr("A/B morph"));
+	form->addRow(tr("Label"), label);
+	auto *target = new QComboBox(&dialog);
+	target->setObjectName("macro-morph-target");
+	for (const auto &choice : available)
+		target->addItem(choice.label, choice.id);
+	if (!button.morphTarget.isEmpty()) {
+		if (target->findData(button.morphTarget) < 0)
+			target->addItem(tr("Missing linked control"), button.morphTarget);
+		target->setCurrentIndex(target->findData(button.morphTarget));
+	}
+	form->addRow(tr("Linked control"), target);
+	auto *duration = new QSpinBox(&dialog);
+	duration->setRange(250, 30000);
+	duration->setSingleStep(250);
+	duration->setSuffix(" ms");
+	duration->setValue(button.morphDuration);
+	form->addRow(tr("Duration"), duration);
+	auto *curve = new QComboBox(&dialog);
+	for (const auto &value : {"linear", "ease-in", "ease-out", "ease-in-out"})
+		curve->addItem(value);
+	curve->setCurrentText(button.morphEasing);
+	form->addRow(tr("Curve"), curve);
+	auto *hint = new QLabel(tr("Capture looks A and B in Tools → Timeline Production Morph. "
+				  "These buttons recall those saved looks without opening the dialog."), &dialog);
+	hint->setWordWrap(true);
+	form->addRow(hint);
+	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+	form->addRow(buttons);
+	connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+	connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+	const auto bank = m_strips[m_activeStrip].id;
+	if (dialog.exec() != QDialog::Accepted || bank != m_strips[m_activeStrip].id)
+		return;
+	button.label = label->text().trimmed();
+	button.morphTarget = target->currentData().toString();
+	button.morphDuration = duration->value();
+	button.morphEasing = curve->currentText();
+	if (!button.validMorph())
+		return;
+	if (id.isEmpty())
+		m_model.addButton(button);
+	else
+		m_model.replaceButtonById(id, button);
+}
+
 QWidget *MacroStripDock::createGrid(const MacroButton &button)
 {
 	auto *widget = new QWidget(m_buttonContainer);
@@ -1271,6 +1450,7 @@ QWidget *MacroStripDock::createGrid(const MacroButton &button)
 		const bool empty = action.id.isEmpty();
 		auto *cell = new MacroButtonWidget(action, widget);
 		cell->setGridCell(empty, i);
+		connectHeldAction(cell);
 		cell->setObjectName(QStringLiteral("macro-grid-cell-%1").arg(i));
 		grid->addWidget(cell, i / 2, i % 2);
 		connect(cell, &MacroButtonWidget::fireRequested, this,
@@ -1293,6 +1473,8 @@ QWidget *MacroStripDock::createGrid(const MacroButton &button)
 			[this, cell, id = button.id, i, empty](QPoint pos) {
 				QMenu menu;
 				auto *edit = menu.addAction(tr("Assign / edit action…"));
+				if (!empty)
+					addActionModeMenu(menu, cell->button());
 				auto *clear = menu.addAction(tr("Clear action"));
 				auto *themeColor = menu.addAction(tr("Use theme color"));
 				themeColor->setEnabled(!empty);
@@ -1303,7 +1485,15 @@ QWidget *MacroStripDock::createGrid(const MacroButton &button)
 				duplicate->setObjectName("macro-duplicate-grid");
 				auto *deleteGrid = menu.addAction(tr("Delete grid…"));
 				auto *picked = menu.exec(cell->mapToGlobal(pos));
-				if (picked == edit)
+				if (picked && picked->property("macro-action-mode").isValid()) {
+					auto current = m_model.findById(id);
+					if (current && size_t(i) < current->gridActions.size() &&
+					    current->gridActions[i].supportsActionMode()) {
+						current->gridActions[i].actionMode =
+							MacroActionMode(picked->property("macro-action-mode").toInt());
+						m_model.replaceButtonById(id, *current);
+					}
+				} else if (picked == edit)
 					editGridCell(id, i);
 				else if (picked == themeColor) {
 					auto current = m_model.findById(id);
@@ -1398,6 +1588,8 @@ void MacroStripDock::editGridCell(const QString &id, int index)
 		empty.id.clear();
 		latest->gridActions.push_back(empty);
 	}
+	if (!action.supportsActionMode())
+		action.actionMode = MacroActionMode::Click;
 	latest->gridActions[index] = action;
 	m_model.replaceButtonById(id, *latest);
 }
@@ -1416,10 +1608,49 @@ void MacroStripDock::editGrid(const QString &id)
 		editGridCell(id, selected->data().toInt());
 }
 
+void MacroStripDock::connectHeldAction(MacroButtonWidget *widget)
+{
+	const auto button = widget->button();
+	if (button.actionMode != MacroActionMode::Hold || !button.supportsActionMode())
+		return;
+	const bool desired = button.type == TimelineEventType::SourceShow || button.type == TimelineEventType::FilterEnable;
+	auto previous = std::make_shared<std::optional<bool>>();
+	connect(widget, &MacroButtonWidget::holdStarted, this, [this, button, desired, previous] {
+		if (m_editLayout || !m_executor || m_actionFeedbackSuspended || heldTargets.contains(button.data))
+			return;
+		*previous = exactActionValue(button);
+		if (!*previous)
+			return;
+		heldTargets.insert(button.data);
+		if (**previous != desired && !setExactActionValue(button, desired)) {
+			previous->reset();
+			heldTargets.remove(button.data);
+		}
+	});
+	auto release = [button, desired, previous] {
+		if (!*previous)
+			return;
+		const bool initial = **previous;
+		previous->reset();
+		heldTargets.remove(button.data);
+		const auto current = exactActionValue(button);
+		if (initial != desired && current && *current == desired)
+			setExactActionValue(button, initial);
+	};
+	connect(widget, &MacroButtonWidget::holdEnded, this, release);
+	connect(widget, &QObject::destroyed, this, release);
+}
+
 void MacroStripDock::onButtonFired(const MacroButton &button)
 {
-	if (m_editLayout || !m_executor || button.kind != MacroControlKind::Action)
+	if (m_editLayout || !m_executor || button.kind != MacroControlKind::Action || m_actionFeedbackSuspended)
 		return;
+	if (button.actionMode != MacroActionMode::Click) {
+		if (button.actionMode == MacroActionMode::Latch && !heldTargets.contains(button.data))
+			if (const auto current = exactActionValue(button))
+				setExactActionValue(button, !*current);
+		return;
+	}
 	TimelineEvent evt;
 	evt.id = button.id;
 	evt.type = button.type;
@@ -1446,6 +1677,8 @@ void MacroStripDock::showStripMenu(const QPoint &globalPosition, bool contextMen
 	auto *parameter = add->addAction(tr("Parameter control…"));
 	auto *xy = add->addAction(tr("XY controller…"));
 	auto *grid = add->addAction(tr("2 × 2 action buttons"));
+	auto *morph = add->addAction(tr("A/B morph control…"));
+	morph->setObjectName("macro-add-morph");
 	grid->setObjectName("macro-add-grid");
 	menu.addSeparator();
 	auto *editLayout = menu.addAction(m_editLayout ? tr("Finish editing layout") : tr("Edit layout"));
@@ -1500,6 +1733,8 @@ void MacroStripDock::showStripMenu(const QPoint &globalPosition, bool contextMen
 	auto *chosen = menu.exec(globalPosition);
 	if (chosen == action)
 		showAddEditor();
+	else if (chosen == morph)
+		editMorphWidget();
 	else if (chosen == grid) {
 		MacroButton b;
 		b.kind = MacroControlKind::ButtonGrid;
@@ -1670,6 +1905,10 @@ void MacroStripDock::showEditEditor(const QString &id)
 	auto existing = m_model.findById(id);
 	if (!existing)
 		return;
+	if (existing->kind == MacroControlKind::Morph) {
+		editMorphWidget(id);
+		return;
+	}
 	if (existing->kind == MacroControlKind::ButtonGrid) {
 		editGrid(id);
 		return;
@@ -1705,6 +1944,8 @@ void MacroStripDock::showEditEditor(const QString &id)
 		updated.data = evt.data.toString();
 	else
 		updated.data = QString();
+	if (!updated.supportsActionMode())
+		updated.actionMode = MacroActionMode::Click;
 	m_model.replaceButtonById(id, updated);
 }
 

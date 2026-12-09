@@ -7,7 +7,7 @@ your production: arrange scenes, effects, media and automation into timed
 sequences, or build your own live control surface with Macro Strip.
 
 - **Timeline:** sequence cues visually, animate parameters, and reuse complete timelines.
-- **Macro Strip:** create named control banks or independent OBS docks with action grids, sliders, knobs, toggles, XY pads and text entry.
+- **Macro Strip:** create named control banks or independent OBS docks with action grids, sliders, knobs, toggles, XY pads, text entry and A/B morph controls.
 - **Record automation:** turn live Macro Strip adjustments into editable timeline cues and ramps.
 
 ![Timeline dock with a duration ramp, Freeze Time and scene changes](docs/screenshots/synthwave84/timeline.png)
@@ -155,6 +155,7 @@ parameter control. Right-click empty strip space and choose **Add** for the same
 | Toggle | Turn a boolean on/off or switch between two defined numeric or text values. |
 | Text entry | Edit a source caption or another exposed string property. |
 | XY controller | Adjust two numeric properties with a single two-axis gesture. |
+| A/B morph | Recall either saved production look over a configurable duration and curve. |
 
 ### Live action feedback
 
@@ -165,6 +166,28 @@ target. The same feedback applies to assigned grid cells. Hover for a
 description; the original button color and click behavior are preserved.
 Legacy name-only visibility/filter actions and actions without reliable
 readback remain neutral. Feedback does not execute actions.
+
+### Momentary and latching actions
+
+For an exact scene-item visibility or attached-filter enable/disable action,
+right-click the button or assigned grid cell and select **Action behavior**.
+Click preserves the normal one-shot action. Momentary applies the assigned
+state on press and restores the previous state on release (including hiding
+or disabling the button). Latching toggles the current target state on each
+click. Only one held action per exact target is allowed; a missing target
+never falls back to a name. Release does not overwrite a distinguishable
+external change. Other action types retain click behavior.
+
+### A/B morph widgets
+
+Capture looks A and B for a linked slider or knob in **Tools → Timeline
+Production Morph**. Add **A/B morph control…** from the Macro Strip menu,
+choose the linked control, duration and curve, and click A or B to recall
+the corresponding saved look without reopening Tools. The widget uses the
+same guarded morph engine and stored slots. Stop an active transition with
+the Tools action or a manual parameter adjustment. See
+[Production Morph](docs/PRODUCTION_MORPH.md) for capture, constraints and
+browser-layer behavior.
 
 ### Link one control to multiple parameters
 

@@ -75,8 +75,8 @@ All unmarked items remain open or require reconciliation. Implementation order: 
 34. Opt-in frontend hotkeys
 35. Undo/redo and duplication (implemented for control configurations: 32 session-local edits per strip, including additions/deletions, grid assignments, bindings, labels, order/spacing and duplication with fresh IDs; strip-level settings and live OBS state are not included)
 36. Custom ranges, inversion and double-click reset
-37. Momentary action and toggle mode
-38. Smooth timed preset/A-B glides
+37. Momentary action and toggle mode (implemented for exact scene-item visibility and attached-filter enable/disable actions and grid cells; release restores initial state if still held, competing holds refused; other action types remain click-only)
+38. Smooth timed preset/A-B glides (implemented: Production Morph reusable looks and dedicated A/B strip widgets share the guarded engine; capture/stop in Tools; scheduled group cues remain open)
 39. Multi-row flow/wrap (implemented: opt-in responsive horizontal rows, scroll overflow, paired grips, cross-row drag/undo and per-strip persistence; vertical strips remain single-column)
 40. Quick search/filter
 

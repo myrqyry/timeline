@@ -105,6 +105,7 @@ ProductionMorph::ProductionMorph(MacroStripDock *dock, std::function<bool()> blo
 		if (!lanes_.isEmpty() && !applying_)
 			stop("Manual Macro Strip adjustment");
 	});
+	connect(dock, &MacroStripDock::morphRequested, this, &ProductionMorph::requestLook);
 	obs_frontend_add_event_callback(frontend, this);
 }
 ProductionMorph::~ProductionMorph()
@@ -131,6 +132,8 @@ void ProductionMorph::stop(const QString &reason)
 	browserUuid_.clear();
 	browserIdentity_.clear();
 	status_ = reason;
+	if (dock_ && !target_.isEmpty())
+		emit dock_->morphStatusChanged(target_, reason);
 	if (menu_) {
 		menu_->setText("Timeline Production Morph");
 		menu_->setToolTip(reason);
@@ -325,6 +328,43 @@ void ProductionMorph::open()
 	    original != collection() || target->currentIndex() < 0)
 		return;
 	const auto chosen = available.at(target->currentIndex());
+	start(chosen, original, destination->currentData().toString(), position->value(), duration->value(),
+	      easing->currentData().toString(), browser->currentData().toString(), opacity->value());
+}
+
+void ProductionMorph::requestLook(const QString &target, const QString &slot, int duration, const QString &easing)
+{
+	if (!dock_)
+		return;
+	if (!ready_ || dialog_ || blocked_() || obs_frontend_preview_program_mode_active()) {
+		emit dock_->morphStatusChanged(target, "Morph unavailable while another operation owns the controls");
+		return;
+	}
+	if (slot != "a" && slot != "b")
+		return;
+	const auto available = choices(dock_);
+	const auto chosen = std::find_if(available.begin(), available.end(),
+					 [&](const auto &entry) { return entry.id == target; });
+	if (chosen == available.end()) {
+		emit dock_->morphStatusChanged(target, "Linked control unavailable");
+		return;
+	}
+	// Do not interrupt a running transition with another widget click.
+	if (!lanes_.isEmpty()) {
+		emit dock_->morphStatusChanged(target, "Morph already running; stop from Tools to cancel");
+		return;
+	}
+	start(*chosen, collection(), slot, 50, duration, easing, {}, 100);
+}
+
+void ProductionMorph::start(const Choice &chosen, const QString &scope, const QString &mode, int position,
+			    int duration, const QString &easing, const QString &browser, int opacity)
+{
+	if (!ready_ || !dock_ || blocked_() || obs_frontend_preview_program_mode_active() ||
+	    scope.isEmpty() || scope != collection() || !lanes_.isEmpty() || duration < 250 || duration > 30000 ||
+	    (easing != "linear" && easing != "ease-in" && easing != "ease-out" && easing != "ease-in-out"))
+		return;
+	target_ = chosen.id;
 	const auto fresh = choices(dock_);
 	if (std::none_of(fresh.begin(), fresh.end(),
 			 [&](const auto &entry) { return entry.id == chosen.id && entry.record == chosen.record; })) {
@@ -342,17 +382,20 @@ void ProductionMorph::open()
 		return;
 	}
 	auto values = MacroParameter::linkedValues(
-		macro->binding, spec->valueAt(int(std::round(spec->steps() * position->value() / 100.0))),
+		macro->binding, spec->valueAt(int(std::round(spec->steps() * position / 100.0))),
 		macro->links);
 	if (!values) {
 		stop("Linked target unavailable");
 		return;
 	}
-	const auto mode = destination->currentData().toString();
 	std::optional<ProductionSnapshot::Look> saved;
 	if (mode != "position") {
-		const auto shape = currentShape();
-		if (!shape || (saved = loadLook(mode, *shape)) == std::nullopt) {
+		const auto shape = ProductionSnapshot::captureShape(*macro);
+		char *raw = obs_module_config_path("production-morph-snapshots");
+		const auto directory = QString::fromUtf8(raw ? raw : "");
+		bfree(raw);
+		saved = ProductionSnapshot::read(ProductionSnapshot::path(directory, scope, chosen.id, mode));
+		if (!shape || !saved || !ProductionSnapshot::matches(*saved, *shape)) {
 			stop("Saved look unavailable");
 			return;
 		}
@@ -369,31 +412,34 @@ void ProductionMorph::open()
 			stop("Cannot capture current values");
 			return;
 		}
-		prepared.append({{{entry.binding, *actual}, entry.value.toDouble(), easing->currentData().toString()},
+		prepared.append({{{entry.binding, *actual}, entry.value.toDouble(), easing},
 				 *live,
 				 *actual});
 	}
-	browserUuid_ = saved ? saved->browser : browser->currentData().toString();
+	browserUuid_ = saved ? saved->browser : browser;
 	browserIdentity_.clear();
 	if (!browserUuid_.isEmpty()) {
 		OBSSourceAutoRelease source(obs_get_source_by_uuid(browserUuid_.toUtf8().constData()));
 		browserIdentity_ = browserIdentity(source);
-		if (browserIdentity_.isEmpty()) {
+		if (browserIdentity_.isEmpty() || (saved && ProductionSnapshot::hash(browserIdentity_.toUtf8()) != saved->browserHash)) {
 			stop("Browser source unavailable");
 			return;
 		}
 	}
-	browserOpacity_ = saved ? saved->opacity : opacity->value();
+	browserOpacity_ = saved ? saved->opacity : opacity;
 	lanes_ = std::move(prepared);
 	record_ = chosen.record;
 	target_ = chosen.id;
-	scope_ = original;
-	duration_ = duration->value();
-	position_ = position->value();
-	easing_ = easing->currentData().toString();
+	scope_ = scope;
+	duration_ = duration;
+	position_ = position;
+	easing_ = easing;
 	++generation_;
 	status_ = "Running";
-	menu_->setText("Timeline Production Morph (stop)");
+	if (menu_)
+		menu_->setText("Timeline Production Morph (stop)");
+	if (dock_)
+		emit dock_->morphStatusChanged(target_, status_);
 	if (++nextSession == 0)
 		++nextSession;
 	session_ = nextSession;

@@ -502,6 +502,11 @@ void probe()
 							       near(setting(shader, "compose_effect_opacity"), .57) &&
 							       near(setting(codec, "wet_mix"), 0));
 		check("snapshot_a_native_placement", near(x(), 120));
+
+		auto *directA = dock->findChild<QPushButton *>("macro-morph-a");
+		auto *directB = dock->findChild<QPushButton *>("macro-morph-b");
+		check("direct_morph_widgets", directA && directB && directA->isEnabled() && directB->isEnabled());
+
 		if (!fixture.isEmpty())
 			check("snapshot_a_browser_endpoint",
 			      std::abs(pixel(browser)[3] - 76) <= 4 && pixel(decoy)[3] > 220);
@@ -511,6 +516,41 @@ void probe()
 							       near(setting(shader, "compose_effect_opacity"), .31) &&
 							       near(setting(codec, "wet_mix"), 25));
 		check("snapshot_b_native_placement", near(x(), -60));
+
+		if (directA)
+			QTest::mouseClick(directA, Qt::LeftButton);
+		QTest::qWait(850);
+		check("direct_morph_a", near(setting(dsp, "width"), 2) &&
+		      near(setting(shader, "compose_effect_opacity"), .57) &&
+		      near(setting(codec, "wet_mix"), 0) && near(x(), 120));
+		if (directB)
+			QTest::mouseClick(directB, Qt::LeftButton);
+		QTest::qWait(850);
+		check("direct_morph_b", near(setting(dsp, "width"), .7) &&
+		      near(setting(shader, "compose_effect_opacity"), .31) &&
+		      near(setting(codec, "wet_mix"), 25) && near(x(), -60));
+		QWidget *held = nullptr, *latched = nullptr;
+		for (auto *w : dock->findChildren<QWidget *>()) {
+			const auto id = w->property("macro-control-id").toString();
+			if (id == "held-filter")
+				held = w;
+			else if (id == "latched-filter")
+				latched = w;
+		}
+		obs_source_set_enabled(dsp, true);
+		if (held)
+			QTest::mousePress(held, Qt::LeftButton);
+		check("native_hold_applied", held && !obs_source_enabled(dsp));
+		if (held)
+			QTest::mouseRelease(held, Qt::LeftButton, Qt::NoModifier, QPoint(-5, -5));
+		check("native_hold_restored", held && obs_source_enabled(dsp));
+		if (latched)
+			QTest::mouseClick(latched, Qt::LeftButton);
+		const bool toggled = !obs_source_enabled(dsp);
+		if (latched)
+			QTest::mouseClick(latched, Qt::LeftButton);
+		check("native_latch_toggles", latched && toggled && obs_source_enabled(dsp));
+
 		if (!fixture.isEmpty())
 			check("snapshot_b_browser_endpoint",
 			      std::abs(pixel(browser)[3] - 204) <= 4 && pixel(decoy)[3] > 220);

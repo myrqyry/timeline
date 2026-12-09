@@ -792,3 +792,25 @@ isolated OBS32 native probe passed 44/44 plus 9/9 restart checks, including
 narrow/wide floating dock reflow and existing compact/grid/scene actions.
 No production profile edits, install or push. Remaining: momentary/latching
 actions and direct A/B morph widgets, plus other accepted roadmap entries.
+
+
+## 2026-12-08 — Momentary/latching actions and direct A/B controls
+
+Completed the five-feature Macro Strip continuation. Exact visibility /
+filter actions and assigned grid slots have persisted Click, Hold and Latch
+modes. Hold uses the real initial state, restores on release/hide/disable/
+ungrab/lifecycle when the held state remains current, and excludes competing
+holds on the same target. Unsupported actions stay click-only; no name fallback.
+Direct A/B morph widgets bind a linked control ID with persisted duration/curve
+and recall its saved slots through the existing guarded morph engine. Capture
+and stop remain in Tools; concurrent starts refuse. New control encodings
+reject in older readers rather than becoming legacy actions.
+
+Both feature regressions failed before implementation and passed afterward.
+Strict CTest 5/5, 156 Qt/libobs passes, zero failures or skips. Isolated real
+OBS32 companion probe 50/50 including direct A/B across HyperDSP, HyperShader,
+Framerot and placement, exact filter hold/latch, codec 341/341 zero errors/drops.
+Isolated native layout probe 44/44 plus 9/9 restart checks. Optional CEF
+fixture and other OS acceptance not rerun for this checkpoint. No normal
+profile changes, installation or push. The broader roadmap (custom ranges,
+opt-in hotkeys, search, scheduled group cues) remains separate.

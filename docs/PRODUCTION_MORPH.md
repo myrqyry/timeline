@@ -22,13 +22,13 @@ ID checks are shared with Crowd Conductor. Native writes are sequential,
 not transactional; failure during a sample can leave some lanes at their
 new value. Abort does not undo successfully applied values.
 
-This is a session-only operator action, not a stored A/B snapshot
-library or scheduled multi-lane cue. The common GUI control clock is not
+The running transition is a session-only operator action; saved A/B looks
+are described below. Scheduled multi-lane cues are not implemented. The common GUI control clock is not
 frame-locked or sample-accurate. Providers still own smoothing and
 application to the render/audio path. Headless automation can change
 parameters independently; readback fences stop the morph on detected
-external edits. No resource-heavy shader swap, browser geometry or
-overlay morph is implemented in this slice.
+external edits. No resource-heavy shader swap or internal browser stage geometry morph
+is implemented.
 
 ## Verification
 
@@ -100,3 +100,22 @@ Strict CTest 5/5. Process restart persistence is not separately
 qualified. Internal stage-region geometry, arbitrary whole-scene
 snapshots, named preset banks, and scheduled multi-parameter cues
 remain open.
+
+
+## Direct Macro Strip A/B control
+
+After capturing A and B in the Tools dialog, add **A/B morph control…**
+from the strip menu. Choose a linked knob/slider by stable ID, label,
+duration and curve. A and B initiate the same validated snapshot recall
+as the dialog; actual current values are the starting points. Missing
+linked controls or looks, incompatible schemas and browser identities,
+and competing operations refuse the request. A running morph is not
+interrupted by another widget click; the Tools action stops it. Widget
+configuration is persisted and can be edited or duplicated independently
+of the linked control's saved look files. Capture still uses Tools.
+
+Current Linux OBS32 native companion fixture: 50/50 including direct A/B
+recall of four independent destinations and real filter hold/latch
+behavior; codec worker completed 341/341 frames with no dropped/errors.
+Native layout probe 53/53, strict Qt/libobs suite 156 passed, no skips,
+CTest 5/5. The optional CEF fixture was not rerun for this checkpoint.

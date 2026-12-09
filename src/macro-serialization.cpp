@@ -67,6 +67,11 @@ QJsonObject MacroSerialization::toJsonObject(const MacroButtonModel &model)
 		// An older plugin must skip parameter controls, never execute them
 		// as legacy scene-switch buttons.
 		obj["type"] = b.kind == MacroControlKind::Action ? static_cast<int>(b.type) : -1;
+		if (b.kind == MacroControlKind::Action && b.actionMode != MacroActionMode::Click) {
+			obj["type"] = -1;
+			obj["actionType"] = static_cast<int>(b.type);
+			obj["control"] = b.actionMode == MacroActionMode::Hold ? "hold-action" : "latch-action";
+		}
 		if (b.kind == MacroControlKind::Slider && b.orientation != MacroOrientation::FollowStrip)
 			obj["orientation"] = b.orientation == MacroOrientation::Vertical ? "vertical" : "horizontal";
 		if (b.kind == MacroControlKind::ButtonGrid) {
@@ -83,6 +88,11 @@ QJsonObject MacroSerialization::toJsonObject(const MacroButtonModel &model)
 				cells.append(toJsonObject(cell)["buttons"].toArray().first());
 			}
 			obj["slots"] = cells;
+		} else if (b.kind == MacroControlKind::Morph) {
+			obj["control"] = "morph-ab";
+			obj["target"] = b.morphTarget;
+			obj["duration"] = b.morphDuration;
+			obj["easing"] = b.morphEasing;
 		} else if (b.kind != MacroControlKind::Action) {
 			obj["control"] = b.kind == MacroControlKind::Slider ? "slider"
 					 : b.kind == MacroControlKind::Knob ? "knob"
@@ -180,7 +190,9 @@ bool MacroSerialization::fromJsonDocument(const QJsonDocument &doc, MacroButtonM
 				} else {
 					const auto action = value.toObject();
 					const int type = action["type"].toInt(-1);
-					if (!value.isObject() || action.contains("control") || !validType(type)) {
+					const auto mode = action["control"].toString();
+					const bool stateful = mode == "hold-action" || mode == "latch-action";
+					if (!value.isObject() || (!stateful && (action.contains("control") || !validType(type)))) {
 						if (errorMessage)
 							*errorMessage = "Invalid action in button grid";
 						return false;
@@ -199,6 +211,25 @@ bool MacroSerialization::fromJsonDocument(const QJsonDocument &doc, MacroButtonM
 					seen.insert(cell.id);
 				}
 				b.gridActions.push_back(cell);
+			}
+		} else if (obj["control"] == "morph-ab") {
+			b.kind = MacroControlKind::Morph;
+			b.morphTarget = obj["target"].toString();
+			b.morphDuration = obj["duration"].toInt(-1);
+			b.morphEasing = obj["easing"].toString();
+			if (typeInt != -1 || !b.validMorph()) {
+				if (errorMessage)
+					*errorMessage = "Invalid A/B morph control";
+				return false;
+			}
+		} else if (obj["control"] == "hold-action" || obj["control"] == "latch-action") {
+			b.type = static_cast<TimelineEventType>(obj["actionType"].toInt(-1));
+			b.actionMode = obj["control"] == "hold-action" ? MacroActionMode::Hold : MacroActionMode::Latch;
+			b.data = obj["data"].toString();
+			if (typeInt != -1 || !b.supportsActionMode()) {
+				if (errorMessage)
+					*errorMessage = "Stateful action requires an exact visibility or filter target";
+				return false;
 			}
 		} else if (obj.contains("control")) {
 			QString kind = obj["control"].toString();

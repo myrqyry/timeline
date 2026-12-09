@@ -105,6 +105,8 @@ QColor MacroButtonWidget::effectiveColor() const
 void MacroButtonWidget::changeEvent(QEvent *event)
 {
 	QWidget::changeEvent(event);
+	if (event->type() == QEvent::EnabledChange && !isEnabled())
+		cancelHold();
 	if (m_gridCell && (event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange)) {
 		rebuildRenderer();
 		update();
@@ -170,17 +172,43 @@ QSize MacroButtonWidget::minimumSizeHint() const
 	return sizeHint();
 }
 
+void MacroButtonWidget::cancelHold()
+{
+	if (!m_holdActive)
+		return;
+	m_holdActive = false;
+	setPressedAppearance(false);
+	emit holdEnded();
+}
+
+bool MacroButtonWidget::event(QEvent *event)
+{
+	if (event->type() == QEvent::UngrabMouse || event->type() == QEvent::WindowDeactivate)
+		cancelHold();
+	return QWidget::event(event);
+}
+
 void MacroButtonWidget::mousePressEvent(QMouseEvent *event)
 {
 	if (event->button() == Qt::LeftButton) {
 		setPressedAppearance(true);
 		setCursor(Qt::ClosedHandCursor);
+		if (m_button.actionMode == MacroActionMode::Hold && !m_holdActive) {
+			m_holdActive = true;
+			emit holdStarted();
+		}
 	}
 	QWidget::mousePressEvent(event);
 }
 
 void MacroButtonWidget::mouseReleaseEvent(QMouseEvent *event)
 {
+	if (event->button() == Qt::LeftButton && m_button.actionMode == MacroActionMode::Hold) {
+		cancelHold();
+		setCursor(Qt::PointingHandCursor);
+		event->accept();
+		return;
+	}
 	const bool wasPressed = m_isPressed;
 	setPressedAppearance(false);
 	setCursor(Qt::PointingHandCursor);
@@ -212,6 +240,7 @@ void MacroButtonWidget::refreshInteractionMotion()
 
 void MacroButtonWidget::hideEvent(QHideEvent *event)
 {
+	cancelHold();
 	m_isPressed = false;
 	m_isHovered = false;
 	motion.to({}, false);

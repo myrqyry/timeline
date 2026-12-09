@@ -21,6 +21,9 @@ private:
 		double last;
 	};
 	void open();
+	void start(const LinkedControl::Choice &chosen, const QString &scope, const QString &mode, int position,
+		   int duration, const QString &easing, const QString &browser, int opacity);
+	void requestLook(const QString &target, const QString &slot, int duration, const QString &easing);
 	void tick();
 	void stop(const QString &reason);
 	void publish(double progress, uint32_t state);

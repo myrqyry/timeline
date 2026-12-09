@@ -332,6 +332,30 @@ neutral rather than guessing a target. Hidden docks and collection
 transitions suspend readback; very large strips update in rotating batches.
 No actions are fired, and configuration is not changed by readback.
 
+### Momentary and latching behavior
+
+Right-click an exact scene-item visibility or attached-filter enable/disable
+action or assigned grid cell, then select **Action behavior**. Momentary
+applies its assigned state on press; release restores the initial state
+only when the target still exists and still matches the held state. Hiding
+or disabling the widget, losing the mouse grab, or changing collections
+also ends the hold. Concurrent held actions on the same exact target are
+refused. Latching toggles the actual live state on each click. Other actions
+retain their normal click behavior. These modes do not add automatic
+rollback or record their edges as parameter automation.
+
+### Direct A/B morph recall
+
+Create a linked knob or slider and capture saved looks A/B in **Tools →
+Timeline Production Morph**. Choose **+ → A/B morph control…** and select
+that linked control, a label, duration (250–30000 ms), and easing. A or B
+recalls the corresponding saved look using the existing morph engine.
+The tooltip reports the result or refusal. Capture/replacement remains
+in the Tools dialog; an active morph can be stopped there. Missing or
+incompatible slots, Studio Mode and competing operations refuse recall.
+The widget's configuration is saved in its strip; the looks themselves
+remain separate, collection-scoped files.
+
 ## Live parameter controls
 
 Macro Strip mixes immediate action buttons with live numeric sliders/knobs
@@ -371,8 +395,9 @@ place, preserving control alignment and neighboring positions.
 
 Only visible, enabled integer, float, boolean and ordinary editable text
 settings are discoverable (numeric controls are limited to one million
-increments). List/color/button properties, custom ranges, scene-item
-transforms and manual ramp controls are not included in Macro Strip.
+increments). List/color/button properties and arbitrary custom primary ranges are not
+included. Exact scene-item transforms are available as numeric bindings;
+linked controls and Production Morph provide timed multi-parameter recall.
 
 ### Labels and appearance
 

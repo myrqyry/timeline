@@ -13,6 +13,7 @@
 #include "macro-serialization.h"
 
 class ObsExecutor;
+class MacroButtonWidget;
 class QPushButton;
 class QBoxLayout;
 class QTabBar;
@@ -61,6 +62,8 @@ signals:
 	void saveRequested();
 	// Only successful direct Macro Strip edits, never OBS readback or timeline playback.
 	void parameterCommitted(const MacroParameterBinding &binding, double value);
+	void morphRequested(const QString &target, const QString &slot, int duration, const QString &easing);
+	void morphStatusChanged(const QString &target, const QString &status);
 
 protected:
 	void changeEvent(QEvent *event) override;
@@ -139,5 +142,8 @@ private:
 	void editGridCell(const QString &id, int index);
 	void editGrid(const QString &id);
 	QWidget *createGrid(const MacroButton &button);
+	QWidget *createMorphWidget(const MacroButton &button);
+	void editMorphWidget(const QString &id = {});
 	void showEditEditor(const QString &id);
+	void connectHeldAction(MacroButtonWidget *widget);
 };

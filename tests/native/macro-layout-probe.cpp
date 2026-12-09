@@ -214,7 +214,7 @@ static void probe()
 		QTimer::singleShot(0, area, [&] {
 			if (auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
 				auto *add = menu->findChild<QMenu *>("macro-context-add");
-				blankMenu = add && add->actions().size() == 4 &&
+				blankMenu = add && add->actions().size() == 5 &&
 					    add->findChild<QAction *>("macro-add-grid") &&
 					    menu->findChild<QAction *>("macro-strip-compact");
 				menu->close();

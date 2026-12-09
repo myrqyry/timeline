@@ -6041,7 +6041,7 @@ private slots:
 				if (!menu)
 					return;
 				auto *add = menu->findChild<QMenu *>("macro-context-add");
-				found = add && add->actions().size() == 4 &&
+				found = add && add->actions().size() == 5 &&
 					menu->findChild<QAction *>("macro-strip-compact");
 				if (found && addGrid) {
 					menu->setActiveAction(add->menuAction());
@@ -6081,6 +6081,91 @@ private slots:
 					cell->mapToGlobal(cell->rect().center()));
 		QApplication::sendEvent(cell, &event);
 		QVERIFY(ownMenu);
+	}
+
+	void testMacroStripMorphWidget()
+	{
+		QTemporaryDir dir;
+		MacroStripDock dock(nullptr, dir.filePath("macro.json"));
+		QJsonObject morph{{"id", "morph"}, {"label", "Look"}, {"type", -1},
+				  {"control", "morph-ab"}, {"target", "linked"}, {"duration", 600},
+				  {"easing", "ease-in-out"}};
+		QVERIFY(dock.fromJson(QJsonObject{{"buttons", QJsonArray{morph}}}));
+		dock.resize(500, 180);
+		dock.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&dock));
+		auto *a = dock.findChild<QPushButton *>("macro-morph-a");
+		auto *b = dock.findChild<QPushButton *>("macro-morph-b");
+		QVERIFY(a && b);
+		QSignalSpy request(&dock, SIGNAL(morphRequested(QString,QString,int,QString)));
+		QVERIFY(request.isValid());
+		QTest::mouseClick(a, Qt::LeftButton);
+		QCOMPARE(request.size(), 1);
+		QCOMPARE(request.takeFirst(), QVariantList({"linked", "a", 600, "ease-in-out"}));
+		QTest::mouseClick(b, Qt::LeftButton);
+		QCOMPARE(request.takeFirst(), QVariantList({"linked", "b", 600, "ease-in-out"}));
+		QVERIFY(dock.saveNow());
+		MacroStripDock restored(nullptr, dir.filePath("macro.json"));
+		QVERIFY(restored.loadNow());
+		QCOMPARE(restored.toJson(), dock.toJson());
+		auto invalid = morph;
+		invalid["duration"] = 0;
+		QVERIFY(!restored.fromJson(QJsonObject{{"buttons", QJsonArray{invalid}}}));
+		QCOMPARE(restored.toJson(), dock.toJson());
+	}
+
+	void testMacroStripHeldAndLatchedActions()
+	{
+		QTemporaryDir dir;
+		MacroStripDock dock(nullptr, dir.filePath("macro.json"));
+		ObsExecutor executor;
+		dock.setObsExecutor(&executor);
+		auto *owner = obs_scene_from_source(scene1);
+		QVERIFY(owner && source_item);
+		auto *item = obs_scene_add(owner, source_item);
+		QVERIFY(item);
+		auto cleanup = qScopeGuard([&] { obs_sceneitem_remove(item); });
+		const auto binding = SceneItemTarget::key(owner, item);
+		QJsonObject hold{{"id", "hold"}, {"label", "Hold"}, {"type", -1},
+				 {"control", "hold-action"}, {"actionType", int(TimelineEventType::SourceShow)},
+				 {"data", binding}};
+		QJsonObject latch = hold;
+		latch["id"] = "latch";
+		latch["control"] = "latch-action";
+		QVERIFY(dock.fromJson(QJsonObject{{"buttons", QJsonArray{hold, latch}}}));
+		dock.resize(600, 180);
+		dock.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&dock));
+		auto *held = dock.findChild<MacroButtonWidget *>();
+		QVERIFY(held);
+		auto *latched = dock.findChildren<MacroButtonWidget *>().last();
+		QVERIFY(latched != held);
+		obs_sceneitem_set_visible(item, false);
+		QTest::mousePress(held, Qt::LeftButton);
+		QVERIFY(obs_sceneitem_visible(item));
+		QTest::mouseRelease(held, Qt::LeftButton, Qt::NoModifier, QPoint(-5, -5));
+		QVERIFY(!obs_sceneitem_visible(item));
+		QTest::mousePress(held, Qt::LeftButton);
+		QVERIFY(obs_sceneitem_visible(item));
+		dock.hide();
+		QVERIFY(!obs_sceneitem_visible(item));
+		dock.show();
+		QTest::mouseClick(latched, Qt::LeftButton);
+		QVERIFY(obs_sceneitem_visible(item));
+		QTest::mouseClick(latched, Qt::LeftButton);
+		QVERIFY(!obs_sceneitem_visible(item));
+		QTest::mousePress(held, Qt::LeftButton);
+		QVERIFY(obs_sceneitem_visible(item));
+		held->setEnabled(false);
+		QVERIFY(!obs_sceneitem_visible(item));
+		QVERIFY(dock.saveNow());
+		MacroStripDock restored(nullptr, dir.filePath("macro.json"));
+		QVERIFY(restored.loadNow());
+		QCOMPARE(restored.toJson(), dock.toJson());
+		auto invalid = hold;
+		invalid["data"] = "legacy";
+		QVERIFY(!restored.fromJson(QJsonObject{{"buttons", QJsonArray{invalid}}}));
+		QCOMPARE(restored.toJson(), dock.toJson());
 	}
 
 	void testMacroStripResponsiveWrap()

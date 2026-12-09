@@ -27,6 +27,7 @@ public:
 	enum class ActionState { Unknown, Active, Inactive, Unavailable };
 	void setActionState(ActionState state);
 	void setPressedAppearance(bool pressed);
+	void cancelHold();
 	void setGridCell(bool unassigned, int index);
 	static QColor gridDefaultColor(const QPalette &palette, int index);
 	QColor effectiveColor() const;
@@ -62,8 +63,11 @@ public:
 
 signals:
 	void fireRequested(const MacroButton &button);
+	void holdStarted();
+	void holdEnded();
 
 protected:
+	bool event(QEvent *event) override;
 	void mousePressEvent(QMouseEvent *event) override;
 	void mouseReleaseEvent(QMouseEvent *event) override;
 	void paintEvent(QPaintEvent *event) override;
@@ -93,6 +97,7 @@ private:
 	bool m_unassigned = false;
 	bool m_isHovered = false;
 	bool m_isPressed = false;
+	bool m_holdActive = false;
 	InteractionMotion motion{[this] {
 		update(QRect(0, m_labelHeight, width(), m_controlHeight));
 	}};
