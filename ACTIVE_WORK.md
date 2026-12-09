@@ -746,3 +746,19 @@ journal. RED existing viewer test fails absent inspector; GREEN native viewer
 unrelated runner/doc edits left untouched. No cross-process Overlay Kit or
 Synapse bridge, live provider qualification, install or push. See
 docs/AUTOMATION_INSPECTOR.md.
+
+
+## 2026-12-08 — Macro Strip control history and duplication
+
+Reused the existing per-strip history for full control-configuration
+snapshots, 32 session-local edits. Duplicate control/grid inserts after the
+original and renews assigned cell IDs while retaining targets and appearance.
+Undo/redo includes add/delete/rebind/label/grid/order/spacing changes; does
+not apply OBS actions or copy separate Production Morph slots. Workspace
+imports clear history. RED missing grid duplication menu; GREEN focused
+Qt/libobs duplicate/history and layout drag tests, strict CTest 5/5.
+Actual isolated OBS32 native layout probe 39/39 + 9/9 restart checks,
+including duplicate scene switching without firing on copy, undo/redo and
+restart persistence. No ordinary profile changes, installation or push.
+Remaining Macro Strip work: action state feedback, momentary controls,
+multi-row layout, direct morph controls and other roadmap entries.

@@ -6082,6 +6082,80 @@ private slots:
 		QVERIFY(ownMenu);
 	}
 
+	void testMacroStripDuplicateAndControlHistory()
+	{
+		QTemporaryDir dir;
+		MacroStripDock dock(nullptr, dir.filePath("macro.json"));
+		MacroButton grid;
+		grid.kind = MacroControlKind::ButtonGrid;
+		grid.label = "Grid";
+		grid.gridActions.resize(4);
+		for (auto &cell : grid.gridActions)
+			cell.id.clear();
+		grid.gridActions[0].id = "assigned";
+		grid.gridActions[0].label = "Go";
+		dock.buttonModel()->addButton(grid);
+		dock.resize(800, 240);
+		dock.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&dock));
+		auto choose = [&](QWidget *target, const QString &name, bool context) {
+			bool selected = false;
+			QTimer::singleShot(0, &dock, [&] {
+				auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+				if (!menu)
+					return;
+				for (auto *action : menu->actions()) {
+					if (action->objectName() == name && action->isEnabled()) {
+						selected = true;
+						QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier,
+								  menu->actionGeometry(action).center());
+						return;
+					}
+				}
+				menu->close();
+			});
+			if (context) {
+				QContextMenuEvent event(QContextMenuEvent::Mouse, target->rect().center(),
+							target->mapToGlobal(target->rect().center()));
+				QApplication::sendEvent(target, &event);
+			} else
+				QTest::mouseClick(target, Qt::LeftButton);
+			QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+			QCoreApplication::processEvents();
+			return selected;
+		};
+		auto *cell = dock.findChild<QWidget *>("macro-grid-cell-0");
+		auto *add = dock.findChild<QPushButton *>("macro-strip-add");
+		QVERIFY(cell && add);
+		QVERIFY(choose(cell, "macro-duplicate-grid", true));
+		const auto duplicated = dock.toJson();
+		const auto buttons = dock.buttonModel()->buttons();
+		QCOMPARE(buttons.size(), 2);
+		QVERIFY(buttons[1].id != grid.id);
+		QVERIFY(buttons[1].gridActions[0].id != grid.gridActions[0].id);
+		QCOMPARE(buttons[1].gridActions[0].label, grid.gridActions[0].label);
+		QVERIFY(buttons[1].gridActions[1].id.isEmpty());
+		QVERIFY(choose(add, "macro-layout-undo", false));
+		QCOMPARE(dock.buttonModel()->count(), 1);
+		QVERIFY(choose(add, "macro-layout-redo", false));
+		QCOMPARE(dock.toJson(), duplicated);
+		auto edited = buttons[1];
+		edited.label = "Edited";
+		QVERIFY(dock.buttonModel()->replaceButtonById(edited.id, edited));
+		QVERIFY(dock.buttonModel()->removeButton(grid.id));
+		QVERIFY(choose(add, "macro-layout-undo", false));
+		QCOMPARE(dock.buttonModel()->count(), 2);
+		QCOMPARE(dock.buttonModel()->buttons()[1].label, QString("Edited"));
+		QVERIFY(choose(add, "macro-layout-undo", false));
+		QCOMPARE(dock.toJson(), duplicated);
+		QVERIFY(choose(add, "macro-layout-redo", false));
+		QCOMPARE(dock.buttonModel()->buttons()[1].label, QString("Edited"));
+		QVERIFY(dock.saveNow());
+		MacroStripDock restored(nullptr, dir.filePath("macro.json"));
+		QVERIFY(restored.loadNow());
+		QCOMPARE(restored.toJson(), dock.toJson());
+	}
+
 	void testMacroStripEditModeDragsSpacingAndOrderWithoutFiring()
 	{
 		QTemporaryDir dir;

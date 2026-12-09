@@ -73,7 +73,7 @@ All unmarked items remain open or require reconciliation. Implementation order: 
 32. Pages/banks (implemented: named tabs and native individual docks; persisted stable IDs, active tab, independent contents/orientation and frontend dock placement)
 33. Drag reordering and separators (implemented: layout-edit grips, axis reorder, Shift spacing-only drag, Escape cancellation, persisted per-control gaps in place of spacer widgets per user request)
 34. Opt-in frontend hotkeys
-35. Undo/redo and duplication (partial: per-strip order/spacing undo/redo, 32 session-local edits; general control editing history and duplication remain open)
+35. Undo/redo and duplication (implemented for control configurations: 32 session-local edits per strip, including additions/deletions, grid assignments, bindings, labels, order/spacing and duplication with fresh IDs; strip-level settings and live OBS state are not included)
 36. Custom ranges, inversion and double-click reset
 37. Momentary action and toggle mode
 38. Smooth timed preset/A-B glides

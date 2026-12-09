@@ -113,6 +113,7 @@ static void probe()
 		check("restored_visible", audio->isVisible() && scenes->isVisible());
 		auto *cell = scenes->findChild<QWidget *>("macro-grid-cell-0");
 		check("restored_compact", cell && cell->size() == QSize(16, 16));
+		check("restored_duplicate", scenes->findChildren<QWidget *>("macro-grid-cell-0").size() == 2);
 		auto *slider = audio->findChild<QSlider *>("macro-parameter-slider");
 		check("restored_independent_density", slider && slider->height() == 100);
 		main->close();
@@ -333,6 +334,45 @@ static void probe()
 						persisted = button.toObject()["gapBefore"].toInt() == 72;
 	}
 	check("gap_saved", persisted);
+
+	obs_frontend_set_current_scene(obs_scene_get_source(first));
+	QTest::qWait(100);
+	auto *cell = scenes->findChild<QWidget *>("macro-grid-cell-0");
+	bool duplicated = false;
+	if (cell) {
+		QTimer::singleShot(0, scenes, [&] {
+			if (auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
+				for (auto *action : menu->actions()) {
+					if (action->objectName() == "macro-duplicate-grid" && action->isEnabled()) {
+						duplicated = true;
+						QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier,
+								  menu->actionGeometry(action).center());
+						return;
+					}
+				}
+				menu->close();
+			}
+		});
+		const auto pos = cell->rect().center();
+		QContextMenuEvent event(QContextMenuEvent::Mouse, pos, cell->mapToGlobal(pos));
+		QApplication::sendEvent(cell, &event);
+	}
+	auto cells = [&] {
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QCoreApplication::processEvents();
+		return scenes->findChildren<QWidget *>("macro-grid-cell-0");
+	};
+	check("duplicate_grid_menu", duplicated);
+	check("two_grids", cells().size() == 2);
+	check("duplicate_does_not_fire", current("Macro probe first"));
+	check("undo_duplicate", choose(scenes->widget(), "macro-layout-undo") && cells().size() == 1);
+	check("redo_duplicate", choose(scenes->widget(), "macro-layout-redo") && cells().size() == 2);
+	const auto copies = cells();
+	if (copies.size() == 2)
+		QTest::mouseClick(copies.last(), Qt::LeftButton, Qt::NoModifier, copies.last()->rect().center());
+	QTest::qWait(500);
+	check("duplicate_action_fires", current("Macro probe second"));
+
 	if (audioSource)
 		obs_source_release(audioSource);
 	obs_scene_release(first);

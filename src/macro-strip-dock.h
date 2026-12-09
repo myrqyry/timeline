@@ -53,6 +53,7 @@ public slots:
 	void editButton(const QString &id);
 	void editDisplay(const QString &id);
 	void removeButton(const QString &id);
+	void duplicateButton(const QString &id);
 
 	void onFrontendEvent(enum obs_frontend_event event);
 
@@ -80,14 +81,13 @@ private:
 	int m_activeStrip = 0;
 	using LayoutSnapshot = QList<QPair<QString, int>>;
 	struct LayoutHistory {
-		QList<LayoutSnapshot> undo, redo;
+		QList<QList<MacroButton>> undo, redo;
 	};
 	QHash<QString, LayoutHistory> m_layoutHistory;
 	QPointer<QWidget> m_layoutOverlay;
-	bool m_applyingLayout = false;
+	bool m_restoringHistory = false;
 	bool m_spacingEdit = false;
 	LayoutSnapshot captureLayout() const;
-	void rememberLayout();
 	void restoreLayout(bool redo);
 	void applyLayout(const LayoutSnapshot &snapshot);
 	QHash<QString, QPoint> controlPositions() const;

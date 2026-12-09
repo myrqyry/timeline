@@ -292,10 +292,14 @@ The normal autosave path persists the resulting event data.
 - **+ → Edit layout** disables live controls and exposes grips. Drag a
   grip along the strip to add or reduce spacing or cross a neighbor to
   reorder. Shift-drag keeps the order fixed even for large gaps.
-  Escape cancels the active preview. Release commits; Undo layout edit and
-  Redo layout edit are in the same menu. History is session-local, up to
-  32 edits per strip, and clears when controls are edited/replaced or the
-  strip is moved between docks. Reordering eases visible controls briefly;
+  Escape cancels the active preview. Release commits. **Undo control edit** and
+  **Redo control edit** are in the same menu; they cover control additions,
+  deletions, assignments, labels, duplication, ordering and spacing. History
+  is session-local, up to 32 edits per strip, and clears on workspace import
+  or moving a strip between docks. It does not undo live OBS actions.
+  Right-click a control or grid cell to duplicate its entire configuration
+  immediately after the original; each copy receives fresh IDs, without
+  copying separately stored Production Morph slots. Reordering eases visible controls briefly;
   the next drag interrupts that animation. Choose Finish editing layout
   to return to live mode.
 - Sliders default to following the strip direction, or choose Horizontal

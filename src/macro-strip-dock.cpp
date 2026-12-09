@@ -531,9 +531,15 @@ void MacroStripDock::setupUi()
 void MacroStripDock::connectModel()
 {
 	connect(&m_model, &MacroButtonModel::modelChanged, this, [this] {
-		m_strips[m_activeStrip].buttons = m_model.buttons();
-		if (!m_applyingLayout)
-			m_layoutHistory.remove(m_strips[m_activeStrip].id);
+		auto &strip = m_strips[m_activeStrip];
+		if (!m_restoringHistory) {
+			auto &history = m_layoutHistory[strip.id];
+			history.undo.append(strip.buttons);
+			if (history.undo.size() > 32)
+				history.undo.removeFirst();
+			history.redo.clear();
+		}
+		strip.buttons = m_model.buttons();
 		if (m_spacingEdit)
 			emit saveRequested();
 		else
@@ -605,6 +611,8 @@ void MacroStripDock::rebuildFromModel()
 			QAction *right =
 				menu.addAction(m_strips[m_activeStrip].vertical ? tr("Move Down") : tr("Move Right"));
 			menu.addSeparator();
+			QAction *duplicate = menu.addAction(QObject::tr("Duplicate control"));
+			duplicate->setObjectName("macro-duplicate-control");
 			QAction *del = menu.addAction(QObject::tr("Delete"));
 			QAction *picked = menu.exec(w->mapToGlobal(pos));
 			if (!safeThis || !picked)
@@ -622,6 +630,8 @@ void MacroStripDock::rebuildFromModel()
 				safeThis->moveLeft(id);
 			else if (picked == right)
 				safeThis->moveRight(id);
+			else if (picked == duplicate)
+				safeThis->duplicateButton(id);
 			else if (picked == del)
 				safeThis->removeButton(id);
 		});
@@ -781,15 +791,6 @@ MacroStripDock::LayoutSnapshot MacroStripDock::captureLayout() const
 	return snapshot;
 }
 
-void MacroStripDock::rememberLayout()
-{
-	auto &history = m_layoutHistory[m_strips[m_activeStrip].id];
-	history.undo.append(captureLayout());
-	if (history.undo.size() > 32)
-		history.undo.removeFirst();
-	history.redo.clear();
-}
-
 void MacroStripDock::restoreLayout(bool redo)
 {
 	auto &history = m_layoutHistory[m_strips[m_activeStrip].id];
@@ -797,10 +798,15 @@ void MacroStripDock::restoreLayout(bool redo)
 	auto &destination = redo ? history.undo : history.redo;
 	if (source.isEmpty())
 		return;
-	const auto current = captureLayout();
+	stopLayoutAnimation();
+	const auto before = controlPositions();
+	const auto current = m_model.buttons();
 	const auto snapshot = source.takeLast();
 	destination.append(current);
-	applyLayout(snapshot);
+	const QScopedValueRollback<bool> guard(m_restoringHistory, true);
+	m_model.setButtons(snapshot);
+	emit m_model.modelChanged();
+	animateLayout(before);
 }
 
 void MacroStripDock::applyLayout(const LayoutSnapshot &snapshot)
@@ -822,7 +828,6 @@ void MacroStripDock::applyLayout(const LayoutSnapshot &snapshot)
 	}
 	stopLayoutAnimation();
 	const auto before = controlPositions();
-	const QScopedValueRollback<bool> guard(m_applyingLayout, true);
 	m_model.setButtons(ordered);
 	emit m_model.modelChanged();
 	animateLayout(before);
@@ -924,15 +929,12 @@ void MacroStripDock::commitLayoutDrag(const QString &id, int destination, int ga
 	if (index == destination) {
 		if (buttons[index].gapBefore == gap)
 			return;
-		rememberLayout();
-		const QScopedValueRollback<bool> applying(m_applyingLayout, true);
 		buttons[index].gapBefore = gap;
 		// Commit the preview without rebuilding or discarding control state.
 		const QScopedValueRollback<bool> guard(m_spacingEdit, true);
 		m_model.replaceButtonById(id, buttons[index]);
 		return;
 	}
-	rememberLayout();
 	auto snapshot = captureLayout();
 	auto moved = snapshot.takeAt(index);
 	moved.second = gap;
@@ -1089,6 +1091,8 @@ QWidget *MacroStripDock::createGrid(const MacroButton &button)
 				clear->setEnabled(!empty);
 				menu.addSeparator();
 				auto *appearance = menu.addAction(tr("Grid labels and appearance…"));
+				auto *duplicate = menu.addAction(tr("Duplicate grid"));
+				duplicate->setObjectName("macro-duplicate-grid");
 				auto *deleteGrid = menu.addAction(tr("Delete grid…"));
 				auto *picked = menu.exec(cell->mapToGlobal(pos));
 				if (picked == edit)
@@ -1103,6 +1107,8 @@ QWidget *MacroStripDock::createGrid(const MacroButton &button)
 					}
 				} else if (picked == appearance)
 					editDisplay(id);
+				else if (picked == duplicate)
+					duplicateButton(id);
 				else if (picked == deleteGrid) {
 					if (QMessageBox::question(this, tr("Delete grid"),
 								  tr("Delete all four action slots?")) ==
@@ -1238,9 +1244,9 @@ void MacroStripDock::showStripMenu(const QPoint &globalPosition, bool contextMen
 	editLayout->setObjectName("macro-strip-edit-layout");
 	editLayout->setCheckable(true);
 	editLayout->setChecked(m_editLayout);
-	auto *undo = menu.addAction(tr("Undo layout edit"));
+	auto *undo = menu.addAction(tr("Undo control edit"));
 	undo->setObjectName("macro-layout-undo");
-	auto *redo = menu.addAction(tr("Redo layout edit"));
+	auto *redo = menu.addAction(tr("Redo control edit"));
 	redo->setObjectName("macro-layout-redo");
 	const auto history = m_layoutHistory.value(m_strips[m_activeStrip].id);
 	undo->setEnabled(!history.undo.isEmpty());
@@ -1507,6 +1513,24 @@ void MacroStripDock::moveRight(const QString &id)
 	}
 }
 
+void MacroStripDock::duplicateButton(const QString &id)
+{
+	auto buttons = m_model.buttons();
+	for (int i = 0; i < buttons.size(); ++i) {
+		if (buttons[i].id != id)
+			continue;
+		auto copy = buttons[i];
+		copy.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+		for (auto &cell : copy.gridActions)
+			if (!cell.id.isEmpty())
+				cell.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+		buttons.insert(i + 1, copy);
+		m_model.setButtons(buttons);
+		emit m_model.modelChanged();
+		return;
+	}
+}
+
 void MacroStripDock::removeButton(const QString &id)
 {
 	m_model.removeButton(id);
@@ -1533,6 +1557,7 @@ bool MacroStripDock::fromJson(const QJsonObject &root, QString *errorMessage)
 	refreshStripTabs();
 	m_individualStrips = std::move(individual);
 	syncIndividualDocks();
+	const QScopedValueRollback<bool> guard(m_restoringHistory, true);
 	emit m_model.modelChanged();
 	return true;
 }

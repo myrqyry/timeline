@@ -36,8 +36,8 @@ for restart in 0 1; do
   [[ "$rc" == 0 ]]
   ! grep -Eq 'MACROLAYOUT .*=(0)$' <(grep -v 'MACROLAYOUT failures=' "$root/run-$restart.log")
   if [[ "$restart" == 0 ]]; then
-    [[ $(grep -c 'MACROLAYOUT .*=[1]$' "$root/run-$restart.log") == 33 ]]
+    [[ $(grep -c 'MACROLAYOUT .*=[1]$' "$root/run-$restart.log") == 39 ]]
   else
-    [[ $(grep -c 'MACROLAYOUT .*=[1]$' "$root/run-$restart.log") == 8 ]]
+    [[ $(grep -c 'MACROLAYOUT .*=[1]$' "$root/run-$restart.log") == 9 ]]
   fi
 done

@@ -248,8 +248,12 @@ needed. Press **Escape** to cancel the current drag.
 
 ![Scenes strip in layout edit mode with drag grips and extra spacing before Back](docs/screenshots/native/individual-scenes-edit.png)
 
-Use **Undo layout edit** and **Redo layout edit** for per-strip order and
-spacing history. Reordering uses brief, interruptible paint-only animation;
+Right-click a widget to **Duplicate control**, or a grid cell to **Duplicate grid**.
+Copies retain the assignments and appearance but get new widget and assigned
+cell IDs. Use **Undo control edit** and **Redo control edit** for the last 32
+configuration edits per strip, including additions, deletions, duplication,
+assignments, appearance, order and spacing. This does not undo live OBS actions
+or copy saved Production Morph slots. Reordering uses brief, interruptible paint-only animation;
 it respects the Qt style's animation-duration setting. Choose **Finish
 editing layout** to resume live operation. The editor arranges controls along
 the strip's axis; it is not an unrestricted two-dimensional canvas.
