@@ -265,8 +265,15 @@ configuration edits per strip, including additions, deletions, duplication,
 assignments, appearance, order and spacing. This does not undo live OBS actions
 or copy saved Production Morph slots. Reordering uses brief, interruptible paint-only animation;
 it respects the Qt style's animation-duration setting. Choose **Finish
-editing layout** to resume live operation. The editor arranges controls along
-the strip's axis; it is not an unrestricted two-dimensional canvas.
+editing layout** to resume live operation.
+
+Choose **+ → Wrap controls into rows** on a horizontal strip to create a
+responsive multi-row control surface. Controls reflow as the dock width
+changes; the grid and its spacing grip stay together. Drag across rows to
+reorder, or Shift-drag to adjust spacing. Wrapping is saved independently
+per strip, and overflow scrolls. Existing strips default to single-row
+layout; vertical strips remain single-column. This is not unrestricted
+two-dimensional positioning.
 
 Sliders can follow the strip orientation or override it under **Labels and
 appearance**. The same workspace can have horizontal scene controls and a

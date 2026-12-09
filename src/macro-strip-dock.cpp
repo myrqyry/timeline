@@ -54,6 +54,79 @@
 #include <functional>
 
 namespace {
+// Keep the existing flat layout-item order (grip, control, ..., stretch).
+// Wrapped mode positions each pair as a unit without reparenting live widgets.
+class MacroFlowLayout final : public QBoxLayout {
+public:
+	explicit MacroFlowLayout(QWidget *parent) : QBoxLayout(LeftToRight, parent) {}
+	void setWrap(bool value)
+	{
+		if (wrap == value)
+			return;
+		wrap = value;
+		invalidate();
+	}
+	bool hasHeightForWidth() const override { return wrap || QBoxLayout::hasHeightForWidth(); }
+	int heightForWidth(int width) const override
+	{
+		return wrap ? arrange(QRect(0, 0, width, 0), false) : QBoxLayout::heightForWidth(width);
+	}
+	QSize minimumSize() const override
+	{
+		if (!wrap)
+			return QBoxLayout::minimumSize();
+		QSize result;
+		for (int i = 0; i + 1 < count(); i += 2) {
+			const auto grip = itemAt(i)->sizeHint();
+			const auto control = itemAt(i + 1)->sizeHint();
+			result.setWidth(qMax(result.width(), grip.width() + control.width()));
+			result.setHeight(qMax(result.height(), control.height()));
+		}
+		return result.expandedTo(QSize(0, 0));
+	}
+	QSize sizeHint() const override { return wrap ? minimumSize() : QBoxLayout::sizeHint(); }
+	QSize maximumSize() const override
+	{
+		return wrap ? QSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX) : QBoxLayout::maximumSize();
+	}
+	void setGeometry(const QRect &rect) override
+	{
+		if (!wrap) {
+			QBoxLayout::setGeometry(rect);
+			return;
+		}
+		QLayout::setGeometry(rect);
+		arrange(rect, true);
+	}
+
+private:
+	int arrange(const QRect &rect, bool apply) const
+	{
+		int x = 0, y = 0, rowHeight = 0;
+		for (int i = 0; i + 1 < count(); i += 2) {
+			auto *grip = itemAt(i);
+			auto *control = itemAt(i + 1);
+			const int gap = grip->sizeHint().width();
+			const auto size = control->sizeHint();
+			const int width = gap + size.width();
+			if (x > 0 && x + width > rect.width()) {
+				y += rowHeight + 4;
+				x = 0;
+				rowHeight = 0;
+			}
+			if (apply) {
+				grip->setGeometry(QRect(rect.x() + x, rect.y() + y, gap, size.height()));
+				control->setGeometry(QRect(rect.x() + x + gap, rect.y() + y, size.width(),
+							   size.height()));
+			}
+			x += width;
+			rowHeight = qMax(rowHeight, size.height());
+		}
+		return y + rowHeight;
+	}
+	bool wrap = false;
+};
+
 // A handle represents spacing owned by a control, not a user-created spacer.
 // Only the handle receives layout gestures; the live widget is disabled.
 class StripLayoutGrip final : public QWidget {
@@ -73,7 +146,9 @@ public:
 	}
 
 	std::function<void()> started;
-	std::function<void(int, int, bool)> committed;
+	std::function<void(QPoint, int, bool)> committed;
+
+	void setWrap(bool value) { wrapped = value; }
 
 	void setEditing(bool value)
 	{
@@ -115,9 +190,10 @@ protected:
 		setFocus(Qt::MouseFocusReason);
 		dragging = true;
 		spacingOnly = event->modifiers().testFlag(Qt::ShiftModifier);
-		origin = axis(event->globalPosition());
+		origin = event->globalPosition();
 		originalGap = gap;
 		delta = 0;
+		movement = {};
 		if (started)
 			started();
 		update();
@@ -144,8 +220,8 @@ protected:
 		dragging = false;
 		update();
 		event->accept();
-		if (committed && delta)
-			committed(delta, gap, spacingOnly);
+		if (committed && !movement.isNull())
+			committed(movement, gap, spacingOnly);
 	}
 
 	void keyPressEvent(QKeyEvent *event) override
@@ -169,8 +245,9 @@ private:
 	double axis(QPointF p) const { return vertical ? p.y() : p.x(); }
 	void preview(QPointF p)
 	{
-		delta = qRound(axis(p) - origin);
-		gap = qBound(0, originalGap + delta, MacroButton::MaxGap);
+		movement = (p - origin).toPoint();
+		delta = qRound(axis(p) - axis(origin));
+		gap = wrapped && !spacingOnly ? originalGap : qBound(0, originalGap + delta, MacroButton::MaxGap);
 		applySize();
 	}
 	void cancel()
@@ -198,7 +275,9 @@ private:
 	bool editing = false;
 	bool dragging = false;
 	bool spacingOnly = false;
-	double origin = 0;
+	bool wrapped = false;
+	QPointF origin;
+	QPoint movement;
 	int originalGap = 0;
 	int delta = 0;
 };
@@ -447,6 +526,7 @@ void MacroStripDock::addIndividualStrip(bool detach)
 			return;
 		strip.vertical = m_strips[m_activeStrip].vertical;
 		strip.compact = m_strips[m_activeStrip].compact;
+		strip.wrapRows = m_strips[m_activeStrip].wrapRows;
 	}
 	m_individualStrips.append(strip);
 	syncIndividualDocks();
@@ -520,7 +600,7 @@ void MacroStripDock::setupUi()
 	m_scrollArea->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
 
 	m_buttonContainer = new QWidget(m_scrollArea);
-	m_buttonLayout = new QHBoxLayout(m_buttonContainer);
+	m_buttonLayout = new MacroFlowLayout(m_buttonContainer);
 	m_buttonLayout->setContentsMargins(0, 0, 0, 0);
 	m_buttonLayout->setSpacing(0);
 	m_buttonLayout->addStretch();
@@ -645,28 +725,42 @@ void MacroStripDock::rebuildFromModel()
 		grip->setEditing(m_editLayout);
 		// Capture the original control centers once, before the preview
 		// changes layout. Crossing another center reorders the control.
-		auto centers = std::make_shared<QList<int>>();
-		grip->started = [this, centers, vertical] {
+		auto centers = std::make_shared<QList<QPoint>>();
+		grip->started = [this, centers] {
 			stopLayoutAnimation();
 			centers->clear();
 			for (int i = 0; i < m_buttonLayout->count(); ++i) {
 				auto *control = m_buttonLayout->itemAt(i)->widget();
 				if (control && control->property("macro-control-id").isValid()) {
 					const auto point = control->mapToGlobal(control->rect().center());
-					centers->append(vertical ? point.y() : point.x());
+					centers->append(point);
 				}
 			}
 		};
-		grip->committed = [this, centers, id = b.id, index](int delta, int gap, bool spacingOnly) {
+		grip->committed = [this, centers, id = b.id, index, vertical](QPoint delta, int gap, bool spacingOnly) {
 			if (!m_editLayout || index >= centers->size())
 				return;
-			const int center = centers->at(index) + delta;
+			const QPoint point = centers->at(index) + delta;
 			int destination = index;
 			if (!spacingOnly) {
-				while (destination > 0 && center < centers->at(destination - 1))
-					--destination;
-				while (destination + 1 < centers->size() && center > centers->at(destination + 1))
-					++destination;
+				if (!vertical && m_strips[m_activeStrip].wrapRows) {
+					// Pick the nearest row, then its nearest control center.
+					auto distance = [&](int i) {
+						const auto p = centers->at(i);
+						return std::make_pair(qAbs(p.y() - point.y()), qAbs(p.x() - point.x()));
+					};
+					for (int i = 0; i < centers->size(); ++i)
+						if (distance(i) < distance(destination))
+							destination = i;
+				} else {
+					auto axis = [vertical](QPoint p) { return vertical ? p.y() : p.x(); };
+					const int center = axis(point);
+					while (destination > 0 && center < axis(centers->at(destination - 1)))
+						--destination;
+					while (destination + 1 < centers->size() &&
+					       center > axis(centers->at(destination + 1)))
+						++destination;
+				}
 			}
 			commitLayoutDrag(id, destination, destination == index ? gap : 0);
 		};
@@ -684,6 +778,14 @@ void MacroStripDock::updateStripHeight()
 	const auto &strip = m_strips[m_activeStrip];
 	const bool vertical = strip.vertical;
 	const bool compact = strip.compact;
+	const bool wrap = strip.wrapRows && !vertical;
+	static_cast<MacroFlowLayout *>(m_buttonLayout)->setWrap(wrap);
+	m_scrollArea->setVerticalScrollBarPolicy(vertical || wrap ? Qt::ScrollBarAsNeeded : Qt::ScrollBarAlwaysOff);
+	m_scrollArea->setAlignment(vertical ? Qt::AlignHCenter | Qt::AlignTop
+					  : Qt::AlignLeft | (wrap ? Qt::AlignTop : Qt::AlignVCenter));
+	for (int i = 0; i < m_buttonLayout->count(); ++i)
+		if (auto *grip = dynamic_cast<StripLayoutGrip *>(m_buttonLayout->itemAt(i)->widget()))
+			grip->setWrap(wrap);
 	const int cellExtent = compact ? MacroButtonWidget::kCompactGridCellSize : MacroButtonWidget::kGridCellSize;
 	const int minLabel = compact ? MacroButtonWidget::kCompactLabelHeight : MacroButtonWidget::kLabelHeight;
 	const int minControl = compact ? MacroButtonWidget::kCompactControlHeight : MacroButtonWidget::kControlHeight;
@@ -759,10 +861,29 @@ void MacroStripDock::updateStripHeight()
 			setMacroParameterRows(widget, label, control, bottom);
 	}
 	if (vertical) {
+		auto policy = m_buttonContainer->sizePolicy();
+		policy.setHeightForWidth(false);
+		m_buttonContainer->setSizePolicy(policy);
 		setMinimumHeight(tabHeight + m_addButton->height() + 48 + margins.top() + margins.bottom());
 		return;
 	}
 	const int contentHeight = labelHeight + controlHeight + bottomHeight;
+	if (wrap) {
+		// The scroll area requests height-for-width; allow scrolling instead
+		// of forcing the dock taller than the available OBS workspace.
+		m_buttonContainer->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+		auto policy = m_buttonContainer->sizePolicy();
+		policy.setHeightForWidth(true);
+		m_buttonContainer->setSizePolicy(policy);
+		setMinimumHeight(tabHeight + qMax(contentHeight, m_addButton->height()) +
+				 margins.top() + margins.bottom() + 2 * m_scrollArea->frameWidth());
+		m_buttonLayout->invalidate();
+		m_buttonContainer->updateGeometry();
+		return;
+	}
+	auto policy = m_buttonContainer->sizePolicy();
+	policy.setHeightForWidth(false);
+	m_buttonContainer->setSizePolicy(policy);
 	m_buttonContainer->setFixedHeight(contentHeight);
 	// Reserve the native scrollbar without clipping its controls at narrow widths.
 	const int scrollHeight = contentHeight + m_scrollArea->horizontalScrollBar()->sizeHint().height() +
@@ -1064,6 +1185,7 @@ void MacroStripDock::addStrip()
 	strip.name = name;
 	strip.vertical = m_strips[m_activeStrip].vertical;
 	strip.compact = m_strips[m_activeStrip].compact;
+	strip.wrapRows = m_strips[m_activeStrip].wrapRows;
 	m_strips.append(strip);
 	selectStrip(m_strips.size() - 1);
 }
@@ -1368,6 +1490,11 @@ void MacroStripDock::showStripMenu(const QPoint &globalPosition, bool contextMen
 	compact->setObjectName("macro-strip-compact");
 	compact->setCheckable(true);
 	compact->setChecked(m_strips[m_activeStrip].compact);
+	auto *wrap = menu.addAction(tr("Wrap controls into rows"));
+	wrap->setObjectName("macro-strip-wrap");
+	wrap->setCheckable(true);
+	wrap->setChecked(m_strips[m_activeStrip].wrapRows);
+	wrap->setEnabled(!m_strips[m_activeStrip].vertical);
 	auto *remove = menu.addAction(tr("Remove strip…"));
 	remove->setEnabled(m_workspaceOwner || m_strips.size() > 1);
 	auto *chosen = menu.exec(globalPosition);
@@ -1408,6 +1535,11 @@ void MacroStripDock::showStripMenu(const QPoint &globalPosition, bool contextMen
 		setStripVertical(orientation->isChecked());
 	} else if (chosen == compact) {
 		setStripCompact(compact->isChecked());
+	} else if (chosen == wrap) {
+		stopLayoutAnimation();
+		m_strips[m_activeStrip].wrapRows = wrap->isChecked();
+		updateStripHeight();
+		emit saveRequested();
 	} else if (chosen == remove) {
 		if (m_workspaceOwner) {
 			if (QMessageBox::question(this, tr("Remove individual strip"),

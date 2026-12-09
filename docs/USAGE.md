@@ -302,14 +302,22 @@ The normal autosave path persists the resulting event data.
   copying separately stored Production Morph slots. Reordering eases visible controls briefly;
   the next drag interrupts that animation. Choose Finish editing layout
   to return to live mode.
+- **+ → Wrap controls into rows** enables responsive horizontal flow for
+  the current strip. Resize the dock to reflow complete controls and their
+  grips; if the available height is too small, scroll vertically. The
+  existing control instances are retained during resize and when toggling
+  wrapping. In layout edit mode, drag between rows to reorder; Shift-drag
+  changes spacing. Undo/redo restores control order and spacing. The wrap
+  preference is persisted independently for tabbed and individual strips;
+  vertical strips retain their existing one-column layout.
 - Sliders default to following the strip direction, or choose Horizontal
   or Vertical in their Labels and appearance dialog. Knobs, XY pads and
   circular buttons keep their intrinsic shape.
 
 Gaps are persisted as control metadata (0–2048 logical pixels), not
 separate spacer controls. Layout mode is transient; documents reopen in
-live mode. The layout is along the strip's axis rather than freeform
-two-dimensional positioning. Back up macro_buttons.json before
+live mode. The layout uses a single axis or ordered horizontal rows rather
+than freeform two-dimensional positioning. Back up macro_buttons.json before
 downgrading to a build that predates named strips and button grids.
 
 ### Live action-button feedback

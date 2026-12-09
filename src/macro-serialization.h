@@ -11,6 +11,7 @@ struct MacroStripDefinition {
 	bool vertical = false;
 	QList<MacroButton> buttons;
 	bool compact = false;
+	bool wrapRows = false;
 };
 
 class MacroSerialization {

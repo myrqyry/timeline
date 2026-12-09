@@ -77,7 +77,7 @@ All unmarked items remain open or require reconciliation. Implementation order: 
 36. Custom ranges, inversion and double-click reset
 37. Momentary action and toggle mode
 38. Smooth timed preset/A-B glides
-39. Multi-row flow/wrap
+39. Multi-row flow/wrap (implemented: opt-in responsive horizontal rows, scroll overflow, paired grips, cross-row drag/undo and per-strip persistence; vertical strips remain single-column)
 40. Quick search/filter
 
 ## 41–50: Actions and parameters

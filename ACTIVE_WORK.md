@@ -776,3 +776,19 @@ including scene changes, exact item/filter changes, missing targets, filter
 rename and lifecycle fencing. Isolated OBS32 native layout probe 41/41
 plus 9/9 restart checks, including external scene switching and changed
 button raster. No ordinary profile edits, installation or push.
+
+## 2026-12-08 — Responsive Macro Strip rows
+
+Implemented roadmap #39 as opt-in responsive horizontal flow. Grip/control
+pairs stay together; resizing and toggling wrap retain existing live widget
+instances. Vertical overflow scrolls; horizontal overflow remains available
+for a single oversized control. Cross-row drag uses nearest row and center,
+Shift-drag changes spacing, and existing control history restores order.
+Wrap preference persists per strip and follows detached strips. Vertical
+strips remain single-column; freeform positioning is not implemented.
+RED missing wrap menu; GREEN focused width/scroll/reorder/undo/persistence
+regression and strict CTest 5/5, 154 Qt/libobs passes, zero skips. Actual
+isolated OBS32 native probe passed 44/44 plus 9/9 restart checks, including
+narrow/wide floating dock reflow and existing compact/grid/scene actions.
+No production profile edits, install or push. Remaining: momentary/latching
+actions and direct A/B morph widgets, plus other accepted roadmap entries.

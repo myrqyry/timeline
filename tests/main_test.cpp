@@ -6083,6 +6083,96 @@ private slots:
 		QVERIFY(ownMenu);
 	}
 
+	void testMacroStripResponsiveWrap()
+	{
+		QTemporaryDir dir;
+		MacroStripDock dock(nullptr, dir.filePath("macro.json"));
+		for (int i = 0; i < 8; ++i) {
+			MacroButton button;
+			button.id = QString("wrap-%1").arg(i);
+			button.label = QString("Control %1").arg(i);
+			dock.buttonModel()->addButton(button);
+		}
+		dock.resize(310, 300);
+		dock.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&dock));
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		auto *add = dock.findChild<QPushButton *>("macro-strip-add");
+		QVERIFY(add);
+		auto choose = [&](const QString &name) {
+			bool found = false;
+			QTimer::singleShot(0, &dock, [&] {
+				auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+				if (!menu)
+					return;
+				for (auto *action : menu->actions()) {
+					if (action->objectName() == name && action->isEnabled()) {
+						found = true;
+						QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier,
+								  menu->actionGeometry(action).center());
+						return;
+					}
+				}
+				menu->close();
+			});
+			QTest::mouseClick(add, Qt::LeftButton);
+			QCoreApplication::processEvents();
+			return found;
+		};
+		auto control = [&](int i) -> MacroButtonWidget * {
+			for (auto *w : dock.findChildren<MacroButtonWidget *>())
+				if (w->button().id == QString("wrap-%1").arg(i))
+					return w;
+			return nullptr;
+		};
+		auto *first = control(0);
+		auto *last = control(7);
+		QVERIFY(first && last);
+		QCOMPARE(first->y(), last->y());
+		QVERIFY(choose("macro-strip-wrap"));
+		QTRY_VERIFY(last->y() > first->y());
+		QVERIFY(dock.toJson()["wrapRows"].toBool());
+		QCOMPARE(control(0), first);
+		QCOMPARE(control(7), last);
+		dock.resize(1200, 300);
+		QTRY_COMPARE(last->y(), first->y());
+		dock.resize(310, 300);
+		QTRY_VERIFY(last->y() > first->y());
+		auto *scroll = dock.findChild<QScrollArea *>();
+		QVERIFY(scroll);
+		dock.resize(310, 105);
+		QTRY_VERIFY(scroll->verticalScrollBar()->maximum() > 0);
+		dock.resize(310, 300);
+		QTRY_VERIFY(scroll->verticalScrollBar()->maximum() == 0);
+		QVERIFY(choose("macro-strip-edit-layout"));
+		auto *grip = dock.findChild<QWidget *>("macro-layout-grip-wrap-0");
+		QVERIFY(grip);
+		QTRY_VERIFY(control(7)->y() > control(0)->y());
+		const auto delta = control(7)->mapToGlobal(control(7)->rect().center()) -
+				   control(0)->mapToGlobal(control(0)->rect().center());
+		const auto pos = grip->rect().center();
+		const auto global = grip->mapToGlobal(pos);
+		QTest::mousePress(grip, Qt::LeftButton, Qt::NoModifier, pos);
+		QMouseEvent release(QEvent::MouseButtonRelease, QPointF(pos + delta), QPointF(global + delta),
+				    Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+		QCoreApplication::sendEvent(grip, &release);
+		QCOMPARE(dock.buttonModel()->buttons().last().id, QString("wrap-0"));
+		QVERIFY(choose("macro-layout-undo"));
+		QCOMPARE(dock.buttonModel()->buttons().first().id, QString("wrap-0"));
+		QVERIFY(choose("macro-strip-edit-layout"));
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		first = control(0);
+		last = control(7);
+		QVERIFY(first && last);
+		QVERIFY(dock.saveNow());
+		MacroStripDock restored(nullptr, dir.filePath("macro.json"));
+		QVERIFY(restored.loadNow());
+		QCOMPARE(restored.toJson(), dock.toJson());
+		QVERIFY(choose("macro-strip-wrap"));
+		QTRY_COMPARE(last->y(), first->y());
+		QVERIFY(!dock.toJson()["wrapRows"].toBool());
+	}
+
 	void testMacroStripLiveActionFeedback()
 	{
 		QTemporaryDir dir;

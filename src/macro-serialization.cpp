@@ -299,6 +299,8 @@ QJsonObject MacroSerialization::encodeStrips(const QList<MacroStripDefinition> &
 		auto obj = toJsonObject(model);
 		if (strip.compact)
 			obj["compactMode"] = true;
+		if (strip.wrapRows)
+			obj["wrapRows"] = true;
 		return obj;
 	};
 	if (individual.isEmpty() && strips.size() == 1 && !strips.first().vertical &&
@@ -350,6 +352,7 @@ bool MacroSerialization::decodeStrips(const QJsonObject &root, QList<MacroStripD
 			ids.insert(strip.id);
 			strip.vertical = orientation == "vertical";
 			strip.compact = obj["compactMode"].toBool(false);
+			strip.wrapRows = obj["wrapRows"].toBool(false);
 			MacroButtonModel model;
 			if (!fromJsonDocument(QJsonDocument(obj), model, errorMessage))
 				return false;
@@ -368,6 +371,7 @@ bool MacroSerialization::decodeStrips(const QJsonObject &root, QList<MacroStripD
 			return false;
 		MacroStripDefinition strip;
 		strip.compact = root["compactMode"].toBool(false);
+		strip.wrapRows = root["wrapRows"].toBool(false);
 		strip.buttons = model.buttons();
 		parsed.append(strip);
 	}

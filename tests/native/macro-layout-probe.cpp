@@ -382,6 +382,22 @@ static void probe()
 	QTest::qWait(500);
 	check("duplicate_action_fires", current("Macro probe second"));
 
+	check("wrap_menu", choose(scenes->widget(), "macro-strip-wrap"));
+	scenes->setFloating(true);
+	scenes->resize(160, 330);
+	QTest::qWait(250);
+	auto *wrappedGrid = scenes->findChild<QWidget *>("macro-button-grid");
+	auto *otherGrip = scenes->findChild<QWidget *>("macro-layout-grip-other");
+	check("wrap_narrow", wrappedGrid && otherGrip && otherGrip->y() > wrappedGrid->y());
+	scenes->grab().save(base + "/native-wrap.png");
+	scenes->resize(850, 330);
+	QTest::qWait(200);
+	check("wrap_wide", wrappedGrid && otherGrip && otherGrip->y() == wrappedGrid->y());
+	scenes->setFloating(false);
+	main->addDockWidget(Qt::BottomDockWidgetArea, scenes);
+	QTest::qWait(400);
+
+
 	if (audioSource)
 		obs_source_release(audioSource);
 	obs_scene_release(first);
