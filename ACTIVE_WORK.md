@@ -762,3 +762,17 @@ including duplicate scene switching without firing on copy, undo/redo and
 restart persistence. No ordinary profile changes, installation or push.
 Remaining Macro Strip work: action state feedback, momentary controls,
 multi-row layout, direct morph controls and other roadmap entries.
+
+## 2026-12-08 — Macro Strip live action feedback
+
+Implemented roadmap #31: theme-aware solid matching-state and dashed
+unavailable rings on scene switches and exact scene-item visibility /
+attached-filter enabled actions, including assigned grid cells. Read-only
+250 ms per visible dock, maximum 16 widgets per tick; hidden docks and
+collection lifecycle transitions suspend updates. No configuration writes
+or action dispatch from readback; legacy ambiguous bindings and unsupported
+actions remain neutral. RED missing active state; GREEN strict CTest 5/5,
+including scene changes, exact item/filter changes, missing targets, filter
+rename and lifecycle fencing. Isolated OBS32 native layout probe 41/41
+plus 9/9 restart checks, including external scene switching and changed
+button raster. No ordinary profile edits, installation or push.

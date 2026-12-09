@@ -312,6 +312,18 @@ live mode. The layout is along the strip's axis rather than freeform
 two-dimensional positioning. Back up macro_buttons.json before
 downgrading to a build that predates named strips and button grids.
 
+### Live action-button feedback
+
+A solid outer ring indicates that the current program scene, exact scene
+item's visibility, or exact attached filter's enabled state matches the
+assigned action. A dashed outer ring identifies an unavailable target.
+This is an observation, not a record of which button was last pressed.
+External OBS edits update both individual buttons and assigned grid cells.
+Legacy name-only visibility/filter bindings and unsupported actions remain
+neutral rather than guessing a target. Hidden docks and collection
+transitions suspend readback; very large strips update in rotating batches.
+No actions are fired, and configuration is not changed by readback.
+
 ## Live parameter controls
 
 Macro Strip mixes immediate action buttons with live numeric sliders/knobs

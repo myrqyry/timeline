@@ -7,6 +7,8 @@
 #include "obs-executor.h"
 #include "event-editor.h"
 #include "theme-helpers.h"
+#include "scene-item-target.h"
+#include "filter-target.h"
 
 #include <obs-module.h>
 
@@ -293,6 +295,8 @@ MacroStripDock::MacroStripDock(QWidget *parent, const QString &storageFilePath, 
 			m_saveTimer.start();
 		}
 	});
+	m_actionFeedbackTimer.setInterval(250);
+	connect(&m_actionFeedbackTimer, &QTimer::timeout, this, &MacroStripDock::refreshActionFeedback);
 	setupUi();
 	connectModel();
 	rebuildFromModel();
@@ -380,6 +384,7 @@ void MacroStripDock::syncIndividualDocks()
 		} else {
 			child = new MacroStripDock;
 			child->m_workspaceOwner = this;
+			child->suspendActionFeedback(m_actionFeedbackSuspended);
 			child->updateIndividualDefinition(strip);
 			child->setObsExecutor(m_executor);
 			const auto title = QString(tr("Macro Strip: %1")).arg(strip.name).toUtf8();
@@ -670,6 +675,7 @@ void MacroStripDock::rebuildFromModel()
 	}
 	m_buttonLayout->addStretch();
 	updateStripHeight();
+	m_actionFeedbackCursor = 0;
 	emit saveRequested();
 }
 
@@ -889,8 +895,88 @@ void MacroStripDock::stopLayoutAnimation()
 	m_layoutOverlay.clear();
 }
 
+void MacroStripDock::refreshActionFeedback()
+{
+	if (m_actionFeedbackSuspended || !isVisible())
+		return;
+	using State = MacroButtonWidget::ActionState;
+	const auto widgets = m_buttonContainer->findChildren<MacroButtonWidget *>();
+	if (widgets.isEmpty())
+		return;
+	// One bounded GUI-thread poll per visible dock; no render/audio callbacks.
+	OBSSourceAutoRelease current(obs_frontend_get_current_scene());
+	for (int n = 0; n < qMin(16, int(widgets.size())); ++n) {
+		auto *widget = widgets[m_actionFeedbackCursor++ % widgets.size()];
+		m_actionFeedbackCursor %= widgets.size();
+		if (!widget->isVisible() || widget->visibleRegion().isEmpty())
+			continue;
+		const auto button = widget->button();
+		State state = State::Unknown;
+		if (!button.id.isEmpty()) {
+			switch (button.type) {
+			case TimelineEventType::SceneSwitch: {
+				OBSSourceAutoRelease target(obs_get_source_by_name(button.sourceName.toUtf8().constData()));
+				state = !target || obs_source_removed(target) || !obs_source_is_scene(target)
+						? State::Unavailable
+						: current == target ? State::Active : State::Inactive;
+				break;
+			}
+			case TimelineEventType::SourceShow:
+			case TimelineEventType::SourceHide:
+				if (SceneItemTarget::isExplicit(button.data)) {
+					state = State::Unavailable;
+					SceneItemTarget::withExact(button.data, [&](obs_sceneitem_t *item) {
+						state = obs_sceneitem_visible(item) ==
+									(button.type == TimelineEventType::SourceShow)
+								? State::Active : State::Inactive;
+					});
+				}
+				break;
+			case TimelineEventType::FilterEnable:
+			case TimelineEventType::FilterDisable:
+				if (FilterTarget::isExplicit(button.data)) {
+					OBSSourceAutoRelease filter(FilterTarget::resolve(button.data));
+					state = !filter ? State::Unavailable
+						: obs_source_enabled(filter) == (button.type == TimelineEventType::FilterEnable)
+							? State::Active : State::Inactive;
+				}
+				break;
+			default:
+				break;
+			}
+		}
+		widget->setActionState(state);
+	}
+}
+
+void MacroStripDock::suspendActionFeedback(bool suspended)
+{
+	m_actionFeedbackSuspended = suspended;
+	if (suspended) {
+		m_actionFeedbackTimer.stop();
+		for (auto *widget : m_buttonContainer->findChildren<MacroButtonWidget *>())
+			widget->setActionState(MacroButtonWidget::ActionState::Unknown);
+	} else if (isVisible()) {
+		refreshActionFeedback();
+		m_actionFeedbackTimer.start();
+	}
+	for (auto child : std::as_const(m_individualDocks))
+		if (child)
+			child->suspendActionFeedback(suspended);
+}
+
+void MacroStripDock::showEvent(QShowEvent *event)
+{
+	QWidget::showEvent(event);
+	if (!m_actionFeedbackSuspended) {
+		refreshActionFeedback();
+		m_actionFeedbackTimer.start();
+	}
+}
+
 void MacroStripDock::hideEvent(QHideEvent *event)
 {
+	m_actionFeedbackTimer.stop();
 	stopLayoutAnimation();
 	QWidget::hideEvent(event);
 }
@@ -1670,6 +1756,15 @@ bool MacroStripDock::loadNow()
 void MacroStripDock::onFrontendEvent(enum obs_frontend_event event)
 {
 	switch (event) {
+	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING:
+	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP:
+	case OBS_FRONTEND_EVENT_EXIT:
+		suspendActionFeedback(true);
+		break;
+	case OBS_FRONTEND_EVENT_FINISHED_LOADING:
+	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED:
+		suspendActionFeedback(false);
+		break;
 	case OBS_FRONTEND_EVENT_THEME_CHANGED:
 		refreshTheme();
 		for (auto child : std::as_const(m_individualDocks))

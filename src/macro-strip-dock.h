@@ -65,6 +65,7 @@ signals:
 protected:
 	void changeEvent(QEvent *event) override;
 	void hideEvent(QHideEvent *event) override;
+	void showEvent(QShowEvent *event) override;
 	bool eventFilter(QObject *object, QEvent *event) override;
 
 private slots:
@@ -112,6 +113,11 @@ private:
 	QString m_storageFilePath;
 	QString m_legacyFilePath;
 	QTimer m_saveTimer;
+	QTimer m_actionFeedbackTimer;
+	bool m_actionFeedbackSuspended = false;
+	int m_actionFeedbackCursor = 0;
+	void refreshActionFeedback();
+	void suspendActionFeedback(bool suspended);
 	bool m_autoSaveReady = false;
 	bool m_dirty = false;
 

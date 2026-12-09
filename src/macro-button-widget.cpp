@@ -27,6 +27,7 @@ MacroButtonWidget::MacroButtonWidget(const MacroButton &button, QWidget *parent)
 	setCursor(Qt::PointingHandCursor);
 	setToolTip(fallbackLabel(m_button) +
 		   (m_button.bottomLabel.isEmpty() ? QString() : "\n" + m_button.bottomLabel));
+	setProperty("macro-action-state", QStringLiteral("unknown"));
 	rebuildRenderer();
 	m_bottomHeight = m_button.hasBottomCaption() ? kBottomHeight : 0;
 }
@@ -55,6 +56,27 @@ void MacroButtonWidget::rebuildRenderer()
 	} else {
 		m_renderer = new QSvgRenderer(ThemeIcons::getIconSvg(m_button.type, iconColor), this);
 	}
+}
+
+void MacroButtonWidget::setActionState(ActionState state)
+{
+	if (m_actionState == state)
+		return;
+	m_actionState = state;
+	const auto name = state == ActionState::Active ? "active"
+			  : state == ActionState::Inactive ? "inactive"
+			  : state == ActionState::Unavailable ? "unavailable"
+							    : "unknown";
+	setProperty("macro-action-state", QString::fromLatin1(name));
+	QString description = state == ActionState::Active ? tr("Current OBS state matches this action")
+			      : state == ActionState::Inactive ? tr("Current OBS state does not match this action")
+			      : state == ActionState::Unavailable ? tr("Target unavailable")
+									: QString();
+	setAccessibleDescription(description);
+	const QString label = m_unassigned ? tr("Assign action") : fallbackLabel(m_button);
+	setToolTip(label + (m_button.bottomLabel.isEmpty() ? QString() : "\n" + m_button.bottomLabel) +
+		   (description.isEmpty() ? QString() : "\n" + description));
+	update(QRect(0, m_labelHeight, width(), m_controlHeight));
 }
 
 void MacroButtonWidget::setPressedAppearance(bool pressed)
@@ -224,6 +246,20 @@ void MacroButtonWidget::paintEvent(QPaintEvent *event)
 	painter.setPen(QPen(m_borderColor.isValid() ? m_borderColor : palette().color(QPalette::Text),
 			    m_gridCell ? 1.0 : 1.5));
 	painter.drawEllipse(center, radius, radius);
+
+	// A separate ring preserves authored colors and distinguishes actual state
+	// from transient hover/press feedback. No change to the hit geometry.
+	if (m_actionState == ActionState::Active || m_actionState == ActionState::Unavailable) {
+		const bool active = m_actionState == ActionState::Active;
+		QPen ring(palette().color(QPalette::WindowText), m_gridCell ? 1.0 : 1.5);
+		if (!active)
+			ring.setStyle(Qt::DashLine);
+		painter.setPen(ring);
+		painter.setBrush(Qt::NoBrush);
+		const double extent = qMin(radius + (m_gridCell ? 1.5 : 2.5),
+					   qMin(width(), m_controlHeight) / 2.0 - ring.widthF());
+		painter.drawEllipse(center, extent, extent);
+	}
 
 	// Keep glyphs legible at miniature grid sizes without changing standalone buttons.
 	if (m_unassigned) {

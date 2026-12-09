@@ -24,6 +24,8 @@ public:
 	void setButton(const MacroButton &button);
 	MacroButton button() const { return m_button; }
 
+	enum class ActionState { Unknown, Active, Inactive, Unavailable };
+	void setActionState(ActionState state);
 	void setPressedAppearance(bool pressed);
 	void setGridCell(bool unassigned, int index);
 	static QColor gridDefaultColor(const QPalette &palette, int index);
@@ -84,6 +86,7 @@ private:
 	MacroButton m_button;
 	QSvgRenderer *m_renderer = nullptr;
 
+	ActionState m_actionState = ActionState::Unknown;
 	bool m_compact = false;
 	bool m_gridCell = false;
 	int m_gridIndex = 0;

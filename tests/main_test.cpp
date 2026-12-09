@@ -37,6 +37,7 @@
 #include "aitum-action.h"
 #include "media-target.h"
 #include "scene-item-target.h"
+#include "filter-target.h"
 #include <obs.hpp>
 #include <stdexcept>
 #include "theme-helpers.h"
@@ -6080,6 +6081,92 @@ private slots:
 					cell->mapToGlobal(cell->rect().center()));
 		QApplication::sendEvent(cell, &event);
 		QVERIFY(ownMenu);
+	}
+
+	void testMacroStripLiveActionFeedback()
+	{
+		QTemporaryDir dir;
+		MacroStripDock dock(nullptr, dir.filePath("macro.json"));
+		QVERIFY(scene1 && scene2 && source_item);
+		auto *owner = obs_scene_from_source(scene1);
+		QVERIFY(owner);
+		auto *item = obs_scene_add(owner, source_item);
+		QVERIFY(item);
+		auto cleanup = qScopeGuard([&] {
+			if (item)
+				obs_sceneitem_remove(item);
+		});
+		auto *filter = obs_source_create("test_filter", "Feedback filter", nullptr, nullptr);
+		QVERIFY(filter);
+		obs_source_filter_add(source_item, filter);
+		auto filterCleanup = qScopeGuard([&] {
+			if (obs_filter_get_parent(filter))
+				obs_source_filter_remove(source_item, filter);
+			obs_source_release(filter);
+		});
+		MacroButton scene, hide, grid, hotkey, enable;
+		scene.type = TimelineEventType::SceneSwitch;
+		scene.sourceName = "Scene 1";
+		hide.type = TimelineEventType::SourceHide;
+		hide.data = SceneItemTarget::key(owner, item);
+		grid.kind = MacroControlKind::ButtonGrid;
+		grid.gridActions.resize(4);
+		for (auto &cell : grid.gridActions)
+			cell.id.clear();
+		grid.gridActions[0] = hide;
+		grid.gridActions[0].id = QUuid::createUuid().toString();
+		hotkey.type = TimelineEventType::HotkeyTrigger;
+		enable.type = TimelineEventType::FilterEnable;
+		enable.data = FilterTarget::encode(QString::fromUtf8(obs_source_get_uuid(source_item)),
+						   QString::fromUtf8(obs_source_get_uuid(filter)));
+		for (const auto &button : {scene, hide, grid, hotkey, enable})
+			dock.buttonModel()->addButton(button);
+		dock.resize(900, 200);
+		dock.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&dock));
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		auto state = [&](const QString &id) {
+			for (auto *widget : dock.findChildren<MacroButtonWidget *>())
+				if (widget->button().id == id)
+					return widget->property("macro-action-state").toString();
+			return QString();
+		};
+		obs_frontend_set_current_scene(scene1);
+		obs_sceneitem_set_visible(item, true);
+		obs_source_set_enabled(filter, false);
+		QSignalSpy edits(dock.buttonModel(), &MacroButtonModel::modelChanged);
+		QTRY_COMPARE(state(scene.id), QString("active"));
+		QTRY_COMPARE(state(hide.id), QString("inactive"));
+		QTRY_COMPARE(state(grid.gridActions[0].id), QString("inactive"));
+		QTRY_COMPARE(state(hotkey.id), QString("unknown"));
+		QTRY_COMPARE(state(enable.id), QString("inactive"));
+		obs_source_set_enabled(filter, true);
+		QTRY_COMPARE(state(enable.id), QString("active"));
+		obs_source_set_name(filter, "Renamed feedback filter");
+		QTRY_COMPARE(state(enable.id), QString("active"));
+		obs_source_filter_remove(source_item, filter);
+		QTRY_COMPARE(state(enable.id), QString("unavailable"));
+		obs_frontend_set_current_scene(scene2);
+		obs_sceneitem_set_visible(item, false);
+		QTRY_COMPARE(state(scene.id), QString("inactive"));
+		QTRY_COMPARE(state(hide.id), QString("active"));
+		QTRY_COMPARE(state(grid.gridActions[0].id), QString("active"));
+		obs_sceneitem_remove(item);
+		item = nullptr;
+		QTRY_COMPARE(state(hide.id), QString("unavailable"));
+		QTRY_COMPARE(state(grid.gridActions[0].id), QString("unavailable"));
+		dock.onFrontendEvent(OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING);
+		QCOMPARE(state(scene.id), QString("unknown"));
+		obs_frontend_set_current_scene(scene1);
+		QTest::qWait(300);
+		QCOMPARE(state(scene.id), QString("unknown"));
+		dock.onFrontendEvent(OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED);
+		QTRY_COMPARE(state(scene.id), QString("active"));
+		QCOMPARE(edits.count(), 0);
+		dock.hide();
+		obs_frontend_set_current_scene(scene2);
+		dock.show();
+		QTRY_COMPARE(state(scene.id), QString("inactive"));
 	}
 
 	void testMacroStripDuplicateAndControlHistory()

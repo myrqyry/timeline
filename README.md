@@ -156,6 +156,16 @@ parameter control. Right-click empty strip space and choose **Add** for the same
 | Text entry | Edit a source caption or another exposed string property. |
 | XY controller | Adjust two numeric properties with a single two-axis gesture. |
 
+### Live action feedback
+
+Scene-switch buttons and exact scene-item visibility/filter enable actions
+show a solid theme-aware ring when OBS currently matches their action,
+including changes made outside Timeline. A dashed ring indicates a missing
+target. The same feedback applies to assigned grid cells. Hover for a
+description; the original button color and click behavior are preserved.
+Legacy name-only visibility/filter actions and actions without reliable
+readback remain neutral. Feedback does not execute actions.
+
 ### Link one control to multiple parameters
 
 Right-click an existing knob or slider and select **Linked parameters…**.

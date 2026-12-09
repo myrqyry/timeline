@@ -69,7 +69,7 @@ All unmarked items remain open or require reconciliation. Implementation order: 
 
 ## 31–40: Macro Strip
 
-31. Live action state feedback
+31. Live action state feedback (implemented: solid matching-state / dashed unavailable rings on scene switch and exact visibility/filter actions, including grid cells; unsupported/legacy ambiguous targets remain neutral)
 32. Pages/banks (implemented: named tabs and native individual docks; persisted stable IDs, active tab, independent contents/orientation and frontend dock placement)
 33. Drag reordering and separators (implemented: layout-edit grips, axis reorder, Shift spacing-only drag, Escape cancellation, persisted per-control gaps in place of spacer widgets per user request)
 34. Opt-in frontend hotkeys

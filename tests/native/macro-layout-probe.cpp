@@ -276,6 +276,15 @@ static void probe()
 		QTest::mouseClick(cell0, Qt::LeftButton, Qt::NoModifier, cell0->rect().center());
 	QTest::qWait(200);
 	check("grid_scene_switch", current("Macro probe second"));
+
+	QTest::qWait(300);
+	check("grid_live_state", cell0 && cell0->property("macro-action-state").toString() == "active");
+	const auto activeImage = cell0 ? cell0->grab().toImage() : QImage();
+	obs_frontend_set_current_scene(obs_scene_get_source(first));
+	QTest::qWait(500);
+	check("grid_external_state", cell0 && cell0->property("macro-action-state").toString() == "inactive" &&
+				     cell0->grab().toImage() != activeImage);
+
 	const auto originalHeight = scenes->widget()->minimumHeight();
 	const auto originalCell = cell0 ? cell0->size() : QSize();
 	check("compact_menu", choose(scenes->widget(), "macro-strip-compact"));
