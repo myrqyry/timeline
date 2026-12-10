@@ -36,7 +36,8 @@ class SourceExport(unittest.TestCase):
             self.assertIn(mode, {"100644", "100755"}, name)
             self.assertEqual(kind, "blob")
             expected[name] = (mode, oid)
-        raw = git("archive", "--format=tar", "--prefix=source/", "HEAD")
+        # Archive text conversion must not depend on the runner configuration.
+        raw = git("-c", "core.autocrlf=false", "-c", "core.eol=lf", "archive", "--format=tar", "--prefix=source/", "HEAD")
         with tarfile.open(fileobj=io.BytesIO(raw)) as archive:
             files = {}
             for member in archive:
