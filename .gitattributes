@@ -1,0 +1,9 @@
+# Exclude agent guidance and private workspace continuity from source exports.
+.agents export-ignore
+.meristem export-ignore
+AGENTS.md export-ignore
+ACTIVE_WORK.md export-ignore
+# Optional formatter aliases; the underlying executable remains in the archive.
+build-aux/run-clang-format export-ignore
+build-aux/run-gersemi export-ignore
+build-aux/run-swift-format export-ignore

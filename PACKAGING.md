@@ -178,3 +178,9 @@ results and native runtime loading remain unverified.
    `~/.config/obs-studio/plugin_config/timeline/macro_buttons.json` contains
    the saved buttons (Linux default). Older Linux files in the plugin's
    installed `data/` directory are imported without deleting the original.
+
+## Corresponding source candidates
+
+The shared qualification workflow creates a separate source archive on Linux OBS 32.2.0, with the matching native package payload manifest. The archive is exported from the exact clean committed tree, not the working directory. Agent guidance and workspace continuity files are excluded; build/install scripts, source, tests and notices remain. The export contract checks file inventory, executable modes and exact Git blob contents.
+The three optional formatter symlinks are omitted because the archive contract accepts regular files only. The underlying build-aux/.run-format.zsh remains; recreate the run-clang-format, run-gersemi and run-swift-format symlinks to .run-format.zsh within build-aux if formatting is needed.
+Successful artifacts are still candidates, not permission to redistribute third-party dependencies or automatic releases.

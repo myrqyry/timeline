@@ -8,11 +8,21 @@ permissions:
   contents: read
 jobs:
   build:
-    uses: myrqyry/obs-plugin-ci/.github/workflows/build.yml@e9eb704437e606721ee92d7d064c4b8168fd8f53
+    uses: myrqyry/obs-plugin-ci/.github/workflows/build.yml@d03a43aa4a574b2ddd35f0e57e7946f7794780c9
     with:
       module: timeline
       profile: full
       driver: caller
       minimum-tests: 105
-      source-package: false
+      source-package: true
+      verify-source-payload: true
+      engine-revision: d03a43aa4a574b2ddd35f0e57e7946f7794780c9
+      required-engine-capabilities: catalog-v1,inspect-module-v1,archive-audit-v1,source-payload-audit-v1
+      retry-safe-engine-artifacts: true
+      retry-safe-artifacts: true
+      required-paths: |
+        .github/scripts/ci-native.py
+        .github/scripts/ci-project.sh
+        .github/scripts/test-source-export.py
+        LICENSE
       upload-artifacts: true
