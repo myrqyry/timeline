@@ -1330,7 +1330,7 @@ QWidget *MacroStripDock::createMorphWidget(const MacroButton &button)
 	pair->setContentsMargins(0, 0, 0, 0);
 	pair->setSpacing(2);
 	pair->addStretch();
-	for (const QString slot : {QStringLiteral("a"), QStringLiteral("b")}) {
+	for (const QString &slot : {QStringLiteral("a"), QStringLiteral("b")}) {
 		auto *key = new QPushButton(slot.toUpper(), row);
 		key->setObjectName("macro-morph-" + slot);
 		key->setToolTip(tr("Recall saved look %1").arg(slot.toUpper()));
