@@ -29,7 +29,7 @@ public:
 		auto doc = QJsonDocument::fromJson(raw);
 		if (!doc.isArray())
 			return false;
-		auto events = doc.array();
+		const auto events = doc.array();
 		if (events.isEmpty() || events.size() > 65536)
 			return false;
 		static const QStringList types{"beat_pulse",      "accent_hit",          "vocal_phrase_start",
@@ -37,7 +37,7 @@ public:
 					       "transition_fill", "silence_tension"};
 		MusicIntentTrack next;
 		QSet<QString> ids;
-		for (const auto &v : events) {
+		for (const auto v : events) {
 			if (!v.isObject())
 				return false;
 			auto e = v.toObject();

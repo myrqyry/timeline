@@ -6034,34 +6034,62 @@ private slots:
 		auto *scroll = dock.findChild<QScrollArea *>();
 		QVERIFY(scroll && scroll->widget());
 		auto *area = scroll->widget();
-		auto openBlank = [&](bool addGrid) {
-			bool found = false;
-			QTimer::singleShot(0, &dock, [&] {
-				auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
-				if (!menu)
-					return;
-				auto *add = menu->findChild<QMenu *>("macro-context-add");
-				found = add && add->actions().size() == 5 &&
-					menu->findChild<QAction *>("macro-strip-compact");
-				if (found && addGrid) {
-					menu->setActiveAction(add->menuAction());
-					QTest::keyClick(menu, Qt::Key_Right);
-					QTimer::singleShot(0, menu, [add, menu] {
-						auto *grid = add->findChild<QAction *>("macro-add-grid");
-						if (grid && add->isVisible())
-							QTest::mouseClick(add, Qt::LeftButton, Qt::NoModifier,
-									  add->actionGeometry(grid).center());
-						else
-							menu->close();
-					});
-				} else
+		// Menu creation and submenu activation can be deferred by Qt's
+		// platform plugin. Poll within the nested event loop, and fail
+		// promptly instead of letting a missing popup hang the whole suite.
+		auto closePopups = [] {
+			for (auto *widget : QApplication::topLevelWidgets())
+				if (auto *menu = qobject_cast<QMenu *>(widget); menu && menu->isVisible())
 					menu->close();
+		};
+		auto openBlank = [&](bool addGrid) {
+			bool found = false, chosen = false, timedOut = false;
+			QPointer<QMenu> parent, submenu;
+			QTimer poll, watchdog;
+			poll.setInterval(10);
+			watchdog.setSingleShot(true);
+			connect(&watchdog, &QTimer::timeout, &dock, [&] {
+				timedOut = true;
+				poll.stop();
+				closePopups();
 			});
+			connect(&poll, &QTimer::timeout, &dock, [&] {
+				if (!parent) {
+					parent = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+					if (!parent)
+						return;
+					submenu = parent->findChild<QMenu *>("macro-context-add");
+					found = submenu && submenu->actions().size() == 5 &&
+						parent->findChild<QAction *>("macro-strip-compact");
+					if (!found || !addGrid) {
+						poll.stop();
+						parent->close();
+						return;
+					}
+					parent->setActiveAction(submenu->menuAction());
+					QTest::keyClick(parent, Qt::Key_Right);
+				}
+				if (submenu && submenu->isVisible()) {
+					auto *grid = submenu->findChild<QAction *>("macro-add-grid");
+					poll.stop();
+					if (grid && grid->isEnabled()) {
+						submenu->setActiveAction(grid);
+						chosen = true;
+						QTest::keyClick(submenu, Qt::Key_Return);
+					} else {
+						closePopups();
+					}
+				}
+			});
+			poll.start();
+			watchdog.start(3000);
 			const QPoint pos(area->width() - 8, area->height() / 2);
 			QContextMenuEvent event(QContextMenuEvent::Mouse, pos, area->mapToGlobal(pos));
 			QApplication::sendEvent(area, &event);
+			poll.stop();
+			watchdog.stop();
 			QCoreApplication::processEvents();
-			return found;
+			return !timedOut && found && (!addGrid || chosen);
 		};
 		QVERIFY(openBlank(true));
 		QCOMPARE(dock.buttonModel()->count(), 1);
@@ -6070,17 +6098,30 @@ private slots:
 		QCOMPARE(dock.buttonModel()->count(), 1);
 		auto *cell = dock.findChild<QWidget *>("macro-grid-cell-0");
 		QVERIFY(cell);
-		bool ownMenu = false;
-		QTimer::singleShot(0, &dock, [&] {
+		bool ownMenu = false, cellTimedOut = false;
+		QTimer cellPoll, cellWatchdog;
+		cellPoll.setInterval(10);
+		cellWatchdog.setSingleShot(true);
+		connect(&cellWatchdog, &QTimer::timeout, &dock, [&] {
+			cellTimedOut = true;
+			cellPoll.stop();
+			closePopups();
+		});
+		connect(&cellPoll, &QTimer::timeout, &dock, [&] {
 			if (auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
 				ownMenu = !menu->findChild<QMenu *>("macro-context-add") && !menu->actions().isEmpty();
+				cellPoll.stop();
 				menu->close();
 			}
 		});
+		cellPoll.start();
+		cellWatchdog.start(3000);
 		QContextMenuEvent event(QContextMenuEvent::Mouse, cell->rect().center(),
 					cell->mapToGlobal(cell->rect().center()));
 		QApplication::sendEvent(cell, &event);
-		QVERIFY(ownMenu);
+		cellPoll.stop();
+		cellWatchdog.stop();
+		QVERIFY(!cellTimedOut && ownMenu);
 	}
 
 	void testMacroStripMorphWidget()
