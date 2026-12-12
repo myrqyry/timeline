@@ -2228,6 +2228,75 @@ static void probe()
 		});
 	});
 }
+static void streamerbotProbe()
+{
+	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	auto *menu = main->findChild<QAction *>("timeline-chat-triggers");
+	auto *source = obs_source_create("color_source_v3", "Streamer.bot probe source", nullptr, nullptr);
+	auto *scene = obs_scene_create("Streamer.bot probe scene");
+	auto *item = scene && source ? obs_scene_add(scene, source) : nullptr;
+	check("streamerbot_fixture", item && menu);
+	if (!item || !menu) {
+		if (scene) obs_scene_release(scene);
+		if (source) obs_source_release(source);
+		main->close();
+		return;
+	}
+	obs_sceneitem_set_visible(item, true);
+	const auto target = QString("scene-item:v1:%1:%2:%3")
+		.arg(QString::fromUtf8(obs_source_get_uuid(obs_scene_get_source(scene))))
+		.arg(obs_sceneitem_get_id(item))
+		.arg(QString::fromUtf8(obs_source_get_uuid(source)));
+	QTimer::singleShot(100, main, [=] {
+		auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+		check("streamerbot_editor", dialog != nullptr);
+		if (!dialog) return;
+		dialog->findChild<QLineEdit *>("chat-trigger-channel")->setText("room");
+		dialog->findChild<QLineEdit *>("chat-trigger-user")->setText("123");
+		dialog->findChild<QLineEdit *>("chat-trigger-command")->setText("!hide");
+		dialog->findChild<QCheckBox *>("chat-trigger-enabled")->setChecked(true);
+		auto *box = dialog->findChild<QComboBox *>("chat-trigger-target");
+		box->setCurrentIndex(box->findData(target));
+		dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+	});
+	menu->trigger();
+	const QDir dir(qEnvironmentVariable("STREAMERBOT_PROBE_DIR"));
+	auto mark = [&](const QString &name) {
+		QFile file(dir.filePath(name));
+		return file.open(QIODevice::WriteOnly) && file.write("1") == 1;
+	};
+	auto wait = [&](const std::function<bool()> &condition, int timeout = 5000) {
+		QElapsedTimer timer;
+		timer.start();
+		while (!condition() && timer.elapsed() < timeout) {
+			QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+			QThread::msleep(10);
+		}
+		return condition();
+	};
+	auto settle = [&](int duration) {
+		QElapsedTimer timer;
+		timer.start();
+		wait([&] { return timer.elapsed() >= duration; }, duration + 100);
+	};
+	emitChat("native-should-not-dispatch", "room", "123", "live", "!hide");
+	settle(150);
+	check("streamerbot_native_reserved", obs_sceneitem_visible(item));
+	check("streamerbot_invalid_sent", mark("invalid-request") && wait([&] { return dir.exists("invalid-sent"); }));
+	settle(200);
+	check("streamerbot_invalid_refused", obs_sceneitem_visible(item));
+	check("streamerbot_live_dispatched", mark("valid-request") && wait([&] { return !obs_sceneitem_visible(item); }));
+	obs_sceneitem_set_visible(item, true);
+	settle(1200);
+	check("streamerbot_duplicate_sent", mark("duplicate-request") && wait([&] { return dir.exists("duplicate-sent"); }));
+	settle(200);
+	check("streamerbot_duplicate_refused", obs_sceneitem_visible(item));
+	check("streamerbot_fresh_dispatched", mark("fresh-request") && wait([&] { return !obs_sceneitem_visible(item); }));
+	obs_scene_release(scene);
+	obs_source_release(source);
+	main->close();
+}
+
 static void rhythmPersistenceProbe()
 {
 	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
@@ -2262,7 +2331,8 @@ static void frontend(enum obs_frontend_event e, void *)
 		frontendExited = true;
 	if (e == OBS_FRONTEND_EVENT_FINISHED_LOADING)
 		QTimer::singleShot(1800, qApp,
-				   qEnvironmentVariableIsSet("RHYTHM_PERSISTENCE_PROBE") ? rhythmPersistenceProbe
+				   qEnvironmentVariableIsSet("STREAMERBOT_PROBE") ? streamerbotProbe
+				   : qEnvironmentVariableIsSet("RHYTHM_PERSISTENCE_PROBE") ? rhythmPersistenceProbe
 				   : qEnvironmentVariableIsSet("TAIL_PROBE")             ? sequenceTailProbe
 				   : qEnvironmentVariableIsSet("CHAIN_PROBE")            ? actionChainProbe
 				   : qEnvironmentVariableIsSet("BRANCH_PROBE")           ? branchProbe

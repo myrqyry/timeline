@@ -387,6 +387,7 @@ bool guiThread()
 } // namespace
 ChatTriggers::ChatTriggers(Run run)
 	: run_(std::move(run)),
+	  streamerbot_([this](const QJsonObject &event) { receiveEvent(event, true); }),
 	  sequences_([this](const QString &scope) {
 		  return ready_ && !dialog_ && !obs_frontend_preview_program_mode_active() && scope == collection();
 	  })
@@ -586,6 +587,7 @@ bool ChatTriggers::validRule(const QJsonObject &rule)
 }
 void ChatTriggers::suspendInputs()
 {
+	streamerbot_.stop();
 	hotkeyEpoch_.store((hotkeyEpoch_.load() + 1) | quint64(1));
 	disconnectMedia();
 	intervalTimer_.stop();
@@ -611,6 +613,13 @@ void ChatTriggers::resumeInputs()
 			timerDue_.insert(i, now + qint64(rule["seconds"].toInt()) * 1000);
 	}
 	armTimer();
+	for (const auto &entry : rules_) {
+		const auto rule = entry.toObject();
+		if (rule["enabled"].toBool() && streamerbot_.matches(rule["platform"].toString(), rule["channel"].toString())) {
+			streamerbot_.start();
+			break;
+		}
+	}
 }
 void ChatTriggers::disconnectMedia()
 {
@@ -1687,7 +1696,20 @@ void ChatTriggers::receive(calldata_t *data)
 		trace("Malformed event");
 		return;
 	}
-	const auto event = QJsonDocument::fromJson(QByteArray(raw, int(length))).object();
+	receiveEvent(QJsonDocument::fromJson(QByteArray(raw, int(length))).object(), false);
+}
+void ChatTriggers::receiveEvent(const QJsonObject &event, bool external)
+{
+	if (external) {
+		trace("Social events received");
+		if (!ready_ || dialog_ || obs_frontend_preview_program_mode_active())
+			return;
+	}
+	const bool reserved = streamerbot_.matches(event["platform"].toString(), event["channelName"].toString());
+	if (external != reserved) {
+		trace("Input source not selected");
+		return;
+	}
 	const auto type = event["type"].toString();
 	const auto platform = event["platform"].toString();
 	const auto channel = event["channelName"].toString();

@@ -17,6 +17,7 @@
 #include <array>
 #include "automation-sequence-queue.h"
 #include "automation-variables.h"
+#include "streamerbot-input.h"
 
 class ChatTriggers final : public QObject {
 public:
@@ -31,6 +32,7 @@ private:
 	QString traceSnapshot() const;
 	void invalidate();
 	void receive(calldata_t *data);
+	void receiveEvent(const QJsonObject &event, bool external);
 	void dispatch(int index, const QJsonObject &rule);
 	bool preflightChain(const QJsonArray &chain) const;
 	void applyChain(const QJsonArray &chain, const QString &scope, quint64 generation);
@@ -72,6 +74,7 @@ private:
 	static void save(obs_data_t *data, bool saving, void *ptr);
 	static bool validRule(const QJsonObject &rule);
 	Run run_;
+	StreamerbotInput streamerbot_;
 	QPointer<QAction> menu_, inspectorMenu_;
 	QPointer<QDialog> inspector_;
 	QHash<QString, quint64> traceCounts_;

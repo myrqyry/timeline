@@ -36,7 +36,7 @@ For unattended collection-local rules, open **Tools > Timeline Automation
 Triggers**. The native Trigger → Condition → Action editor supports chat
 commands, OBS hotkeys, interval timers, channel reward redemptions and OBS
 output lifecycle events. Rules can set visibility, update integer variables
-or run a validated saved sequence. See [native automation triggers](docs/CHAT_TRIGGERS.md)
+or run a validated saved sequence. Optional local Streamer.bot input can replace Chatterino12 for one configured room. See [native automation triggers](docs/CHAT_TRIGGERS.md)
 for setup, event authorization, limits and tested behavior, and the
 [versioned native action API](docs/NATIVE_ACTION_API.md) for integrations.
 Real recording start/stop and controlled chat/reward events are qualified;

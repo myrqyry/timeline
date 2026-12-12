@@ -52,6 +52,7 @@ set(
   src/plugin-main.cpp
   src/native-action-api.cpp
   src/chat-triggers.cpp
+  src/streamerbot-input.cpp
   src/crowd-conductor.cpp
   src/production-morph.cpp
   src/automation-sequence-queue.cpp

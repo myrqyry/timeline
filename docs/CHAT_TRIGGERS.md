@@ -1,7 +1,7 @@
 # Native automation triggers
 
 Timeline can consume Chatterino12's versioned native chat event signal inside OBS
-without Streamer.bot, a separate bot process, or a network listener. Supports up to 32 configurable rules per scene collection, using chat commands, native hotkeys, interval timers, channel reward redemptions or OBS lifecycle events. Actions include explicit show/hide, saved Timeline sequences and integer variable updates. New rules are disabled by default.
+without requiring Streamer.bot, a separate bot process, or a network listener. An optional local Streamer.bot input can replace the native signal for one configured room. Supports up to 32 configurable rules per scene collection, using chat commands, native hotkeys, interval timers, channel reward redemptions or OBS lifecycle events. Actions include explicit show/hide, saved Timeline sequences and integer variable updates. New rules are disabled by default.
 
 ## Setup
 
@@ -30,6 +30,51 @@ Renames do not change the scene-item UUID binding; a missing placement is
 refused rather than replaced by another source of the same name. The editor
 allows disabling a missing target. A malformed or oversized saved document disables the whole rule set and
 is retained until explicitly replaced.
+
+## Optional Streamer.bot input (local host)
+
+The default Chatterino12 path is unchanged. To use Streamer.bot for one
+Twitch or Kick room instead, build Chatbus's companion (`pnpm build:companion`
+in its checkout with dependencies installed). Launch OBS with these trusted
+local environment settings:
+
+- `TIMELINE_STREAMERBOT_NODE`: absolute path to the Node 24 executable.
+- `TIMELINE_STREAMERBOT_PIPE`: absolute path to Chatbus's
+  `dist/streamerbot-pipe.mjs`.
+- `TIMELINE_STREAMERBOT_CONFIG`: JSON containing `platform` (Twitch or Kick,
+  lowercase), `channelName` (login), `password`, optional numeric
+  `channelId` (string), and optional `url` (defaults to
+  `ws://127.0.0.1:8080/`; non-loopback requires WSS). Do not put the actual
+  password in shell history, logs, OBS URLs or tracked files.
+
+Configure and enable the matching rule in the same Tools dialog described
+above. No extra action endpoint, browser-source connection or persisted
+credential is needed. The child starts only when an enabled rule matches
+the configured room; editor/collection/Studio Mode suspension retires it.
+Timeline refuses native signal events for that reserved room, even when the
+external feed is unavailable, rather than silently switching transports.
+Other rooms and non-chat triggers retain their native behavior. If the
+child exits unexpectedly, re-enter the active automation scope (for example,
+open and close the editor) after correcting the problem. The child owns
+transient connection retries.
+
+The initial pipe supports Twitch/Kick exact chat commands and Twitch custom
+reward redemptions, not YouTube or Kick rewards. It admits only authenticated,
+explicitly live events; upstream events lacking an explicit non-test flag
+are not accepted. Ordinary chat and reward input text are not forwarded.
+All actions still run through the existing local rule engine, never from
+arbitrary external action payloads. This is an advanced environment-based
+configuration, not a packaged settings UI; Node and Chatbus are not bundled
+with Timeline. Avoid configuring a second ingress for the same room.
+
+Verification: `tests/native/run-streamerbot-trigger.sh build_x86_64/timeline.so`
+uses a sibling Chatbus checkout (or `CHATBUS_REPO`) with the companion built,
+an authenticated controlled WebSocket fixture, and isolated real OBS32.
+It verifies Twitch command execution, exact user/room rejection, test and
+unknown provenance rejection, duplicate refusal, native signal isolation
+and process teardown. Kick commands and Twitch reward delivery use the
+same input/rule path but have not been independently exercised through the
+complete native OBS fixture. A real Streamer.bot installation is unverified.
 
 ## Visual workflow editor
 
