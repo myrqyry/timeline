@@ -72,7 +72,9 @@ int main(int argc, char **argv)
 	extended["futureMetadata"] = QJsonObject{{"label", "keep"}};
 	const QJsonArray records{extended, v13, v4, v5, v6, v7};
 	check("collection_load", collection.replace(records));
-	check("legacy_metadata_retained", collection.records() == records);
+	const auto collectionBytes = collection.serialize();
+	check("legacy_metadata_retained",
+	      collection.rules().first().legacyMetadata["futureMetadata"] == extended["futureMetadata"]);
 	check("typed_order", collection.rules().size() == records.size() &&
 				     collection.rules().at(2).trigger.kind == TriggerKind::Hotkey);
 	const auto chat = collection.matchSocial("twitch", "room", false, "123", "!go");
@@ -84,9 +86,9 @@ int main(int argc, char **argv)
 	check("wrong_command", collection.matchSocial("twitch", "room", false, "123", "!GO").action == -1);
 	check("reward", collection.matchSocial("twitch", "room", true, "7", "abc").action == 4);
 	check("duplicate_refused_transactionally",
-	      !collection.replace({base, base}) && collection.records() == records);
+	      !collection.replace({base, base}) && collection.serialize() == collectionBytes);
 	check("bad_version_refused_transactionally",
-	      !collection.replace({base, with(v13, 99, {})}) && collection.records() == records);
+	      !collection.replace({base, with(v13, 99, {})}) && collection.serialize() == collectionBytes);
 	auto disabled = base;
 	disabled["enabled"] = false;
 	auto sameRoomViewer = v13;
@@ -98,8 +100,7 @@ int main(int argc, char **argv)
 	check("disabled_not_matched",
 	      collection.replace({disabled}) &&
 		      collection.matchSocial("twitch", "room", false, "123", "!go").action == -1);
-	check("clear_replaces_both",
-	      collection.replace({}) && collection.records().isEmpty() && collection.rules().isEmpty());
+	check("clear_replaces_both", collection.replace({}) && collection.rules().isEmpty());
 	const QJsonObject filter{{"kind", "filter"}, {"target", "filter:v1:owner:effect"}, {"visible", false}};
 	const auto filterRule = with(base, 3, filter);
 	const auto direct = migrateLegacyRule(filterRule);
@@ -292,31 +293,55 @@ int main(int argc, char **argv)
 		const auto saved = a.serialize();
 		const auto row = QJsonDocument::fromJson(saved).object()["rules"].toArray().at(0).toObject();
 		return row["actions"].toObject()["primary"] == expectedAction && b.load(saved) &&
-		       c.replace(b.records(), {b.rules().first().id}) && c.serialize() == saved;
+		       c.replaceTyped(b.rules()) && c.serialize() == saved;
 	};
-	check("flat_filter_projection", roundTrip(filterRule, filter));
-	check("flat_parameter_projection", roundTrip(with(base, 3, paramAction), paramAction));
-	check("flat_scene_projection", roundTrip(with(base, 3, scene), scene));
-	check("flat_media_projection", roundTrip(with(base, 3, media), media));
-	check("flat_morph_projection", roundTrip(with(base, 3, morph), morph));
+	check("flat_filter_typed_roundtrip", roundTrip(filterRule, filter));
+	check("flat_parameter_typed_roundtrip", roundTrip(with(base, 3, paramAction), paramAction));
+	check("flat_scene_typed_roundtrip", roundTrip(with(base, 3, scene), scene));
+	check("flat_media_typed_roundtrip", roundTrip(with(base, 3, media), media));
+	check("flat_morph_typed_roundtrip", roundTrip(with(base, 3, morph), morph));
 	const auto mediaTrigger = with(v7, 7,
 				       {{"trigger", "media"},
 					{"event", "media-ended"},
 					{"mediaSource", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"}});
-	check("flat_media_trigger_projection", roundTrip(mediaTrigger, counter));
+	check("flat_media_trigger_typed_roundtrip", roundTrip(mediaTrigger, counter));
 	auto rewardViewer = v13;
 	rewardViewer.remove("command");
 	rewardViewer["trigger"] = "reward";
 	rewardViewer["rewardId"] = "reward-id";
-	check("flat_viewer_reward_projection", roundTrip(rewardViewer, QJsonObject{{"kind", "viewer-counter"},
-										   {"name", "points"},
-										   {"operation", "add"},
-										   {"amount", 2}}));
+	check("flat_viewer_reward_typed_roundtrip", roundTrip(rewardViewer, QJsonObject{{"kind", "viewer-counter"},
+											{"name", "points"},
+											{"operation", "add"},
+											{"amount", 2}}));
 	// A later schema in a legacy envelope must not be interpreted as a
 	// historical rule just because it also happens to contain valid fields.
 	auto tagged = base;
 	tagged["schema"] = 99;
 	check("legacy_unknown_schema_refused",
 	      !nearLimit.load(QJsonDocument(QJsonObject{{"version", 2}, {"rules", QJsonArray{tagged}}}).toJson()));
+	RuleCollection typedDrafts;
+	auto draft = *migrateLegacyRule(v10);
+	draft.id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+	check("typed_draft_admitted", typedDrafts.replaceTyped({draft}));
+	const auto typedBytes = typedDrafts.serialize();
+	auto invalidDraft = draft;
+	invalidDraft.trigger.kind = TriggerKind::ViewerChat;
+	check("typed_viewer_cannot_execute_native_action",
+	      !typedDrafts.replaceTyped({invalidDraft}) && typedDrafts.serialize() == typedBytes);
+	invalidDraft = draft;
+	invalidDraft.condition.reset();
+	check("typed_alternate_requires_condition", !typedDrafts.replaceTyped({invalidDraft}));
+	invalidDraft = draft;
+	invalidDraft.onTrueFailure = {draft.primary};
+	check("typed_recovery_requires_sequence", !typedDrafts.replaceTyped({invalidDraft}));
+	invalidDraft = draft;
+	invalidDraft.primary.kind = static_cast<ActionKind>(999);
+	check("typed_unknown_action_refused", !typedDrafts.replaceTyped({invalidDraft}));
+	invalidDraft = draft;
+	invalidDraft.condition->mode = static_cast<ConditionMode>(999);
+	check("typed_unknown_condition_mode_refused", !typedDrafts.replaceTyped({invalidDraft}));
+	draft.trigger.command = "!edited";
+	check("typed_edit_id_retained",
+	      typedDrafts.replaceTyped({draft}) && typedDrafts.rules().first().id == draft.id);
 	return failures ? 1 : 0;
 }

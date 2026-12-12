@@ -624,61 +624,62 @@ std::optional<Rule> decodeFlat(const QJsonObject &row)
 	// Refuse unknown keys, types, missing fields and noncanonical payloads.
 	return encodeFlat(r) == row ? std::optional<Rule>(r) : std::nullopt;
 }
-// The existing widget editor still uses a flat-in-memory legacy field layout.
-// Project the typed record for that UI only; no wrappers are written to disk.
-QJsonObject editorRecord(const Rule &r)
-{
-	auto result = encodeAction(r.primary);
-	const auto trigger = encodeTrigger(r.trigger);
-	for (auto it = trigger.begin(); it != trigger.end(); ++it)
-		if (it.key() != "kind")
-			result[it.key()] = it.value();
-	if (r.trigger.kind != TriggerKind::Chat)
-		result["trigger"] = trigger["kind"];
-	result["enabled"] = r.enabled;
-	int version = r.trigger.kind == TriggerKind::Hotkey                                                ? 4
-		      : r.trigger.kind == TriggerKind::Timer                                               ? 5
-		      : r.trigger.kind == TriggerKind::Reward                                              ? 6
-		      : (r.trigger.kind == TriggerKind::Lifecycle || r.trigger.kind == TriggerKind::Media) ? 7
-													   : 3;
-	if (r.primary.kind == ActionKind::ViewerCounter)
-		version = 13;
-	if (r.condition)
-		result["condition"] = r.condition->toJson();
-	if (r.alternate)
-		result["otherwise"] = encodeAction(*r.alternate);
-	if (r.alternate || (r.condition && r.condition->terms.size() > 1)) {
-		result["baseVersion"] = version;
-		version = r.condition->terms.size() > 1 ? 9 : 8;
-	}
-	if (!r.onTrueThen.isEmpty() || !r.onFalseThen.isEmpty()) {
-		result["previousVersion"] = version;
-		if (!r.onTrueThen.isEmpty())
-			result["then"] = encodeActions(r.onTrueThen);
-		if (!r.onFalseThen.isEmpty())
-			result["otherwiseThen"] = encodeActions(r.onFalseThen);
-		version = ((!r.onTrueThen.isEmpty() && r.primary.kind == ActionKind::Timeline) ||
-			   (!r.onFalseThen.isEmpty() && r.alternate && r.alternate->kind == ActionKind::Timeline))
-				  ? 11
-				  : 10;
-	}
-	if (!r.onTrueFailure.isEmpty() || !r.onFalseFailure.isEmpty()) {
-		result["outcomeVersion"] = version;
-		if (!r.onTrueFailure.isEmpty())
-			result["onFailure"] = encodeActions(r.onTrueFailure);
-		if (!r.onFalseFailure.isEmpty())
-			result["otherwiseFailure"] = encodeActions(r.onFalseFailure);
-		version = 12;
-	}
-	result["version"] = version;
-	return result;
-}
 QString migratedId(const Trigger &t)
 {
 	static const QUuid ns("{ec0ab08c-bc70-5fd3-b20b-7412602ec3b6}");
 	return QUuid::createUuidV5(ns, matchKey(t).toUtf8()).toString(QUuid::WithoutBraces);
 }
 } // namespace
+
+QString actionKindName(ActionKind kind)
+{
+	Action a;
+	a.kind = kind;
+	return encodeAction(a)["kind"].toString();
+}
+QString triggerKindName(TriggerKind kind)
+{
+	Trigger t;
+	t.kind = kind;
+	return encodeTrigger(t)["kind"].toString();
+}
+ActionKind actionKindFromName(const QString &name)
+{
+	return decodeAction({{"kind", name}}).kind;
+}
+TriggerKind triggerKindFromName(const QString &name)
+{
+	return decodeTrigger({{"trigger", name}}).kind;
+}
+bool validTypedRule(const Rule &rule)
+{
+	if (rule.condition && rule.condition->mode != ConditionMode::All && rule.condition->mode != ConditionMode::Any)
+		return false;
+	return decodeFlat(encodeFlat(rule)).has_value();
+}
+bool RuleCollection::replaceTyped(const QList<Rule> &rules)
+{
+	if (rules.size() > capacity)
+		return false;
+	QList<Rule> next;
+	QSet<QString> keys, ids;
+	for (const auto &rule : rules) {
+		if (!validTypedRule(rule))
+			return false;
+		const auto decoded = decodeFlat(encodeFlat(rule));
+		const auto key = matchKey(decoded->trigger);
+		if (keys.contains(key) || ids.contains(decoded->id))
+			return false;
+		keys.insert(key);
+		ids.insert(decoded->id);
+		next.append(*decoded);
+	}
+	if (encodeEnvelope(next).size() > 65536)
+		return false;
+	rules_ = std::move(next);
+	preservedLegacy_.clear();
+	return true;
+}
 
 bool RuleCollection::replace(const QJsonArray &records, const QList<QString> &ids)
 {
@@ -718,7 +719,6 @@ bool RuleCollection::replaceLegacy(const QJsonArray &records, const QList<QStrin
 	if (encoded.size() > 65536 && original.isEmpty())
 		return false;
 	preservedLegacy_ = encoded.size() > 65536 ? original : QByteArray{};
-	records_ = records;
 	rules_ = std::move(next);
 	return true;
 }
@@ -743,7 +743,6 @@ bool RuleCollection::load(const QByteArray &bytes)
 		if (root["version"] != 3 || rows.size() > capacity)
 			return false;
 		QList<Rule> next;
-		QJsonArray records;
 		QSet<QString> keys, ids;
 		for (const auto row : rows) {
 			const auto decoded = decodeFlat(row.toObject());
@@ -754,11 +753,9 @@ bool RuleCollection::load(const QByteArray &bytes)
 				return false;
 			keys.insert(key);
 			ids.insert(decoded->id);
-			records.append(editorRecord(*decoded));
 			next.append(*decoded);
 		}
 		preservedLegacy_.clear();
-		records_ = std::move(records);
 		rules_ = std::move(next);
 		return true;
 	}

@@ -45,28 +45,31 @@ struct Rule {
 bool validFollowups(const QJsonValue &value);
 std::optional<Rule> migrateLegacyRule(const QJsonObject &rule);
 QString matchKey(const Trigger &trigger);
+bool validTypedRule(const Rule &rule);
+QString actionKindName(ActionKind kind);
+QString triggerKindName(TriggerKind kind);
+ActionKind actionKindFromName(const QString &name);
+TriggerKind triggerKindFromName(const QString &name);
 
 struct SocialMatch {
 	int action = -1;
 	int viewer = -1;
 };
 
-// Legacy editor projections are a temporary UI boundary. Persistence and
-// runtime use validated typed rules, with atomic replacements.
+// Runtime, editor and persistence share validated typed rules.
 class RuleCollection {
 public:
 	static constexpr int capacity = 32;
 	bool replace(const QJsonArray &records, const QList<QString> &ids = {});
+	bool replaceTyped(const QList<Rule> &rules);
 	bool load(const QByteArray &bytes);
 	QByteArray serialize() const;
-	const QJsonArray &records() const { return records_; }
 	const QList<Rule> &rules() const { return rules_; }
 	SocialMatch matchSocial(const QString &platform, const QString &channel, bool reward, const QString &actor,
 				const QString &commandOrReward) const;
 
 private:
 	bool replaceLegacy(const QJsonArray &records, const QList<QString> &ids, const QByteArray &original);
-	QJsonArray records_;
 	QByteArray preservedLegacy_;
 	QList<Rule> rules_;
 };

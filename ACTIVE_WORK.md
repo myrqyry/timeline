@@ -1023,3 +1023,24 @@ UUID after command change; mixed-schema valid JSON retained byte-for-byte,
 no actions executed. Successful scratch removed by runners.
 Docs updated. No install/push. Next: typed editor boundary or E-02
 collection-bound timeline bank, per audit priorities.
+
+### E-41 — typed rule editor boundary
+
+Editor drafts, follow-up and recovery widgets, target availability checks,
+labels and save now operate on typed Rule/Trigger/Action/Condition values.
+Removed editorRecord legacy wrapper projection and redundant raw records
+cache. RuleCollection atomically validates typed replacements through the
+canonical schema; legacy migration remains at load boundary. UUID and
+inert metadata survive edits. UI layout and saved schema unchanged.
+RED missing typed replacement API; GREEN 120 rule assertions (7 new),
+including viewer isolation, alternate/recovery constraints, unknown enum
+refusal and stable IDs. Linux OBS32 build, strict Xvfb CTest 6/6,
+159 Qt/libobs passes. Native chat/hotkey/legacy/edit/unknown 75, workflow
+editor 14, branches 21, tail 27, recovery 30, viewer 8, reward 10, timer
+10, lifecycle 16, media event 12, Streamer.bot 9, filter 8, parameter 9,
+scene 10, media control 13, morph 20 = 292 assertions across 16 runs.
+Final formatting-only build and focused rule tests passed. First plugin
+build exposed one remaining legacy event-label lookup; corrected before
+native tests. No install/push. E-41 and E-42 implemented. Next E-02
+collection-bound timeline storage; inspect legacy global timeline file
+and collection save/load lifecycle before changing persistence.

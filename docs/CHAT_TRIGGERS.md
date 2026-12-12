@@ -129,6 +129,12 @@ available in the scene-item selector tooltip. At narrow widths the three
 stages stack vertically inside a scrolling viewport, with Save and Cancel
 remaining outside it. The UI inherits OBS/Qt theme styling.
 
+Editor drafts, availability checks, branch editors and the runtime share
+the same typed Rule, Trigger, Condition and Action records. Saving commits
+the validated draft list atomically; historical version wrappers are
+decoded only at the compatibility boundary, not reconstructed by the editor.
+The visual layout and supported rule behavior remain unchanged.
+
 The visual flow represents the existing fixed execution model, not arbitrary
 graph wiring: one trigger, an optional condition group, a primary action and
 an optional false-branch action per rule, each with optional ordered immediate follow-ups. A saved sequence can contain

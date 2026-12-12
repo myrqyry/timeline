@@ -252,16 +252,16 @@ public:
 		updatePosition();
 	}
 	void updatePosition() { position->setVisible(operation->currentData() == "seek"); }
-	void capture(QJsonObject &action) const
+	void capture(AutomationRule::Action &action) const
 	{
-		action["operation"] = operation->currentData().toString();
-		if (action["operation"] == "seek")
-			action["positionMs"] = qRound(position->value() * 1000);
+		action.operation = operation->currentData().toString();
+		if (action.operation == "seek")
+			action.positionMs = qRound(position->value() * 1000);
 	}
-	void load(const QJsonObject &action)
+	void load(const AutomationRule::Action &action)
 	{
-		operation->setCurrentIndex(qMax(0, operation->findData(action["operation"].toString())));
-		position->setValue(action["positionMs"].toInt() / 1000.0);
+		operation->setCurrentIndex(qMax(0, operation->findData(action.operation)));
+		position->setValue(action.positionMs / 1000.0);
 		updatePosition();
 	}
 
@@ -304,17 +304,18 @@ public:
 		layout->addRow("Curve", easing);
 		load({});
 	}
-	void capture(QJsonObject &action) const
+	void capture(AutomationRule::Action &action) const
 	{
-		action["look"] = look->currentData().toString();
-		action["durationMs"] = duration->value();
-		action["easing"] = easing->currentData().toString();
+		action.look = look->currentData().toString();
+		action.durationMs = duration->value();
+		action.easing = easing->currentData().toString();
 	}
-	void load(const QJsonObject &action)
+	void load(const AutomationRule::Action &action)
 	{
-		look->setCurrentIndex(qMax(0, look->findData(action["look"].toString())));
-		duration->setValue(action["durationMs"].toInt(1500));
-		easing->setCurrentIndex(qMax(0, easing->findData(action["easing"].toString("ease-in-out"))));
+		look->setCurrentIndex(qMax(0, look->findData(action.look)));
+		duration->setValue(action.durationMs ? action.durationMs : 1500);
+		easing->setCurrentIndex(
+			qMax(0, easing->findData(action.easing.isEmpty() ? QString("ease-in-out") : action.easing)));
 	}
 
 private:
@@ -450,53 +451,44 @@ public:
 		connect(count, &QSpinBox::valueChanged, this, [update](int) { update(); });
 		update();
 	}
-	QJsonArray actions() const
+	QList<AutomationRule::Action> actions() const
 	{
-		QJsonArray result;
+		QList<AutomationRule::Action> result;
 		for (int i = 0; i < count->value(); ++i) {
 			const auto &r = rows[i];
-			if (r.kind->currentData() == "counter")
-				result.append(QJsonObject{{"kind", "counter"},
-							  {"name", r.name->text().trimmed()},
-							  {"operation", r.op->currentData().toString()},
-							  {"amount", r.value->value()}});
-			else if (r.kind->currentData() == "morph") {
-				QJsonObject action{{"kind", "morph"}, {"target", r.target->currentData().toString()}};
+			AutomationRule::Action action;
+			action.kind = AutomationRule::actionKindFromName(r.kind->currentData().toString());
+			action.target = r.target->currentData().toString();
+			action.visible = r.visible->currentData().toBool();
+			action.name = r.name->text().trimmed();
+			action.operation = r.op->currentData().toString();
+			action.amount = r.value->value();
+			action.parameter = r.parameter->payload;
+			if (action.kind == AutomationRule::ActionKind::Morph)
 				r.morph->capture(action);
-				result.append(action);
-			} else if (r.kind->currentData() == "media") {
-				QJsonObject action{{"kind", "media"}, {"target", r.target->currentData().toString()}};
+			if (action.kind == AutomationRule::ActionKind::Media)
 				r.media->capture(action);
-				result.append(action);
-			} else if (r.kind->currentData() == "scene")
-				result.append(
-					QJsonObject{{"kind", "scene"}, {"target", r.target->currentData().toString()}});
-			else if (r.kind->currentData() == "parameter")
-				result.append(QJsonObject{{"kind", "parameter"}, {"parameter", r.parameter->payload}});
-			else
-				result.append(QJsonObject{{"kind", r.kind->currentData().toString()},
-							  {"target", r.target->currentData().toString()},
-							  {"visible", r.visible->currentData().toBool()}});
+			result.append(action);
 		}
 		return result;
 	}
-	void load(const QJsonArray &actions)
+	void load(const QList<AutomationRule::Action> &actions)
 	{
 		count->setValue(qMin(int(actions.size()), maxFollowups));
 		for (int i = 0; i < maxFollowups; ++i) {
 			auto &r = rows[i];
-			const auto a = i < actions.size() ? actions.at(i).toObject() : QJsonObject{};
-			r.kind->setCurrentIndex(qMax(0, r.kind->findData(a["kind"].toString())));
-			const auto target = a["target"].toString();
+			const auto a = i < actions.size() ? actions.at(i) : AutomationRule::Action{};
+			r.kind->setCurrentIndex(qMax(0, r.kind->findData(AutomationRule::actionKindName(a.kind))));
+			const auto target = a.target;
 			if (!target.isEmpty() && r.target->findData(target) < 0)
 				r.target->addItem("Unavailable saved target", target);
 			r.target->setCurrentIndex(qMax(0, r.target->findData(target)));
 			updateActionTarget(r.target, r.visible, r.kind->currentData().toString());
-			r.visible->setCurrentIndex(a["visible"].toBool() ? 1 : 0);
-			r.name->setText(a["name"].toString());
-			r.op->setCurrentIndex(a["operation"] == "add" ? 1 : 0);
-			r.value->setValue(a["amount"].toInt());
-			r.parameter->load(a["parameter"].toObject());
+			r.visible->setCurrentIndex(a.visible ? 1 : 0);
+			r.name->setText(a.name);
+			r.op->setCurrentIndex(a.operation == "add" ? 1 : 0);
+			r.value->setValue(a.amount);
+			r.parameter->load(a.parameter);
 			r.media->load(a);
 			r.morph->load(a);
 		}
@@ -605,51 +597,32 @@ bool controllableMedia(obs_source_t *source)
 	return source && !obs_source_removed(source) &&
 	       (obs_source_get_output_flags(source) & OBS_SOURCE_CONTROLLABLE_MEDIA);
 }
-bool mediaAvailable(const QJsonObject &rule)
+bool mediaAvailable(const AutomationRule::Trigger &trigger)
 {
-	if (rule["trigger"] != "media")
+	if (trigger.kind != AutomationRule::TriggerKind::Media)
 		return true;
-	const auto uuid = rule["mediaSource"].toString();
-	if (!validMediaUuid(uuid))
+	if (!validMediaUuid(trigger.mediaSource))
 		return false;
-	OBSSourceAutoRelease source(obs_get_source_by_uuid(qPrintable(uuid)));
+	OBSSourceAutoRelease source(obs_get_source_by_uuid(qPrintable(trigger.mediaSource)));
 	return controllableMedia(source);
 }
-bool actionAvailable(const QJsonObject &action, ProductionMorph *morph, const QString &scope)
+bool actionAvailable(const AutomationRule::Action &action, ProductionMorph *morph, const QString &scope)
 {
-	if (action["kind"] == "counter" || action["kind"] == "viewer-counter")
+	using K = AutomationRule::ActionKind;
+	if (action.kind == K::Counter || action.kind == K::ViewerCounter)
 		return true;
-	if (action["kind"] == "timeline") {
+	if (action.kind == K::Timeline) {
 		QJsonDocument doc;
-		return HeadlessTimeline::readAutomationFile(action["path"].toString(), doc);
+		return HeadlessTimeline::readAutomationFile(action.path, doc);
 	}
-	if (action["kind"] == "morph") {
-		auto request = action;
-		request["collection"] = scope;
-		return morph && morph->recall(request, true);
-	}
-	if (action["kind"] == "media")
-		return MediaActionTarget::available(action, false);
-	if (action["kind"] == "parameter")
-		return parameterAvailable(action["parameter"].toObject());
-	if (action["kind"] == "scene") {
-		OBSSourceAutoRelease scene(SceneTarget::resolve(action["target"].toString()));
-		return bool(scene);
-	}
-	if (action["kind"] == "filter") {
-		OBSSourceAutoRelease filter(FilterTarget::resolve(action["target"].toString()));
-		return bool(filter);
-	}
-	return SceneItemTarget::exists(action["target"].toString());
+	if (action.kind == K::Media)
+		return MediaActionTarget::available(mediaAction(action), false);
+	return nativeActionAvailable(action, morph, scope);
 }
-bool followupsAvailable(const QJsonObject &rule, const char *key, ProductionMorph *morph, const QString &scope)
+bool followupsAvailable(const QList<AutomationRule::Action> &steps, ProductionMorph *morph, const QString &scope)
 {
-	if (!rule.contains(key))
-		return true;
-	if (!AutomationRule::validFollowups(rule[key]))
-		return false;
-	for (const QJsonValue step : rule[key].toArray())
-		if (!actionAvailable(step.toObject(), morph, scope))
+	for (const auto &step : steps)
+		if (!actionAvailable(step, morph, scope))
 			return false;
 	return true;
 }
@@ -1006,13 +979,13 @@ void ChatTriggers::open()
 	auto *conditionForm = canvas->addNode("2  Condition", "automation-condition-node");
 	auto *actionForm = canvas->addNode("3  Action", "automation-action-node");
 	outer->addWidget(canvas, 1);
-	QJsonArray drafts = rules_.records();
-	QList<QString> draftIds;
-	for (const auto &rule : rules_.rules())
-		draftIds.append(rule.id);
+	using namespace AutomationRule;
+	QList<Rule> drafts = rules_.rules();
 	auto appendDraft = [&] {
-		drafts.append(QJsonObject{});
-		draftIds.append(QUuid::createUuid().toString(QUuid::WithoutBraces));
+		Rule draft;
+		draft.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+		draft.trigger.seconds = 60;
+		drafts.append(draft);
 	};
 	if (drafts.isEmpty())
 		appendDraft();
@@ -1496,315 +1469,205 @@ void ChatTriggers::open()
 	outer->addWidget(buttons);
 	connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 	auto capture = [&]() {
-		if (kind->currentData() == "viewer-counter") {
-			const bool reward = trigger->currentData() == "reward";
-			QJsonObject result{{"version", 13}, {"enabled", enabled->isChecked()},
-					   {"platform", platform->currentData().toString()},
-					   {"channel", channel->text().trimmed().toLower()},
-					   {"trigger", reward ? QStringLiteral("reward") : QStringLiteral("viewer-chat")},
-					   {"kind", "viewer-counter"}, {"name", varName->text().trimmed()},
-					   {"operation", varOp->currentData().toString()}, {"amount", amount->value()}};
-			if (reward)
-				result["rewardId"] = rewardId->text().trimmed();
-			else
-				result["command"] = command->text();
-			if ((!reward && trigger->currentData() != "chat") ||
-			    !conditionOp->currentData().toString().isEmpty() || !thenEditor->actions().isEmpty())
-				result["unsupported"] = true;
-			return result;
-		}
-		QJsonObject result{{"version", 1},
-				   {"enabled", enabled->isChecked()},
-				   {"platform", platform->currentData().toString()},
-				   {"channel", channel->text().trimmed().toLower()},
-				   {"user", user->text().trimmed()},
-				   {"command", command->text()},
-				   {"target", target->currentData().toString()},
-				   {"visible", visible->currentData().toBool()}};
-		if (kind->currentData() == "morph") {
-			result["version"] = 3;
-			result["kind"] = "morph";
-			result.remove("visible");
-			morphEditor->capture(result);
-		}
-		if (kind->currentData() == "media") {
-			result["version"] = 3;
-			result["kind"] = "media";
-			result.remove("visible");
-			mediaActionEditor->capture(result);
-		}
-		if (kind->currentData() == "scene") {
-			result["version"] = 3;
-			result["kind"] = "scene";
-			result.remove("visible");
-		}
-		if (kind->currentData() == "parameter") {
-			result["version"] = 3;
-			result["kind"] = "parameter";
-			result["parameter"] = parameter->payload;
-			result.remove("target");
-			result.remove("visible");
-		}
-		if (kind->currentData() == "filter") {
-			result["version"] = 3;
-			result["kind"] = "filter";
-		}
-		if (kind->currentData() == "timeline") {
-			result["version"] = 2;
-			result["kind"] = "timeline";
-			result["path"] = path->text();
-			result["busy"] = queue->currentData().toString();
-			result.remove("target");
-			result.remove("visible");
-		}
-		if (kind->currentData() == "counter") {
-			result["version"] = 3;
-			result["kind"] = "counter";
-			result["name"] = varName->text().trimmed();
-			result["operation"] = varOp->currentData().toString();
-			result["amount"] = amount->value();
-			result.remove("target");
-			result.remove("visible");
-		}
+		Rule result;
+		result.id = drafts.at(current).id;
+		result.legacyMetadata = drafts.at(current).legacyMetadata;
+		result.enabled = enabled->isChecked();
+		auto &t = result.trigger;
+		t.kind = triggerKindFromName(trigger->currentData().toString());
+		t.platform = platform->currentData().toString();
+		t.channel = channel->text().trimmed().toLower();
+		t.user = user->text().trimmed();
+		t.command = command->text();
+		t.rewardId = rewardId->text().trimmed();
+		t.timerName = timerName->text().trimmed();
+		t.seconds = seconds->value();
+		t.slot = hotkeySlot->currentData().toInt();
+		t.mediaSource = mediaSource->currentData().toString();
+		t.event = t.kind == TriggerKind::Media ? mediaEvent->currentData().toString()
+						       : lifecycle->currentData().toString();
+		auto &action = result.primary;
+		action.kind = actionKindFromName(kind->currentData().toString());
+		if (action.kind == ActionKind::ViewerCounter && t.kind == TriggerKind::Chat)
+			t.kind = TriggerKind::ViewerChat;
+		action.target = target->currentData().toString();
+		action.visible = visible->currentData().toBool();
+		action.path = path->text();
+		action.fifo = queue->currentData() == "fifo";
+		action.name = varName->text().trimmed();
+		action.operation = varOp->currentData().toString();
+		action.amount = amount->value();
+		action.parameter = parameter->payload;
+		if (action.kind == ActionKind::Morph)
+			morphEditor->capture(action);
+		if (action.kind == ActionKind::Media)
+			mediaActionEditor->capture(action);
 		if (!conditionOp->currentData().toString().isEmpty()) {
-			result["version"] = 3;
-			result["kind"] = kind->currentData().toString();
-			result["condition"] = QJsonObject{{"name", conditionName->text().trimmed()},
-							  {"op", conditionOp->currentData().toString()},
-							  {"value", threshold->value()}};
-		}
-		if (trigger->currentData() == "hotkey") {
-			result["version"] = 4;
-			result["trigger"] = "hotkey";
-			result["slot"] = hotkeySlot->currentData().toInt();
-			result["kind"] = kind->currentData().toString();
-			for (const auto *key : {"platform", "channel", "user", "command"})
-				result.remove(key);
-		}
-		if (trigger->currentData() == "timer") {
-			result["version"] = 5;
-			result["trigger"] = "timer";
-			result["timerName"] = timerName->text().trimmed();
-			result["seconds"] = seconds->value();
-			result["kind"] = kind->currentData().toString();
-			for (const auto *key : {"platform", "channel", "user", "command"})
-				result.remove(key);
-		}
-		if (trigger->currentData() == "reward") {
-			result["version"] = 6;
-			result["trigger"] = "reward";
-			result["rewardId"] = rewardId->text().trimmed();
-			result["kind"] = kind->currentData().toString();
-			result.remove("user");
-			result.remove("command");
-		}
-		if (trigger->currentData() == "lifecycle") {
-			result["version"] = 7;
-			result["trigger"] = "lifecycle";
-			result["event"] = lifecycle->currentData().toString();
-			result["kind"] = kind->currentData().toString();
-			for (const auto *key : {"platform", "channel", "user", "command"})
-				result.remove(key);
-		}
-		if (trigger->currentData() == "media") {
-			result["version"] = 7;
-			result["trigger"] = "media";
-			result["mediaSource"] = mediaSource->currentData().toString();
-			result["event"] = mediaEvent->currentData().toString();
-			result["kind"] = kind->currentData().toString();
-			for (const auto *key : {"platform", "channel", "user", "command"})
-				result.remove(key);
-		}
-		if (result.contains("condition") && !elseKind->currentData().toString().isEmpty()) {
-			QJsonObject other{{"kind", elseKind->currentData().toString()}};
-			if (other["kind"] == "visibility" || other["kind"] == "filter") {
-				other["target"] = elseTarget->currentData().toString();
-				other["visible"] = elseVisible->currentData().toBool();
-			} else if (other["kind"] == "morph") {
-				other["target"] = elseTarget->currentData().toString();
-				elseMorph->capture(other);
-			} else if (other["kind"] == "media") {
-				other["target"] = elseTarget->currentData().toString();
-				elseMediaAction->capture(other);
-			} else if (other["kind"] == "scene") {
-				other["target"] = elseTarget->currentData().toString();
-			} else if (other["kind"] == "parameter") {
-				other["parameter"] = elseParameter->payload;
-			} else if (other["kind"] == "timeline") {
-				other["path"] = elsePath->text();
-				other["busy"] = elseQueue->currentData().toString();
-			} else if (other["kind"] == "counter") {
-				other["name"] = elseName->text().trimmed();
-				other["operation"] = elseOp->currentData().toString();
-				other["amount"] = elseAmount->value();
-			}
-			result["baseVersion"] = result["version"].toInt();
-			result["version"] = 8;
-			result["otherwise"] = other;
-		}
-		if (result.contains("condition") && termCount->value() > 1) {
-			QJsonArray terms{result["condition"].toObject()};
+			Condition c;
+			c.mode = termCount->value() > 1 && mode->currentData() == "any" ? ConditionMode::Any
+											: ConditionMode::All;
+			c.terms.append({conditionName->text().trimmed(), conditionOp->currentData().toString(),
+					threshold->value()});
 			for (int i = 0; i < termCount->value() - 1; ++i)
-				terms.append(QJsonObject{{"name", extra[i].name->text().trimmed()},
-							 {"op", extra[i].op->currentData().toString()},
-							 {"value", extra[i].value->value()}});
-			if (!result.contains("baseVersion"))
-				result["baseVersion"] = result["version"].toInt();
-			result["version"] = 9;
-			result["condition"] = QJsonObject{{"mode", mode->currentData().toString()}, {"terms", terms}};
+				c.terms.append({extra[i].name->text().trimmed(), extra[i].op->currentData().toString(),
+						extra[i].value->value()});
+			result.condition = c;
+			if (!elseKind->currentData().toString().isEmpty()) {
+				Action other;
+				other.kind = actionKindFromName(elseKind->currentData().toString());
+				other.target = elseTarget->currentData().toString();
+				other.visible = elseVisible->currentData().toBool();
+				other.path = elsePath->text();
+				other.fifo = elseQueue->currentData() == "fifo";
+				other.name = elseName->text().trimmed();
+				other.operation = elseOp->currentData().toString();
+				other.amount = elseAmount->value();
+				other.parameter = elseParameter->payload;
+				if (other.kind == ActionKind::Morph)
+					elseMorph->capture(other);
+				if (other.kind == ActionKind::Media)
+					elseMediaAction->capture(other);
+				result.alternate = other;
+				result.onFalseThen = elseThenEditor->actions();
+				if (other.kind == ActionKind::Timeline)
+					result.onFalseFailure = elseFailureEditor->actions();
+			}
 		}
-		const auto then = thenEditor->actions();
-		const auto elseThen = elseThenEditor->actions();
-		if (!then.isEmpty())
-			result["then"] = then;
-		if (result.contains("otherwise") && !elseThen.isEmpty())
-			result["otherwiseThen"] = elseThen;
-		if (result.contains("then") || result.contains("otherwiseThen")) {
-			result["previousVersion"] = result["version"].toInt();
-			result["version"] = (result.contains("then") && result.value("kind") == "timeline") ||
-							    (result.contains("otherwiseThen") &&
-							     result["otherwise"].toObject()["kind"] == "timeline")
-						    ? 11
-						    : 10;
-		}
-		const auto failure = failureEditor->actions();
-		const auto elseFailure = elseFailureEditor->actions();
-		if (result.value("kind") == "timeline" && !failure.isEmpty())
-			result["onFailure"] = failure;
-		if (result.contains("otherwise") && result.value("otherwise").toObject()["kind"] == "timeline" &&
-		    !elseFailure.isEmpty())
-			result["otherwiseFailure"] = elseFailure;
-		if (result.contains("onFailure") || result.contains("otherwiseFailure")) {
-			result["outcomeVersion"] = result["version"].toInt();
-			result["version"] = 12;
-		}
+		result.onTrueThen = thenEditor->actions();
+		if (action.kind == ActionKind::Timeline)
+			result.onTrueFailure = failureEditor->actions();
 		return result;
 	};
 	auto load = [&]() {
-		const auto rule = drafts.at(current).toObject();
-		enabled->setChecked(rule["enabled"].toBool());
-		trigger->setCurrentIndex(qMax(0, trigger->findData(rule["trigger"] == "viewer-chat"
-								      ? QStringLiteral("chat") : rule["trigger"].toString())));
-		timerName->setText(rule["timerName"].toString());
-		lifecycle->setCurrentIndex(qMax(0, lifecycle->findData(rule["event"].toString())));
-		const auto savedMedia = rule["mediaSource"].toString();
+		const auto rule = drafts.at(current);
+		const auto &t = rule.trigger;
+		const auto &action = rule.primary;
+		enabled->setChecked(rule.enabled);
+		trigger->setCurrentIndex(
+			qMax(0, trigger->findData(t.kind == TriggerKind::ViewerChat ? QStringLiteral("chat")
+										    : triggerKindName(t.kind))));
+		timerName->setText(t.timerName);
+		lifecycle->setCurrentIndex(qMax(0, lifecycle->findData(t.event)));
+		const auto savedMedia = t.mediaSource;
 		if (!savedMedia.isEmpty() && mediaSource->findData(savedMedia) < 0)
 			mediaSource->addItem("Unavailable saved media source", savedMedia);
 		mediaSource->setCurrentIndex(qMax(0, mediaSource->findData(savedMedia)));
-		mediaEvent->setCurrentIndex(qMax(0, mediaEvent->findData(rule["event"].toString())));
-		rewardId->setText(rule["rewardId"].toString());
-		seconds->setValue(rule["seconds"].toInt(60));
-		hotkeySlot->setCurrentIndex(qMax(0, hotkeySlot->findData(rule["slot"].toInt())));
+		mediaEvent->setCurrentIndex(qMax(0, mediaEvent->findData(t.event)));
+		rewardId->setText(t.rewardId);
+		seconds->setValue(t.seconds ? t.seconds : 60);
+		hotkeySlot->setCurrentIndex(qMax(0, hotkeySlot->findData(t.slot)));
 		updateTrigger();
 
-		platform->setCurrentIndex(qMax(0, platform->findData(rule["platform"].toString())));
-		channel->setText(rule["channel"].toString());
-		user->setText(rule["user"].toString());
-		command->setText(rule["command"].toString());
-		kind->setCurrentIndex(qMax(0, kind->findData(rule["kind"].toString())));
-		const auto saved = rule["target"].toString();
+		platform->setCurrentIndex(qMax(0, platform->findData(t.platform)));
+		channel->setText(t.channel);
+		user->setText(t.user);
+		command->setText(t.command);
+		kind->setCurrentIndex(qMax(0, kind->findData(actionKindName(action.kind))));
+		const auto saved = action.target;
 		if (!saved.isEmpty() && target->findData(saved) < 0)
 			target->addItem("Unavailable saved target", saved);
 		target->setCurrentIndex(qMax(0, target->findData(saved)));
 		updateActionTarget(target, visible, kind->currentData().toString());
-		visible->setCurrentIndex(rule["visible"].toBool() ? 1 : 0);
-		path->setText(rule["path"].toString());
-		queue->setCurrentIndex(rule["busy"] == "fifo" ? 1 : 0);
-		varName->setText(rule["name"].toString());
-		varOp->setCurrentIndex(qMax(0, varOp->findData(rule["operation"].toString())));
-		amount->setValue(rule["amount"].toInt());
-		parameter->load(rule["parameter"].toObject());
-		mediaActionEditor->load(rule);
-		morphEditor->load(rule);
-		const auto storedCondition = rule["condition"].toObject();
-		const auto terms = storedCondition["terms"].toArray();
-		const auto condition = terms.isEmpty() ? storedCondition : terms.first().toObject();
-		termCount->setValue(terms.isEmpty() ? 1 : terms.size());
-		mode->setCurrentIndex(storedCondition["mode"] == "any" ? 1 : 0);
+		visible->setCurrentIndex(action.visible ? 1 : 0);
+		path->setText(action.path);
+		queue->setCurrentIndex(action.fifo ? 1 : 0);
+		varName->setText(action.name);
+		varOp->setCurrentIndex(qMax(0, varOp->findData(action.operation)));
+		amount->setValue(action.amount);
+		parameter->load(action.parameter);
+		mediaActionEditor->load(action);
+		morphEditor->load(action);
+		const auto terms = rule.condition ? rule.condition->terms : QList<Comparison>{};
+		const auto condition = terms.isEmpty() ? Comparison{} : terms.first();
+		termCount->setValue(qMax(1, int(terms.size())));
+		mode->setCurrentIndex(rule.condition && rule.condition->mode == ConditionMode::Any ? 1 : 0);
 		for (size_t i = 0; i < extra.size(); ++i) {
-			const auto term = int(i) + 1 < terms.size() ? terms.at(int(i) + 1).toObject() : QJsonObject{};
-			extra[i].name->setText(term["name"].toString());
-			extra[i].op->setCurrentIndex(qMax(0, extra[i].op->findData(term["op"].toString())));
-			extra[i].value->setValue(term["value"].toInt());
+			const auto term = int(i) + 1 < terms.size() ? terms.at(int(i) + 1) : Comparison{};
+			extra[i].name->setText(term.name);
+			extra[i].op->setCurrentIndex(qMax(0, extra[i].op->findData(term.op)));
+			extra[i].value->setValue(term.value);
 		}
-		conditionName->setText(condition["name"].toString());
-		conditionOp->setCurrentIndex(qMax(0, conditionOp->findData(condition["op"].toString())));
-		threshold->setValue(condition["value"].toInt());
-		const auto other = rule["otherwise"].toObject();
-		elseKind->setCurrentIndex(qMax(0, elseKind->findData(other["kind"].toString())));
-		const auto alternateTarget = other["target"].toString();
+		conditionName->setText(condition.name);
+		conditionOp->setCurrentIndex(qMax(0, conditionOp->findData(condition.op)));
+		threshold->setValue(condition.value);
+		const auto other = rule.alternate.value_or(Action{});
+		elseKind->setCurrentIndex(
+			qMax(0, elseKind->findData(rule.alternate ? actionKindName(other.kind) : QString())));
+		const auto alternateTarget = other.target;
 		if (!alternateTarget.isEmpty() && elseTarget->findData(alternateTarget) < 0)
 			elseTarget->addItem("Unavailable saved target", alternateTarget);
 		elseTarget->setCurrentIndex(qMax(0, elseTarget->findData(alternateTarget)));
 		updateActionTarget(elseTarget, elseVisible, elseKind->currentData().toString());
-		elseVisible->setCurrentIndex(other["visible"].toBool() ? 1 : 0);
-		elsePath->setText(other["path"].toString());
-		elseQueue->setCurrentIndex(other["busy"] == "fifo" ? 1 : 0);
-		elseName->setText(other["name"].toString());
-		elseOp->setCurrentIndex(other["operation"] == "add" ? 1 : 0);
-		elseAmount->setValue(other["amount"].toInt());
-		elseParameter->load(other["parameter"].toObject());
+		elseVisible->setCurrentIndex(other.visible ? 1 : 0);
+		elsePath->setText(other.path);
+		elseQueue->setCurrentIndex(other.fifo ? 1 : 0);
+		elseName->setText(other.name);
+		elseOp->setCurrentIndex(other.operation == "add" ? 1 : 0);
+		elseAmount->setValue(other.amount);
+		elseParameter->load(other.parameter);
 		elseMediaAction->load(other);
 		elseMorph->load(other);
-		thenEditor->load(rule["then"].toArray());
-		elseThenEditor->load(rule["otherwiseThen"].toArray());
-		failureEditor->load(rule["onFailure"].toArray());
-		elseFailureEditor->load(rule["otherwiseFailure"].toArray());
+		thenEditor->load(rule.onTrueThen);
+		elseThenEditor->load(rule.onFalseThen);
+		failureEditor->load(rule.onTrueFailure);
+		elseFailureEditor->load(rule.onFalseFailure);
 		updateElse();
 		updateCondition();
 		updateKind();
 	};
-	auto ruleLabel = [](const QJsonObject &rule, int i) {
+	auto ruleLabel = [](const Rule &rule, int i) {
+		const auto &t = rule.trigger;
+		const auto &action = rule.primary;
 		QString title;
-		const auto type = rule["trigger"].toString();
+		const auto type = triggerKindName(t.kind);
 		if (type == "hotkey")
-			title = QString("Hotkey %1").arg(rule["slot"].toInt());
+			title = QString("Hotkey %1").arg(t.slot);
 		else if (type == "timer")
-			title = "Timer: " + rule["timerName"].toString();
+			title = "Timer: " + t.timerName;
 		else if (type == "reward")
-			title = "Reward: " + rule["rewardId"].toString();
+			title = "Reward: " + t.rewardId;
 		else if (type == "lifecycle")
-			title = "OBS: " + rule["event"].toString();
+			title = "OBS: " + t.event;
 		else if (type == "media") {
-			OBSSourceAutoRelease source(obs_get_source_by_uuid(qPrintable(rule["mediaSource"].toString())));
+			OBSSourceAutoRelease source(obs_get_source_by_uuid(qPrintable(t.mediaSource)));
 			title = QString("Media: %1 · %2")
 					.arg(controllableMedia(source) ? QString::fromUtf8(obs_source_get_name(source))
 								       : QStringLiteral("Unavailable"))
-					.arg(rule["event"] == "media-ended" ? "Ended" : "Started");
+					.arg(t.event == "media-ended" ? "Ended" : "Started");
 		} else
-			title = rule["command"].toString();
+			title = t.command;
 		if (title.isEmpty())
 			title = "New rule";
 		else {
-			if (!rule["channel"].toString().isEmpty())
-				title += " · " + rule["channel"].toString();
-			if (rule["kind"] == "timeline")
+			if (!t.channel.isEmpty())
+				title += " · " + t.channel;
+			if (actionKindName(action.kind) == "timeline")
 				title += " · Sequence";
-			else if (rule["kind"] == "counter")
+			else if (actionKindName(action.kind) == "counter")
 				title += " · Variable";
-			else if (rule["kind"] == "viewer-counter")
+			else if (actionKindName(action.kind) == "viewer-counter")
 				title += " · Viewer counter";
-			else if (rule["kind"] == "morph")
-				title += " · Recall look " + rule["look"].toString().toUpper();
-			else if (rule["kind"] == "media")
-				title += " · Media " + rule["operation"].toString();
-			else if (rule["kind"] == "scene")
+			else if (actionKindName(action.kind) == "morph")
+				title += " · Recall look " + action.look.toUpper();
+			else if (actionKindName(action.kind) == "media")
+				title += " · Media " + action.operation;
+			else if (actionKindName(action.kind) == "scene")
 				title += " · Switch scene";
-			else if (rule["kind"] == "parameter")
+			else if (actionKindName(action.kind) == "parameter")
 				title += " · Parameter";
-			else if (rule["kind"] == "filter")
-				title += rule["visible"].toBool() ? " · Enable filter" : " · Disable filter";
+			else if (actionKindName(action.kind) == "filter")
+				title += action.visible ? " · Enable filter" : " · Disable filter";
 			else
-				title += rule["visible"].toBool() ? " · Show" : " · Hide";
-			if (rule["condition"].toObject().contains("terms"))
-				title += rule["condition"].toObject()["mode"] == "all" ? " · AND" : " · OR";
-			if (rule.contains("otherwise"))
+				title += action.visible ? " · Show" : " · Hide";
+			if (rule.condition && rule.condition->terms.size() > 1)
+				title += rule.condition->mode == ConditionMode::All ? " · AND" : " · OR";
+			if (rule.alternate.has_value())
 				title += " · If/else";
-			if (rule.contains("then") || rule.contains("otherwiseThen"))
+			if (!rule.onTrueThen.isEmpty() || !rule.onFalseThen.isEmpty())
 				title += " · Multi-action";
-			if (rule.contains("onFailure") || rule.contains("otherwiseFailure"))
+			if (!rule.onTrueFailure.isEmpty() || !rule.onFalseFailure.isEmpty())
 				title += " · Recovery";
-			if (!rule["enabled"].toBool())
+			if (!rule.enabled)
 				title += " (disabled)";
 		}
 		return QString::number(i + 1) + ". " + title;
@@ -1813,7 +1676,7 @@ void ChatTriggers::open()
 		const QSignalBlocker blocked(selector);
 		selector->clear();
 		for (int i = 0; i < drafts.size(); ++i)
-			selector->addItem(ruleLabel(drafts.at(i).toObject(), i));
+			selector->addItem(ruleLabel(drafts.at(i), i));
 		selector->setCurrentIndex(current);
 		add->setEnabled(drafts.size() < maxRules);
 	};
@@ -1842,7 +1705,6 @@ void ChatTriggers::open()
 	});
 	connect(remove, &QPushButton::clicked, &dialog, [&] {
 		drafts.removeAt(current);
-		draftIds.removeAt(current);
 		if (drafts.isEmpty())
 			appendDraft();
 		current = qMin(current, int(drafts.size()) - 1);
@@ -1866,29 +1728,28 @@ void ChatTriggers::open()
 	target->setToolTip(target->currentText());
 	connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
 		drafts.replace(current, capture());
-		QJsonArray next;
-		QList<QString> nextIds;
+		QList<Rule> next;
 		QSet<QString> keys;
 		for (int i = 0; i < drafts.size(); ++i) {
-			const auto rule = drafts.at(i).toObject();
-			if (!rule["enabled"].toBool() && !rule.contains("trigger") &&
-			    rule["channel"].toString().isEmpty() && rule["user"].toString().isEmpty() &&
-			    rule["command"].toString().isEmpty() && rule["target"].toString().isEmpty() &&
-			    rule["path"].toString().isEmpty() && rule["name"].toString().isEmpty() &&
-			    !rule.contains("condition") && !rule.contains("then") && !rule.contains("parameter"))
+			const auto &rule = drafts.at(i);
+			const auto &t = rule.trigger;
+			const auto &a = rule.primary;
+			if (!rule.enabled && t.kind == TriggerKind::Chat && t.channel.isEmpty() && t.user.isEmpty() &&
+			    t.command.isEmpty() && a.kind == ActionKind::Visibility && a.target.isEmpty() &&
+			    !rule.condition && rule.onTrueThen.isEmpty())
 				continue;
-			const auto typed = AutomationRule::migrateLegacyRule(rule);
-			const auto key = typed ? AutomationRule::matchKey(typed->trigger) : QString();
+			const bool typed = validTypedRule(rule);
+			const auto key = typed ? matchKey(t) : QString();
 			auto *morph = morph_ ? morph_() : nullptr;
 			const auto scope = collection();
-			const bool available = !rule["enabled"].toBool() ||
-					       (mediaAvailable(rule) && actionAvailable(rule, morph, scope) &&
-						(!rule.contains("otherwise") ||
-						 actionAvailable(rule["otherwise"].toObject(), morph, scope)) &&
-						followupsAvailable(rule, "then", morph, scope) &&
-						followupsAvailable(rule, "otherwiseThen", morph, scope) &&
-						followupsAvailable(rule, "onFailure", morph, scope) &&
-						followupsAvailable(rule, "otherwiseFailure", morph, scope));
+			const bool available = typed &&
+					       (!rule.enabled ||
+						(mediaAvailable(t) && actionAvailable(a, morph, scope) &&
+						 (!rule.alternate || actionAvailable(*rule.alternate, morph, scope)) &&
+						 followupsAvailable(rule.onTrueThen, morph, scope) &&
+						 followupsAvailable(rule.onFalseThen, morph, scope) &&
+						 followupsAvailable(rule.onTrueFailure, morph, scope) &&
+						 followupsAvailable(rule.onFalseFailure, morph, scope)));
 			if (!typed || keys.contains(key) || !available) {
 				current = i;
 				refresh();
@@ -1900,7 +1761,6 @@ void ChatTriggers::open()
 			}
 			keys.insert(key);
 			next.append(rule);
-			nextIds.append(draftIds.at(i));
 		}
 		if (!ready_ || generation != generation_) {
 			dialog.reject();
@@ -1917,7 +1777,7 @@ void ChatTriggers::open()
 			dialog.reject();
 			return;
 		}
-		if (!rules_.replace(next, nextIds)) {
+		if (!rules_.replaceTyped(next)) {
 			QMessageBox::warning(&dialog, "Invalid trigger",
 					     "The rules could not be validated or exceed the 64 KiB saved-rule limit.");
 			return;
@@ -2272,7 +2132,7 @@ void ChatTriggers::save(obs_data_t *data, bool saving, void *ptr)
 		return;
 	}
 	self.invalidate();
-	self.rules_.replace({});
+	self.rules_.replaceTyped({});
 	self.variables_.load(QByteArray(obs_data_get_string(data, variablesKey)));
 	self.viewerCounters_.load(QByteArray(obs_data_get_string(data, viewerCountersKey)));
 	self.invalidSaved_.clear();
