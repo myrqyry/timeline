@@ -16,6 +16,7 @@ int MacroButtonModel::indexOf(const QString &id) const
 void MacroButtonModel::addButton(const MacroButton &button)
 {
 	m_buttons.append(button);
+	++m_revision;
 	emit modelChanged();
 }
 
@@ -25,6 +26,7 @@ bool MacroButtonModel::removeButton(const QString &id)
 	if (i < 0)
 		return false;
 	m_buttons.removeAt(i);
+	++m_revision;
 	emit modelChanged();
 	return true;
 }
@@ -41,6 +43,7 @@ bool MacroButtonModel::moveButton(const QString &id, int newIndex)
 		return true;
 	MacroButton b = m_buttons.takeAt(from);
 	m_buttons.insert(clamped, b);
+	++m_revision;
 	emit modelChanged();
 	return true;
 }
@@ -53,6 +56,7 @@ bool MacroButtonModel::replaceButtonById(const QString &id, const MacroButton &b
 	MacroButton updated = button;
 	updated.id = id;
 	m_buttons[i] = updated;
+	++m_revision;
 	emit modelChanged();
 	return true;
 }
@@ -80,9 +84,11 @@ bool MacroButtonModel::isEmpty() const
 void MacroButtonModel::clear()
 {
 	m_buttons.clear();
+	++m_revision;
 }
 
 void MacroButtonModel::setButtons(const QList<MacroButton> &buttons)
 {
 	m_buttons = buttons;
+	++m_revision;
 }

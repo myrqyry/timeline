@@ -85,6 +85,12 @@ private:
 	QTabBar *m_tabs = nullptr;
 	QList<MacroStripDefinition> m_strips{MacroStripDefinition{}};
 	int m_activeStrip = 0;
+	// GUI-thread-only derived index. Canonical records are encoded on edits,
+	// never on a steady-state automation tick.
+	mutable QHash<QString, QJsonObject> m_linkedControlRecords;
+	mutable quint64 m_linkedControlModelRevision = 0;
+	mutable bool m_linkedControlRecordsDirty = true;
+	void refreshLinkedControlRecords() const;
 	using LayoutSnapshot = QList<QPair<QString, int>>;
 	struct LayoutHistory {
 		QList<QList<MacroButton>> undo, redo;

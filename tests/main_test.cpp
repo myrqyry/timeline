@@ -6126,6 +6126,33 @@ private slots:
 
 	// The fast lookup must agree with canonical workspace serialization, including
 	// inactive banks and individual docks, and refuse ambiguous linked IDs.
+	void testMacroModelRevisionTracksSilentMutations()
+	{
+		MacroButtonModel model;
+		MacroButton a, b;
+		const auto empty = model.revision();
+		model.setButtons({a, b});
+		QVERIFY(model.revision() != empty);
+		const auto loaded = model.revision();
+		QVERIFY(model.moveButton(a.id, 1));
+		QVERIFY(model.revision() != loaded);
+		const auto moved = model.revision();
+		QVERIFY(model.moveButton(a.id, 1));
+		QCOMPARE(model.revision(), moved);
+		a.label = "edited";
+		QVERIFY(model.replaceButtonById(a.id, a));
+		QVERIFY(model.revision() != moved);
+		const auto edited = model.revision();
+		QVERIFY(model.removeButton(a.id));
+		QVERIFY(model.revision() != edited);
+		const auto removed = model.revision();
+		model.addButton(a);
+		QVERIFY(model.revision() != removed);
+		const auto added = model.revision();
+		model.clear();
+		QVERIFY(model.revision() != added);
+	}
+
 	void testLinkedControlRecordLookup()
 	{
 		QTemporaryDir dir;
@@ -6163,6 +6190,28 @@ private slots:
 		QVERIFY(dock.linkedControlRecord("linked") != record);
 		QCOMPARE(dock.linkedControlRecord("linked")["links"].toArray().first().toObject()["to"].toDouble(),
 			 50.0);
+		// The model's bulk API deliberately emits no modelChanged signal.
+		dock.buttonModel()->setButtons({});
+		QVERIFY(dock.linkedControlRecord("linked").isEmpty());
+		dock.buttonModel()->setButtons({linked});
+		QVERIFY(!dock.linkedControlRecord("linked").isEmpty());
+		dock.buttonModel()->clear();
+		QVERIFY(dock.linkedControlRecord("linked").isEmpty());
+		// A detached dock edits the owner's persisted definition.
+		extern QHash<QString, QWidget *> g_mockMacroDocks;
+		QCOMPARE(g_mockMacroDocks.size(), 1);
+		auto *child = qobject_cast<MacroStripDock *>(g_mockMacroDocks.begin().value());
+		QVERIFY(child);
+		const auto before = dock.linkedControlRecord("detached");
+		other.links[0].to = 75;
+		QVERIFY(child->buttonModel()->replaceButtonById("detached", other));
+		QVERIFY(dock.linkedControlRecord("detached") != before);
+		QCOMPARE(child->linkedControlRecord("detached"), dock.linkedControlRecord("detached"));
+		child->buttonModel()->removeButton("detached");
+		QVERIFY(dock.linkedControlRecord("detached").isEmpty());
+		QVERIFY(dock.fromJson(MacroSerialization::encodeStrips({first, second}, 0, {detached})));
+		QCOMPARE(dock.linkedControlRecord("linked"), record);
+		QCOMPARE(dock.linkedControlRecord("detached"), before);
 	}
 
 	void testMacroStripMorphWidget()

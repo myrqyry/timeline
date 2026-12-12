@@ -828,3 +828,18 @@ because the API was absent, then passed; strict Xvfb CTest 5/5 (43.33 s),
 157 Qt/libobs passes, zero failures/skips. Native morph/crowd timing and
 performance measurements not run. No installation or push. E-21 remains
 open: dynamic property mutation must remain fail-closed.
+
+### E-22 follow-up — revision-aware linked-control index
+
+Replaced repeated single-control serialization with a GUI-thread-only hash
+index of canonical records, rebuilt lazily after workspace mutations. Model
+revision includes silent setButtons/clear; detached definition edits,
+add/remove/rollback and import invalidate the owner index. Existing exact
+record comparison and duplicate-ID refusal are unchanged. No steady-state
+serialization or linear lookup in morph/crowd validation; cold index rebuild
+still encodes linked controls, and dialog choice enumeration is unchanged.
+New revision test failed to compile on prior API; focused revision/lookup
+tests passed, including detached edits/removal, silent bulk operations and
+reload. OBS32 Linux build, strict Xvfb CTest 5/5 (43.53 s), 158 Qt/libobs
+passes, zero failures/skips. E-22 steady-state objective implemented;
+native timing/profiling and E-21 remain open. No install or push.

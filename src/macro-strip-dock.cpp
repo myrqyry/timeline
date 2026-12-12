@@ -416,6 +416,7 @@ MacroStripDock::MacroStripDock(QWidget *parent, const QString &storageFilePath, 
 	m_saveTimer.setInterval(300);
 	connect(&m_saveTimer, &QTimer::timeout, this, [this]() { saveNow(); });
 	connect(this, &MacroStripDock::saveRequested, this, [this]() {
+		m_linkedControlRecordsDirty = true;
 		if (m_autoSaveReady) {
 			m_dirty = true;
 			m_saveTimer.start();
@@ -533,6 +534,7 @@ void MacroStripDock::syncIndividualDocks()
 						return;
 					for (auto &definition : m_individualStrips)
 						if (definition.id == id) {
+							m_linkedControlRecordsDirty = true;
 							definition = child->individualDefinition();
 							break;
 						}
@@ -578,9 +580,11 @@ void MacroStripDock::addIndividualStrip(bool detach)
 		strip.compact = m_strips[m_activeStrip].compact;
 		strip.wrapRows = m_strips[m_activeStrip].wrapRows;
 	}
+	m_linkedControlRecordsDirty = true;
 	m_individualStrips.append(strip);
 	syncIndividualDocks();
 	if (!m_individualDocks.value(strip.id)) {
+		m_linkedControlRecordsDirty = true;
 		m_individualStrips.removeLast();
 		QMessageBox::warning(this, tr("Macro Strip"), tr("OBS could not register the new dock."));
 		return;
@@ -607,6 +611,7 @@ void MacroStripDock::removeIndividualStrip(const QString &id, bool returnToTabs)
 		m_layoutHistory.remove(id);
 		if (returnToTabs)
 			m_strips.append(m_individualStrips[i]);
+		m_linkedControlRecordsDirty = true;
 		m_individualStrips.removeAt(i);
 		syncIndividualDocks();
 		refreshStripTabs();
@@ -1995,38 +2000,45 @@ void MacroStripDock::removeButton(const QString &id)
 	m_model.removeButton(id);
 }
 
+void MacroStripDock::refreshLinkedControlRecords() const
+{
+	if (!m_linkedControlRecordsDirty && m_linkedControlModelRevision == m_model.revision())
+		return;
+
+	m_linkedControlRecords.clear();
+	auto scan = [&](const QList<MacroButton> &buttons) {
+		for (const auto &button : buttons) {
+			if (button.id.isEmpty() || button.links.isEmpty() ||
+			    (button.kind != MacroControlKind::Knob && button.kind != MacroControlKind::Slider))
+				continue;
+			// Preserve the ambiguity refusal even for three or more matching IDs.
+			if (m_linkedControlRecords.contains(button.id)) {
+				m_linkedControlRecords.insert(button.id, {});
+				continue;
+			}
+			MacroButtonModel single;
+			single.setButtons({button});
+			m_linkedControlRecords.insert(
+				button.id,
+				MacroSerialization::toJsonObject(single)["buttons"].toArray().first().toObject());
+		}
+	};
+	for (qsizetype i = 0; i < m_strips.size(); ++i)
+		scan(i == m_activeStrip ? m_model.buttons() : m_strips.at(i).buttons);
+	for (const auto &strip : m_individualStrips)
+		scan(strip.buttons);
+	m_linkedControlModelRevision = m_model.revision();
+	m_linkedControlRecordsDirty = false;
+}
+
 QJsonObject MacroStripDock::linkedControlRecord(const QString &id) const
 {
 	if (id.isEmpty())
 		return {};
 	if (m_workspaceOwner)
 		return m_workspaceOwner->linkedControlRecord(id);
-
-	// Use the same authoritative definitions as toJson(), but encode only
-	// the requested control. Never let duplicate linked IDs pick a winner.
-	std::optional<MacroButton> match;
-	auto scan = [&](const QList<MacroButton> &buttons) {
-		for (const auto &button : buttons) {
-			if (button.id != id || button.links.isEmpty() ||
-			    (button.kind != MacroControlKind::Knob && button.kind != MacroControlKind::Slider))
-				continue;
-			if (match)
-				return false;
-			match = button;
-		}
-		return true;
-	};
-	for (qsizetype i = 0; i < m_strips.size(); ++i)
-		if (!scan(i == m_activeStrip ? m_model.buttons() : m_strips.at(i).buttons))
-			return {};
-	for (const auto &strip : m_individualStrips)
-		if (!scan(strip.buttons))
-			return {};
-	if (!match)
-		return {};
-	MacroButtonModel single;
-	single.setButtons({*match});
-	return MacroSerialization::toJsonObject(single)["buttons"].toArray().first().toObject();
+	refreshLinkedControlRecords();
+	return m_linkedControlRecords.value(id);
 }
 
 QJsonObject MacroStripDock::toJson() const
@@ -2048,6 +2060,7 @@ bool MacroStripDock::fromJson(const QJsonObject &root, QString *errorMessage)
 	m_activeStrip = active;
 	m_model.setButtons(m_strips[active].buttons);
 	refreshStripTabs();
+	m_linkedControlRecordsDirty = true;
 	m_individualStrips = std::move(individual);
 	syncIndividualDocks();
 	const QScopedValueRollback<bool> guard(m_restoringHistory, true);

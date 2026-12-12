@@ -18,6 +18,8 @@ public:
 	std::optional<MacroButton> findById(const QString &id) const;
 	QList<MacroButton> buttons() const;
 	int count() const;
+	// Includes silent bulk loads and clears, not just modelChanged emissions.
+	quint64 revision() const { return m_revision; }
 	bool isEmpty() const;
 	void clear();
 
@@ -30,4 +32,5 @@ signals:
 private:
 	int indexOf(const QString &id) const;
 	QList<MacroButton> m_buttons;
+	quint64 m_revision = 0;
 };
