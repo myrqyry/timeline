@@ -68,3 +68,7 @@ add_test(NAME crowd-activity COMMAND crowd-activity-test)
 add_executable(music-intent-test music-intent.cpp)
 target_link_libraries(music-intent-test PRIVATE Qt6::Core)
 add_test(NAME music-intent COMMAND music-intent-test)
+
+add_executable(automation-rule-test automation-rule-test.cpp ../src/automation-rule.cpp)
+target_link_libraries(automation-rule-test PRIVATE Qt6::Core)
+add_test(NAME automation-rule COMMAND automation-rule-test)

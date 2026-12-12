@@ -863,3 +863,25 @@ CTest 5/5, 159 Qt/libobs passes, zero failures/skips (43.58 s); final morph
 generation guard compiled into the plugin. Native morph timing, provider
 specific cross-tick cache eligibility, and other platforms remain unverified.
 No normal profile changes, installation or push.
+
+### E-41 — typed legacy decoder and action dispatch (checkpoint)
+
+Moved legacy rule validation into automation-rule.cpp and decode versions
+1–13 into typed trigger, action, comparison, condition and outcome-chain
+structures. Queued dispatch and chain preflight/application now consume
+typed actions; unknown action kinds cannot fall through to visibility.
+Reject conflicting explicit action kinds in v1 visibility rules. Preserve
+the existing JSON storage envelope, invalidSaved_ raw-byte recovery and
+editor format; no scene collection migration or new persistence version.
+Trigger matching and viewer-counter admission still use the legacy JSON
+records; next step is a validated typed rule collection at load/edit
+boundaries and typed trigger matching, followed by E-42 action expansion.
+
+RED: missing typed API. GREEN: 20 migration assertions including versions
+1–13 and malformed wrappers. OBS32 plugin build; strict Xvfb CTest 6/6,
+159 Qt/libobs passes, no failures/skips. Isolated real OBS branch/compound
+probe initial+restart 21/21 assertions; tail/recovery probe initial+restart
+30/30 assertions. These cover branch selection, missing variables, queue
+admission, sequence completion, cancellation, failure recovery and saved
+rule restart. Other native trigger families and platforms not rerun yet.
+No install or push.

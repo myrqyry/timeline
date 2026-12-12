@@ -1,4 +1,5 @@
 #include "chat-triggers.h"
+#include "automation-rule.h"
 #include "headless-timeline.h"
 #include <QFileDialog>
 #include <QFileInfo>
@@ -264,13 +265,6 @@ constexpr LifecycleEvent lifecycleEvents[] = {
 	{OBS_FRONTEND_EVENT_REPLAY_BUFFER_STARTED, "replay-buffer-started", "Replay buffer started"},
 	{OBS_FRONTEND_EVENT_REPLAY_BUFFER_STOPPED, "replay-buffer-stopped", "Replay buffer stopped"},
 };
-bool validLifecycle(const QString &id)
-{
-	for (const auto &entry : lifecycleEvents)
-		if (id == entry.id)
-			return true;
-	return false;
-}
 bool validMediaUuid(const QString &id)
 {
 	const QUuid uuid(id);
@@ -299,25 +293,6 @@ bool mediaAvailable(const QJsonObject &rule)
 	OBSSourceAutoRelease source(obs_get_source_by_uuid(qPrintable(uuid)));
 	return controllableMedia(source);
 }
-bool validAlternateAction(const QJsonObject &action)
-{
-	const auto kind = action["kind"].toString();
-	if (kind == "visibility") {
-		const auto target = action["target"].toString();
-		return action.size() == 3 && SceneItemTarget::isExplicit(target) && target.size() <= 256 &&
-		       !target.contains(QChar::Null) && action["visible"].isBool();
-	}
-	if (kind == "counter")
-		return action.size() == 4 && AutomationVariables::validName(action["name"].toString()) &&
-		       (action["operation"] == "set" || action["operation"] == "add") &&
-		       AutomationVariables::validNumber(action["amount"]);
-	if (kind == "timeline") {
-		const auto path = action["path"].toString();
-		return action.size() == 3 && path.size() <= 1024 && !path.contains(QChar::Null) &&
-		       QFileInfo(path).isAbsolute() && (action["busy"] == "fifo" || action["busy"] == "drop");
-	}
-	return false;
-}
 bool actionAvailable(const QJsonObject &action)
 {
 	if (action["kind"] == "counter" || action["kind"] == "viewer-counter")
@@ -328,23 +303,11 @@ bool actionAvailable(const QJsonObject &action)
 	}
 	return SceneItemTarget::exists(action["target"].toString());
 }
-bool validFollowups(const QJsonValue &value)
-{
-	if (!value.isArray())
-		return false;
-	const auto actions = value.toArray();
-	if (actions.isEmpty() || actions.size() > maxFollowups)
-		return false;
-	for (const QJsonValue step : actions)
-		if (!step.isObject() || step.toObject()["kind"] == "timeline" || !validAlternateAction(step.toObject()))
-			return false;
-	return true;
-}
 bool followupsAvailable(const QJsonObject &rule, const char *key)
 {
 	if (!rule.contains(key))
 		return true;
-	if (!validFollowups(rule[key]))
+	if (!AutomationRule::validFollowups(rule[key]))
 		return false;
 	for (const QJsonValue step : rule[key].toArray())
 		if (!actionAvailable(step.toObject()))
@@ -447,143 +410,7 @@ ChatTriggers::~ChatTriggers()
 }
 bool ChatTriggers::validRule(const QJsonObject &rule)
 {
-	static const QRegularExpression channel("^[a-z0-9_-]{1,100}$");
-	static const QRegularExpression user("^[A-Za-z0-9_-]{1,128}$");
-	static const QRegularExpression command("^![A-Za-z0-9_-]{1,63}$");
-	const auto platform = rule["platform"].toString();
-	const auto target = rule["target"].toString();
-	const auto version = rule["version"].toInt(-1);
-	if (version == 13) {
-		const bool reward = rule["trigger"] == "reward";
-		return rule.size() == 10 && rule["enabled"].isBool() &&
-		       (platform == "twitch" || platform == "kick") &&
-		       channel.match(rule["channel"].toString()).hasMatch() &&
-		       (reward ? user.match(rule["rewardId"].toString()).hasMatch()
-			       : rule["trigger"] == "viewer-chat" && command.match(rule["command"].toString()).hasMatch()) &&
-		       rule["kind"] == "viewer-counter" && AutomationVariables::validName(rule["name"].toString()) &&
-		       (rule["operation"] == "set" || rule["operation"] == "add") &&
-		       AutomationVariables::validNumber(rule["amount"]);
-	}
-	if (version == 12) {
-		const int prior = rule["outcomeVersion"].toInt(-1);
-		if (prior < 2 || prior > 11 || (!rule.contains("onFailure") && !rule.contains("otherwiseFailure")))
-			return false;
-		if (rule.contains("onFailure") && (rule["kind"] != "timeline" || !validFollowups(rule["onFailure"])))
-			return false;
-		if (rule.contains("otherwiseFailure") &&
-		    (!rule["otherwise"].isObject() || rule["otherwise"].toObject()["kind"] != "timeline" ||
-		     !validFollowups(rule["otherwiseFailure"])))
-			return false;
-		auto base = rule;
-		base["version"] = prior;
-		base.remove("outcomeVersion");
-		base.remove("onFailure");
-		base.remove("otherwiseFailure");
-		return validRule(base);
-	}
-	if (rule.contains("outcomeVersion") || rule.contains("onFailure") || rule.contains("otherwiseFailure"))
-		return false;
-	if (version == 10 || version == 11) {
-		const int previous = rule["previousVersion"].toInt(-1);
-		if (previous < 1 || previous > 9 || (!rule.contains("then") && !rule.contains("otherwiseThen")))
-			return false;
-		const bool primarySequence = rule.contains("then") && rule["kind"] == "timeline";
-		const bool alternateSequence = rule.contains("otherwiseThen") &&
-					       rule["otherwise"].toObject()["kind"] == "timeline";
-		if ((version == 11) != (primarySequence || alternateSequence))
-			return false;
-		if (rule.contains("then") && ((rule.contains("kind") && rule["kind"] != "visibility" &&
-					       rule["kind"] != "counter" && rule["kind"] != "timeline") ||
-					      !validFollowups(rule["then"])))
-			return false;
-		if (rule.contains("otherwiseThen") &&
-		    (!rule["otherwise"].isObject() || !validFollowups(rule["otherwiseThen"])))
-			return false;
-		auto base = rule;
-		base["version"] = previous;
-		base.remove("previousVersion");
-		base.remove("then");
-		base.remove("otherwiseThen");
-		return validRule(base);
-	}
-	if (rule.contains("previousVersion") || rule.contains("then") || rule.contains("otherwiseThen"))
-		return false;
-	if (version == 9) {
-		const int baseVersion = rule["baseVersion"].toInt(-1);
-		const auto condition = rule["condition"].toObject();
-		if (baseVersion < 3 || baseVersion > 7 || !condition.contains("terms") ||
-		    !AutomationVariables::validCondition(condition) ||
-		    (rule.contains("otherwise") &&
-		     (!rule["otherwise"].isObject() || !validAlternateAction(rule["otherwise"].toObject()))))
-			return false;
-		auto base = rule;
-		base["version"] = baseVersion;
-		base["condition"] = condition["terms"].toArray().first().toObject();
-		base.remove("baseVersion");
-		base.remove("otherwise");
-		return validRule(base);
-	}
-	if (version == 8) {
-		const int baseVersion = rule["baseVersion"].toInt(-1);
-		if (baseVersion < 3 || baseVersion > 7 || !rule["condition"].isObject() ||
-		    !rule["otherwise"].isObject() || !validAlternateAction(rule["otherwise"].toObject()))
-			return false;
-		auto base = rule;
-		base["version"] = baseVersion;
-		base.remove("baseVersion");
-		base.remove("otherwise");
-		return validRule(base);
-	}
-	if (rule.contains("otherwise") || rule.contains("baseVersion"))
-		return false;
-	const bool local = rule["trigger"] == "hotkey";
-	if (!rule["enabled"].isBool())
-		return false;
-	if (local) {
-		if (version != 4 || !rule["slot"].isDouble() || rule["slot"].toInt(-1) < 1 ||
-		    rule["slot"].toInt(-1) > 8)
-			return false;
-	} else if (rule["trigger"] == "timer") {
-		const int seconds = rule["seconds"].toInt(-1);
-		if (version != 5 || !AutomationVariables::validName(rule["timerName"].toString()) ||
-		    !rule["seconds"].isDouble() || seconds < 2 || seconds > 86400)
-			return false;
-	} else if (rule["trigger"] == "reward") {
-		if (version != 6 || (platform != "twitch" && platform != "kick") ||
-		    !channel.match(rule["channel"].toString()).hasMatch() ||
-		    !user.match(rule["rewardId"].toString()).hasMatch())
-			return false;
-	} else if (rule["trigger"] == "lifecycle") {
-		if (version != 7 || !validLifecycle(rule["event"].toString()))
-			return false;
-	} else if (rule["trigger"] == "media") {
-		if (version != 7 || !validMediaUuid(rule["mediaSource"].toString()) ||
-		    !mediaSignalName(rule["event"].toString()))
-			return false;
-	} else if (rule.contains("trigger") || version >= 4 || (platform != "twitch" && platform != "kick") ||
-		   !channel.match(rule["channel"].toString()).hasMatch() ||
-		   !user.match(rule["user"].toString()).hasMatch() ||
-		   !command.match(rule["command"].toString()).hasMatch()) {
-		return false;
-	}
-	if (rule.contains("condition") &&
-	    ((version != 3 && version != 4 && version != 5 && version != 6 && version != 7) ||
-	     !rule["condition"].isObject() || !AutomationVariables::validComparison(rule["condition"].toObject())))
-		return false;
-	if ((version == 3 || version == 4 || version == 5 || version == 6 || version == 7) && rule["kind"] == "counter")
-		return AutomationVariables::validName(rule["name"].toString()) &&
-		       (rule["operation"] == "set" || rule["operation"] == "add") &&
-		       AutomationVariables::validNumber(rule["amount"]);
-	if ((version == 2 || version == 3 || version == 4 || version == 5 || version == 6 || version == 7) &&
-	    rule["kind"] == "timeline") {
-		const auto path = rule["path"].toString();
-		return path.size() <= 1024 && !path.contains(QChar::Null) && QFileInfo(path).isAbsolute() &&
-		       (!rule.contains("busy") || rule["busy"] == "drop" || rule["busy"] == "fifo");
-	}
-	return (version == 1 || ((version == 3 || version == 4 || version == 5 || version == 6 || version == 7) &&
-				 rule["kind"] == "visibility")) &&
-	       SceneItemTarget::isExplicit(target) && target.size() <= 256 && !target.contains(QChar::Null) &&
-	       rule["visible"].isBool();
+	return AutomationRule::migrateLegacyRule(rule).has_value();
 }
 void ChatTriggers::suspendInputs()
 {
@@ -1837,14 +1664,14 @@ void ChatTriggers::enqueueViewer(const QJsonObject &rule, const QJsonObject &act
 	}, Qt::QueuedConnection);
 }
 
-bool ChatTriggers::preflightChain(const QJsonArray &chain) const
+bool ChatTriggers::preflightChain(const QList<AutomationRule::Action> &chain) const
 {
 	auto simulated = variables_;
-	for (const QJsonValue entry : chain) {
-		const auto step = entry.toObject();
-		if (step["kind"] == "counter"
-			    ? !simulated.update(step["name"].toString(), step["operation"].toString(), step["amount"])
-			    : !actionAvailable(step)) {
+	for (const auto &step : chain) {
+		if (step.kind == AutomationRule::ActionKind::Counter
+			    ? !simulated.update(step.name, step.operation, step.amount)
+			    : (step.kind != AutomationRule::ActionKind::Visibility ||
+			       !SceneItemTarget::exists(step.target))) {
 			blog(LOG_WARNING, "[Timeline] Automation action chain refused in preflight");
 			return false;
 		}
@@ -1852,7 +1679,7 @@ bool ChatTriggers::preflightChain(const QJsonArray &chain) const
 	return true;
 }
 
-void ChatTriggers::applyChain(const QJsonArray &chain, const QString &scope, quint64 generation)
+void ChatTriggers::applyChain(const QList<AutomationRule::Action> &chain, const QString &scope, quint64 generation)
 {
 	auto sameScope = [&] {
 		return generation == generation_ && ready_ && !dialog_ && !obs_frontend_preview_program_mode_active() &&
@@ -1864,19 +1691,18 @@ void ChatTriggers::applyChain(const QJsonArray &chain, const QString &scope, qui
 	}
 	bool changed = false;
 	int completed = 0;
-	for (const QJsonValue entry : chain) {
+	for (const auto &step : chain) {
 		if (!sameScope())
 			break;
-		const auto step = entry.toObject();
 		bool ok = false;
-		if (step["kind"] == "counter") {
-			ok = variables_.update(step["name"].toString(), step["operation"].toString(), step["amount"]);
+		if (step.kind == AutomationRule::ActionKind::Counter) {
+			ok = variables_.update(step.name, step.operation, step.amount);
 			changed |= ok;
-		} else {
+		} else if (step.kind == AutomationRule::ActionKind::Visibility) {
 			ok = run_(QJsonObject{{"action", "scene-item.visibility.set"},
 					      {"collection", scope},
-					      {"target", step["target"]},
-					      {"value", step["visible"]}});
+					      {"target", step.target},
+					      {"value", step.visible}});
 		}
 		if (!ok)
 			break;
@@ -1901,12 +1727,15 @@ void ChatTriggers::dispatch(int index, const QJsonObject &rule)
 	if (current.isEmpty())
 		return;
 	const auto generation = generation_;
+	const auto decoded = AutomationRule::migrateLegacyRule(rule);
+	if (!decoded || !decoded->enabled || decoded->primary.kind == AutomationRule::ActionKind::ViewerCounter)
+		return;
 
 	pending_.insert(index);
 	trace("Rule queued");
 	QMetaObject::invokeMethod(
 		this,
-		[this, generation, current, index, rule] {
+		[this, generation, current, index, rule, typed = *decoded] {
 			if (generation != generation_)
 				return;
 			pending_.remove(index);
@@ -1914,16 +1743,16 @@ void ChatTriggers::dispatch(int index, const QJsonObject &rule)
 				trace("Rule cancelled");
 				return;
 			}
-			if (current != collection() ||
-			    (rule["trigger"] == "media" && !mediaStateMatches(index, rule))) {
+			if (current != collection() || (typed.trigger.kind == AutomationRule::TriggerKind::Media &&
+							!mediaStateMatches(index, rule))) {
 				trace("Rule cancelled");
 				return;
 			}
 			lastDispatch_.insert(index, clock_.elapsed());
-			auto action = rule;
+			auto action = typed.primary;
 			bool expected = true;
-			if (rule.contains("otherwise")) {
-				const auto decision = variables_.evaluate(rule["condition"].toObject());
+			if (typed.alternate) {
+				const auto decision = variables_.evaluate(typed.condition->toJson());
 				if (!decision) {
 					trace("Condition unavailable or changed");
 					blog(LOG_INFO, "[Timeline] Branch refused: condition unavailable");
@@ -1931,42 +1760,43 @@ void ChatTriggers::dispatch(int index, const QJsonObject &rule)
 				}
 				expected = *decision;
 				if (!expected)
-					action = rule["otherwise"].toObject();
+					action = *typed.alternate;
 			}
-			const auto condition = [this, rule, expected] {
-				if (!rule.contains("condition"))
+			const auto condition = [this, typed, expected] {
+				if (!typed.condition)
 					return true;
-				const auto decision = variables_.evaluate(rule["condition"].toObject());
+				const auto decision = variables_.evaluate(typed.condition->toJson());
 				return decision && *decision == expected;
 			};
-			const auto followups = rule[expected ? "then" : "otherwiseThen"].toArray();
-			if (!followups.isEmpty() && action["kind"] != "timeline") {
+			const auto followups = expected ? typed.onTrueThen : typed.onFalseThen;
+			if (!followups.isEmpty() && action.kind != AutomationRule::ActionKind::Timeline) {
 				if (!condition()) {
 					trace("Condition unavailable or changed");
 					return;
 				}
-				QJsonArray chain{action};
-				for (const QJsonValue step : followups)
+				QList<AutomationRule::Action> chain{action};
+				for (const auto &step : followups)
 					chain.append(step);
 				applyChain(chain, current, generation);
 				return;
 			}
-			if (action["kind"] == "counter") {
+			if (action.kind == AutomationRule::ActionKind::Counter) {
 				const bool conditionOk = condition();
 				const bool ok = conditionOk &&
-						variables_.update(action["name"].toString(),
-								  action["operation"].toString(), action["amount"]);
+						variables_.update(action.name, action.operation, action.amount);
 				if (ok)
 					obs_frontend_save();
-				trace(!conditionOk ? "Condition unavailable or changed" : ok ? "Action applied" : "Action refused");
+				trace(!conditionOk ? "Condition unavailable or changed"
+				      : ok         ? "Action applied"
+						   : "Action refused");
 				blog(ok ? LOG_INFO : LOG_WARNING, "[Timeline] Automation variable %s",
 				     ok ? "updated" : "refused");
 				return;
 			}
-			if (action["kind"] == "timeline") {
-				const auto failure = rule[expected ? "onFailure" : "otherwiseFailure"].toArray();
+			if (action.kind == AutomationRule::ActionKind::Timeline) {
+				const auto failure = expected ? typed.onTrueFailure : typed.onFalseFailure;
 				const auto admitted = sequences_.submit(
-					action["path"].toString(), current, action["busy"] == "fifo",
+					action.path, current, action.fifo,
 					[this, condition, followups] {
 						return condition() &&
 						       (followups.isEmpty() || preflightChain(followups));
@@ -1978,20 +1808,24 @@ void ChatTriggers::dispatch(int index, const QJsonObject &rule)
 							applyChain(next, current, generation);
 					});
 				using Admission = AutomationSequenceQueue::Admission;
-				trace(admitted == Admission::Queued ? "Sequence queued" : admitted == Admission::Started ? "Sequence admitted" : "Sequence refused");
+				trace(admitted == Admission::Queued    ? "Sequence queued"
+				      : admitted == Admission::Started ? "Sequence admitted"
+								       : "Sequence refused");
 				blog(admitted == Admission::Refused ? LOG_WARNING : LOG_INFO,
 				     "[Timeline] Automation sequence %s",
 				     admitted == Admission::Queued    ? "queued"
 				     : admitted == Admission::Started ? "admitted"
 								      : "refused");
-			} else {
+			} else if (action.kind == AutomationRule::ActionKind::Visibility) {
 				const QJsonObject request{{"action", "scene-item.visibility.set"},
 							  {"collection", current},
-							  {"target", action["target"]},
-							  {"value", action["visible"]}};
+							  {"target", action.target},
+							  {"value", action.visible}};
 				const bool conditionOk = condition();
 				const bool ok = conditionOk && run_(request);
-				trace(!conditionOk ? "Condition unavailable or changed" : ok ? "Action applied" : "Action refused");
+				trace(!conditionOk ? "Condition unavailable or changed"
+				      : ok         ? "Action applied"
+						   : "Action refused");
 				blog(ok ? LOG_INFO : LOG_WARNING, "[Timeline] Automation trigger %s",
 				     ok ? "applied" : "refused");
 			}
