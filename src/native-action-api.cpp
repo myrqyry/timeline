@@ -4,6 +4,8 @@
 #include "scene-item-target.h"
 #include "scene-target.h"
 #include "media-action-target.h"
+#include "morph-action-spec.h"
+#include "production-morph.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <cmath>
@@ -156,7 +158,7 @@ QJsonObject parameterAction(const QJsonObject &request, const QString &target, b
 	return boolean ? value(*observed != 0.0) : value(*observed);
 }
 } // namespace
-QJsonObject dispatch(const QJsonObject &request, const QString &collection)
+QJsonObject dispatch(const QJsonObject &request, const QString &collection, ProductionMorph *morph)
 {
 	const auto action = request["action"].toString();
 	if (action == "describe")
@@ -166,12 +168,19 @@ QJsonObject dispatch(const QJsonObject &request, const QString &collection)
 			 QJsonArray{"scene-item.visibility.get", "scene-item.visibility.set", "transform.get",
 				    "transform.set", "filter.enabled.get", "filter.enabled.set", "property.describe",
 				    "property.get", "property.set", "property.list", "mixer.get", "mixer.set",
-				    "scene.switch", "media.control"}}};
+				    "scene.switch", "media.control", "morph.recall"}}};
 	if (collection.isEmpty() || !request["collection"].isString() || request["collection"].toString() != collection)
 		return error("collection-mismatch");
 	const auto target = request["target"].toString();
 	if (target.isEmpty() || target.size() > 256 || target.contains(QChar::Null))
 		return error("invalid-target");
+	if (action == "morph.recall") {
+		if (!MorphActionSpec::valid(request))
+			return error("invalid-morph-command");
+		if (!morph || !morph->recall(request))
+			return error("morph-unavailable-or-busy");
+		return value("submitted");
+	}
 	if (action == "media.control") {
 		if (!MediaActionSpec::valid(request))
 			return error("invalid-media-command");

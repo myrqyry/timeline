@@ -1,5 +1,6 @@
 #include "automation-rule.h"
 #include "media-action-spec.h"
+#include "morph-action-spec.h"
 #include "automation-variables.h"
 #include <QFileInfo>
 #include <QUuid>
@@ -82,6 +83,8 @@ bool validAlternateAction(const QJsonObject &action)
 		return action.size() == 3 && target.startsWith(QStringLiteral("scene-item:")) && target.size() <= 256 &&
 		       !target.contains(QChar::Null) && action["visible"].isBool();
 	}
+	if (kind == "morph")
+		return action.size() == 5 && MorphActionSpec::valid(action);
 	if (kind == "media")
 		return action.size() == (action["operation"] == "seek" ? 4 : 3) && MediaActionSpec::valid(action);
 	if (kind == "scene")
@@ -168,7 +171,7 @@ bool validRule(const QJsonObject &rule)
 		if (rule.contains("then") &&
 		    ((rule.contains("kind") && rule["kind"] != "visibility" && rule["kind"] != "counter" &&
 		      rule["kind"] != "timeline" && rule["kind"] != "filter" && rule["kind"] != "parameter" &&
-		      rule["kind"] != "scene" && rule["kind"] != "media") ||
+		      rule["kind"] != "scene" && rule["kind"] != "media" && rule["kind"] != "morph") ||
 		     !validFollowups(rule["then"])))
 			return false;
 		if (rule.contains("otherwiseThen") &&
@@ -260,6 +263,8 @@ bool validRule(const QJsonObject &rule)
 	if ((version == 3 || version == 4 || version == 5 || version == 6 || version == 7) &&
 	    rule["kind"] == "parameter")
 		return validParameter(rule["parameter"].toObject());
+	if ((version >= 3 && version <= 7) && rule["kind"] == "morph")
+		return MorphActionSpec::valid(rule);
 	if ((version >= 3 && version <= 7) && rule["kind"] == "media")
 		return MediaActionSpec::valid(rule);
 	if ((version >= 3 && version <= 7) && rule["kind"] == "scene")
@@ -280,6 +285,7 @@ Action decodeAction(const QJsonObject &value)
 		 : kind == "parameter"      ? ActionKind::Parameter
 		 : kind == "scene"          ? ActionKind::Scene
 		 : kind == "media"          ? ActionKind::Media
+		 : kind == "morph"          ? ActionKind::Morph
 		 : kind == "viewer-counter" ? ActionKind::ViewerCounter
 					    : ActionKind::Visibility;
 	a.parameter = value["parameter"].toObject();
@@ -289,6 +295,9 @@ Action decodeAction(const QJsonObject &value)
 	a.operation = value["operation"].toString();
 	a.amount = value["amount"].toInt();
 	a.positionMs = value["positionMs"].toInt();
+	a.look = value["look"].toString();
+	a.easing = value["easing"].toString();
+	a.durationMs = value["durationMs"].toInt();
 	a.path = value["path"].toString();
 	a.fifo = value["busy"] == "fifo";
 	return a;

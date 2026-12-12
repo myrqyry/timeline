@@ -7,7 +7,7 @@
 
 namespace AutomationRule {
 enum class TriggerKind { Chat, Hotkey, Timer, Reward, Lifecycle, Media, ViewerChat };
-enum class ActionKind { Visibility, Counter, Timeline, ViewerCounter, Filter, Parameter, Scene, Media };
+enum class ActionKind { Visibility, Counter, Timeline, ViewerCounter, Filter, Parameter, Scene, Media, Morph };
 enum class ConditionMode { All, Any };
 struct Trigger {
 	TriggerKind kind = TriggerKind::Chat;
@@ -16,9 +16,9 @@ struct Trigger {
 };
 struct Action {
 	ActionKind kind = ActionKind::Visibility;
-	QString target, name, operation, path;
+	QString target, name, operation, path, look, easing;
 	bool visible = false, fifo = false;
-	int amount = 0, positionMs = 0;
+	int amount = 0, positionMs = 0, durationMs = 0;
 	QJsonObject parameter;
 };
 struct Comparison {

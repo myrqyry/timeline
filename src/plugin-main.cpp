@@ -64,7 +64,7 @@ MODULE_EXPORT bool timeline_native_action_v1(const char *request, size_t request
 		char *raw = obs_frontend_get_current_scene_collection();
 		const QString collection = raw ? QString::fromUtf8(raw) : QString();
 		bfree(raw);
-		result = NativeActionApi::dispatch(doc.object(), collection);
+		result = NativeActionApi::dispatch(doc.object(), collection, productionMorph.get());
 	}
 	const auto bytes = QJsonDocument(result).toJson(QJsonDocument::Compact);
 	if (size_t(bytes.size()) >= responseCapacity)
@@ -186,12 +186,15 @@ bool obs_module_load(void)
 							      {"stop", "Stop and rewind"}};
 		},
 		[](const QString &action) { return g_timelineDock && g_timelineDock->runRhythmTrigger(action); });
-	chatTriggers = std::make_unique<ChatTriggers>([](const QJsonObject &request) {
-		const auto bytes = QJsonDocument(request).toJson(QJsonDocument::Compact);
-		char result[4096]{};
-		return timeline_native_action_v1(bytes.constData(), size_t(bytes.size()), result, sizeof result) &&
-		       QJsonDocument::fromJson(result).object()["ok"].toBool();
-	});
+	chatTriggers = std::make_unique<ChatTriggers>(
+		[](const QJsonObject &request) {
+			const auto bytes = QJsonDocument(request).toJson(QJsonDocument::Compact);
+			char result[4096]{};
+			return timeline_native_action_v1(bytes.constData(), size_t(bytes.size()), result,
+							 sizeof result) &&
+			       QJsonDocument::fromJson(result).object()["ok"].toBool();
+		},
+		[] { return productionMorph.get(); });
 	// Heartbeat includes stopped/paused states; consumers expire a stalled UI.
 	g_transportTimer = new QTimer(g_timelineDock);
 	g_transportTimer->setTimerType(Qt::PreciseTimer);

@@ -33,7 +33,7 @@ using NativeActionV1 = bool (*)(const char *request, size_t requestSize,
   when authoring, revalidate at invocation, and invalidate queued work across
   collection switches. This API is not a permission check for external input;
   consumers must independently authorize any event-triggered action.
-- Except for media.control, success for setters means the requested/quantized value was read back
+- Except for media.control and morph.recall, success for setters means the requested/quantized value was read back
   synchronously. It does not prove later rendering, persistence, or that a
   third-party plugin won't subsequently change it. Failure after a setter
   attempt does not guarantee that no mutation occurred. Do not automatically
@@ -59,6 +59,7 @@ Request: `{"action":"describe"}`. Response: `{"ok":true,"version":1,"actions":[.
 | mixer.set | same | key: mute or volume; value |
 | scene.switch | scene:v1:scene-uuid | none |
 | media.control | media:v1:source-uuid | operation: restart, pause, resume, stop, seek; positionMs (seek only) |
+| morph.recall | morph:v1:linked-control-id | look: a or b; durationMs: 250–30000 integer; easing: linear, ease-in, ease-out, ease-in-out |
 
 
 Exact scene-item identities distinguish duplicate placements of the same
@@ -78,6 +79,12 @@ duration (maximum 86400000). Other operations reject a positionMs field.
 Success returns `{"ok":true,"value":"submitted"}`: OBS media callbacks
 return void and may enqueue decoder work. There is no synchronous playback
 or seek completion guarantee.
+
+Morph recalls use the existing collection-bound saved A/B look and
+Production Morph engine. They refuse unavailable, incompatible or busy
+controls, Studio Mode and conflicting ownership. Success returns
+`{"ok":true,"value":"submitted"}`, not a completion guarantee. Use the
+existing morph progress interface to observe progress and terminal state.
 
 Transform keys and their ranges are owned by MacroParameter:
 position-x / position-y (±16384 px, 0.5 px step), rotation (±3600°, 0.1°

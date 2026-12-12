@@ -1,5 +1,7 @@
 #include "production-morph.h"
 #include "production-snapshot.h"
+#include "morph-action-spec.h"
+#include <QScopedValueRollback>
 #include <QHBoxLayout>
 #include "shared-synapse/morph_progress_v1.hpp"
 #include <QDateTime>
@@ -329,59 +331,68 @@ void ProductionMorph::open()
 	      easing->currentData().toString(), browser->currentData().toString(), opacity->value());
 }
 
-void ProductionMorph::requestLook(const QString &target, const QString &slot, int duration, const QString &easing)
+QList<Choice> ProductionMorph::recallChoices() const
 {
-	if (!dock_)
-		return;
-	if (!ready_ || dialog_ || blocked_() || obs_frontend_preview_program_mode_active()) {
-		emit dock_->morphStatusChanged(target, "Morph unavailable while another operation owns the controls");
-		return;
-	}
-	if (slot != "a" && slot != "b")
-		return;
-	const auto available = choices(dock_);
-	const auto chosen = std::find_if(available.begin(), available.end(),
-					 [&](const auto &entry) { return entry.id == target; });
-	if (chosen == available.end()) {
-		emit dock_->morphStatusChanged(target, "Linked control unavailable");
-		return;
-	}
-	// Do not interrupt a running transition with another widget click.
-	if (!lanes_.isEmpty()) {
-		emit dock_->morphStatusChanged(target, "Morph already running; stop from Tools to cancel");
-		return;
-	}
-	start(*chosen, collection(), slot, 50, duration, easing, {}, 100);
+	return choices(dock_);
 }
 
-void ProductionMorph::start(const Choice &chosen, const QString &scope, const QString &mode, int position,
-			    int duration, const QString &easing, const QString &browser, int opacity)
+bool ProductionMorph::recall(const QJsonObject &request, bool checkOnly)
 {
-	if (!ready_ || !dock_ || blocked_() || obs_frontend_preview_program_mode_active() ||
+	if (!MorphActionSpec::valid(request) || !dock_ || !ready_ || dialog_ || starting_ || blocked_() ||
+	    !lanes_.isEmpty() || obs_frontend_preview_program_mode_active() ||
+	    request["collection"].toString() != collection())
+		return false;
+	const auto id = request["target"].toString().mid(9);
+	const auto record = dock_->linkedControlRecord(id);
+	if (record.isEmpty())
+		return false;
+	return start({{}, id, record}, request["collection"].toString(), request["look"].toString(), 50,
+		     request["durationMs"].toInt(), request["easing"].toString(), {}, 100, checkOnly);
+}
+
+void ProductionMorph::requestLook(const QString &target, const QString &slot, int duration, const QString &easing)
+{
+	if (!recall({{"target", "morph:v1:" + target},
+		     {"collection", collection()},
+		     {"look", slot},
+		     {"durationMs", duration},
+		     {"easing", easing}}) &&
+	    dock_)
+		emit dock_->morphStatusChanged(target, "Morph unavailable or busy");
+}
+
+bool ProductionMorph::start(const Choice &chosen, const QString &scope, const QString &mode, int position, int duration,
+			    const QString &easing, const QString &browser, int opacity, bool checkOnly)
+{
+	if (starting_ || !ready_ || !dock_ || blocked_() || obs_frontend_preview_program_mode_active() ||
 	    scope.isEmpty() || scope != collection() || !lanes_.isEmpty() || duration < 250 || duration > 30000 ||
 	    (easing != "linear" && easing != "ease-in" && easing != "ease-out" && easing != "ease-in-out"))
-		return;
-	target_ = chosen.id;
+		return false;
+	QScopedValueRollback<bool> starting(starting_, true);
+	const auto revision = generation_;
+	auto refuse = [&](const QString &reason) {
+		if (!checkOnly && generation_ == revision) {
+			target_ = chosen.id;
+			stop(reason);
+		}
+		return false;
+	};
 	if (dock_->linkedControlRecord(chosen.id) != chosen.record) {
-		stop("Linked control changed");
-		return;
+		return refuse("Linked control changed");
 	}
 	const auto macro = decode(chosen.record);
 	if (!macro) {
-		stop("Invalid control");
-		return;
+		return refuse("Invalid control");
 	}
 	const auto spec = MacroParameter::describe(macro->binding);
 	if (!spec || spec->steps() <= 0) {
-		stop("Primary unavailable");
-		return;
+		return refuse("Primary unavailable");
 	}
 	auto values = MacroParameter::linkedValues(
 		macro->binding, spec->valueAt(int(std::round(spec->steps() * position / 100.0))),
 		macro->links);
 	if (!values) {
-		stop("Linked target unavailable");
-		return;
+		return refuse("Linked target unavailable");
 	}
 	std::optional<ProductionSnapshot::Look> saved;
 	if (mode != "position") {
@@ -391,8 +402,7 @@ void ProductionMorph::start(const Choice &chosen, const QString &scope, const QS
 		bfree(raw);
 		saved = ProductionSnapshot::read(ProductionSnapshot::path(directory, scope, chosen.id, mode));
 		if (!shape || !saved || !ProductionSnapshot::matches(*saved, *shape)) {
-			stop("Saved look unavailable");
-			return;
+			return refuse("Saved look unavailable");
 		}
 		values = shape->values;
 		for (qsizetype i = 0; i < values->size(); ++i)
@@ -404,23 +414,30 @@ void ProductionMorph::start(const Choice &chosen, const QString &scope, const QS
 		const auto actual = MacroParameter::read(entry.binding);
 		if (!live || !actual || !std::isfinite(*actual) || *actual < live->min - 1e-6 ||
 		    *actual > live->max + 1e-6) {
-			stop("Cannot capture current values");
-			return;
+			return refuse("Cannot capture current values");
 		}
 		prepared.append({{{entry.binding, *actual}, entry.value.toDouble(), easing},
 				 *live,
 				 *actual});
 	}
-	browserUuid_ = saved ? saved->browser : browser;
-	browserIdentity_.clear();
-	if (!browserUuid_.isEmpty()) {
-		OBSSourceAutoRelease source(obs_get_source_by_uuid(browserUuid_.toUtf8().constData()));
-		browserIdentity_ = browserIdentity(source);
-		if (browserIdentity_.isEmpty() || (saved && ProductionSnapshot::hash(browserIdentity_.toUtf8()) != saved->browserHash)) {
-			stop("Browser source unavailable");
-			return;
+	const auto browserUuid = saved ? saved->browser : browser;
+	QString identity;
+	if (!browserUuid.isEmpty()) {
+		OBSSourceAutoRelease source(obs_get_source_by_uuid(browserUuid.toUtf8().constData()));
+		identity = browserIdentity(source);
+		if (identity.isEmpty() ||
+		    (saved && ProductionSnapshot::hash(identity.toUtf8()) != saved->browserHash)) {
+			return refuse("Browser source unavailable");
 		}
 	}
+	if (generation_ != revision || !ready_ || !dock_ || blocked_() || scope != collection() ||
+	    obs_frontend_preview_program_mode_active() || dock_->linkedControlRecord(chosen.id) != chosen.record ||
+	    prepared.isEmpty())
+		return false;
+	if (checkOnly)
+		return true;
+	browserUuid_ = browserUuid;
+	browserIdentity_ = identity;
 	browserOpacity_ = saved ? saved->opacity : opacity;
 	lanes_ = std::move(prepared);
 	record_ = chosen.record;
@@ -433,15 +450,21 @@ void ProductionMorph::start(const Choice &chosen, const QString &scope, const QS
 	status_ = "Running";
 	if (menu_)
 		menu_->setText("Timeline Production Morph (stop)");
-	if (dock_)
-		emit dock_->morphStatusChanged(target_, status_);
 	if (++nextSession == 0)
 		++nextSession;
 	session_ = nextSession;
 	lastProgress_ = 0;
 	clock_.start();
+	const auto started = generation_;
 	publish(0, synapse::MorphRunning);
+	if (generation_ != started || lanes_.isEmpty())
+		return false;
+	if (dock_)
+		emit dock_->morphStatusChanged(target_, status_);
+	if (generation_ != started || lanes_.isEmpty())
+		return false;
 	timer_.start();
+	return true;
 }
 void ProductionMorph::tick()
 {
@@ -493,8 +516,11 @@ void ProductionMorph::tick()
 	applying_ = false;
 	if (generation_ != revision)
 		return;
-	for (auto &lane : lanes_) {
+	for (qsizetype i = 0; i < snapshot.size(); ++i) {
+		const auto &lane = snapshot.at(i);
 		const auto actual = MacroParameter::read(lane.ramp.start.binding);
+		if (generation_ != revision)
+			return;
 		const auto expected =
 			lane.spec.valueAt(lane.spec.indexOf(MacroParameter::rampValue(lane.ramp, progress)));
 		if (!actual || !std::isfinite(*actual) ||
@@ -502,7 +528,7 @@ void ProductionMorph::tick()
 			stop("Destination readback refused");
 			return;
 		}
-		lane.last = *actual;
+		lanes_[i].last = *actual;
 	}
 	publish(progress, progress >= 1.0 ? synapse::MorphCompleted : synapse::MorphRunning);
 	if (progress >= 1.0)

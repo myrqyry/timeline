@@ -977,3 +977,23 @@ weakened seek assertion. Failed test scratch evidence retained.
 Direct media-as-follow-up/recovery and companion streaming source not
 separately runtime-qualified. Docs updated. Next E-42 morph recalls,
 then E-41 flat persistence schema and remaining audit work. No install/push.
+
+### E-42 — Production Morph recall actions
+
+Added Recall production look in primary/alternate/follow-up/recovery slots,
+with exact linked-control ID, existing saved A/B slot, duration 250–30000 ms,
+and four existing curves. Native morph.recall uses the same checked engine
+as Macro Strip A/B buttons, returns submitted rather than completion.
+Dry-run preparation revalidates live bindings/schema and saved browser
+identity without starting a morph; runtime checks busy/ownership/scope.
+At most one morph per immediate chain; follow-ups do not wait for completion.
+Added generation checks around startup and final lane readback.
+RED missing Morph kind; GREEN 79 rule assertions (10 added). OBS32 Linux
+build, strict Xvfb CTest 6/6 and 159 Qt/libobs passes; final native isolated
+two-filter A/B capture, intermediate/endpoint, primary/alternate/follow-up,
+busy/missing-target, manual widget and native API tests 20/20 across restart.
+First native fixture rejected invalid mapping percentages; corrected fixture.
+Successful scratch removed; failed evidence retained. Dedicated morph
+recovery and companion/browser regressions not rerun. No install or push.
+E-42 five requested action families implemented. Next E-41 flat persistence
+schema migration, then remaining audit priorities.

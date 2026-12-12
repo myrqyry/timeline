@@ -1,7 +1,7 @@
 # Native automation triggers
 
 Timeline can consume Chatterino12's versioned native chat event signal inside OBS
-without requiring Streamer.bot, a separate bot process, or a network listener. An optional local Streamer.bot input can replace the native signal for one configured room. Supports up to 32 configurable rules per scene collection, using chat commands, native hotkeys, interval timers, channel reward redemptions or OBS lifecycle events. Actions include direct media controls, direct scene switching, explicit show/hide, filter enable/disable, defined parameter values, saved Timeline sequences and integer variable updates. New rules are disabled by default.
+without requiring Streamer.bot, a separate bot process, or a network listener. An optional local Streamer.bot input can replace the native signal for one configured room. Supports up to 32 configurable rules per scene collection, using chat commands, native hotkeys, interval timers, channel reward redemptions or OBS lifecycle events. Actions include production look recalls, direct media controls, direct scene switching, explicit show/hide, filter enable/disable, defined parameter values, saved Timeline sequences and integer variable updates. New rules are disabled by default.
 
 ## Setup
 
@@ -232,6 +232,28 @@ restart/resume loops. Removed sources never fall back to a name match.
 Run `tests/native/run-media-action.sh build_x86_64/timeline.so` for the
 isolated FFmpeg media-source editor, playback, pause/resume, seek, stop,
 conditional alternate, chain and restart checks.
+
+## Recall production looks
+
+Capture look A or B for a linked Macro Strip control using **Tools →
+Timeline Production Morph**. In an automation rule choose **Recall
+production look**, select the linked control and look, duration (250–30000
+ms), and easing. Primary, alternate, follow-up and recovery actions can
+recall these saved looks directly. The saved snapshot is revalidated
+against current bindings, schemas and browser identity before admission.
+No separate single-cue timeline file or additional snapshot is created.
+
+Morph recalls refuse missing/incompatible looks, active morphs, Timeline
+playback/recording, Crowd Conductor ownership and Studio Mode. A chain
+may submit at most one morph; other immediate actions are not delayed
+until the morph completes and conflicting changes can abort the morph.
+The existing progress publisher and manual stop behavior are unchanged.
+A saved look is referenced by slot: recapturing that slot changes its
+destination for future recalls.
+
+Run `tests/native/run-morph-action.sh build_x86_64/timeline.so` for the
+real OBS saved-look editor, conditional recalls, intermediate values,
+exact endpoints, busy refusal, missing-target refusal and restart checks.
 
 ## Reusable saved sequences
 

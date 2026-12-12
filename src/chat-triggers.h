@@ -20,10 +20,11 @@
 #include "automation-rule.h"
 #include "streamerbot-input.h"
 
+class ProductionMorph;
 class ChatTriggers final : public QObject {
 public:
 	using Run = std::function<bool(const QJsonObject &)>;
-	explicit ChatTriggers(Run run);
+	explicit ChatTriggers(Run run, std::function<ProductionMorph *()> morph = {});
 	~ChatTriggers() override;
 
 private:
@@ -74,6 +75,7 @@ private:
 	static void frontend(enum obs_frontend_event event, void *ptr);
 	static void save(obs_data_t *data, bool saving, void *ptr);
 	Run run_;
+	std::function<ProductionMorph *()> morph_;
 	StreamerbotInput streamerbot_;
 	QPointer<QAction> menu_, inspectorMenu_;
 	QPointer<QDialog> inspector_;

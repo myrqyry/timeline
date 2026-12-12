@@ -1,4 +1,5 @@
 #include <obs-module.h>
+#include <util/platform.h>
 #include <obs-frontend-api.h>
 #include <QApplication>
 #include <QAction>
@@ -2824,6 +2825,212 @@ static void mediaActionProbe()
 	main->close();
 }
 
+static void morphActionProbe()
+{
+	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	const bool restart = qEnvironmentVariableIsSet("MORPH_ACTION_RESTART");
+	auto create = [restart](const char *type, const char *name, const char *uuid) {
+		if (restart)
+			return obs_get_source_by_name(name);
+		auto *data = obs_data_create();
+		obs_data_set_string(data, "id", type);
+		obs_data_set_string(data, "name", name);
+		obs_data_set_string(data, "uuid", uuid);
+		auto *source = obs_load_source(data);
+		obs_data_release(data);
+		return source;
+	};
+	auto *source = create("color_source_v3", "Morph automation target", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+	auto *sceneSource = restart ? obs_get_source_by_name("Morph automation scene") : nullptr;
+	auto *scene = restart ? (sceneSource ? obs_scene_from_source(sceneSource) : nullptr)
+			      : obs_scene_create("Morph automation scene");
+	auto filter = [&](const char *name, const char *uuid) {
+		if (!source)
+			return static_cast<obs_source_t *>(nullptr);
+		if (restart)
+			return obs_source_get_filter_by_name(source, name);
+		auto *f = create("color_filter_v2", name, uuid);
+		if (f)
+			obs_source_filter_add(source, f);
+		return f;
+	};
+	auto *first = filter("Morph first", "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+	auto *second = filter("Morph second", "cccccccc-cccc-cccc-cccc-cccccccccccc");
+	auto *menu = main->findChild<QAction *>("timeline-chat-triggers");
+	auto *morphMenu = main->findChild<QAction *>("timeline-production-morph");
+	check("morph_action_fixture", source && scene && first && second && menu && morphMenu);
+	if (!source || !scene || !first || !second || !menu || !morphMenu) {
+		main->close();
+		return;
+	}
+	if (!restart)
+		obs_scene_add(scene, source);
+	obs_frontend_set_current_scene(obs_scene_get_source(scene));
+	auto wait = [](int ms) {
+		QEventLoop loop;
+		QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+		loop.exec();
+	};
+	auto set = [](obs_source_t *f, double v) {
+		auto *data = obs_data_create();
+		obs_data_set_double(data, "contrast", v);
+		obs_source_update(f, data);
+		obs_data_release(data);
+	};
+	auto read = [](obs_source_t *f) {
+		auto *data = obs_source_get_settings(f);
+		const auto v = obs_data_get_double(data, "contrast");
+		obs_data_release(data);
+		return v;
+	};
+	auto endpoint = [&](double a, double b) {
+		return std::abs(read(first) - a) < .011 && std::abs(read(second) - b) < .011;
+	};
+	const QString key = "morph:v1:instrument";
+	if (!restart) {
+		auto capture = [&](const char *slot) {
+			bool ok = false;
+			QObject context;
+			QTimer::singleShot(100, &context, [&] {
+				auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+				auto *button = dialog ? dialog->findChild<QPushButton *>(slot) : nullptr;
+				ok = button && button->isEnabled();
+				if (ok)
+					button->click();
+				if (dialog)
+					dialog->reject();
+			});
+			morphMenu->trigger();
+			return ok;
+		};
+		set(first, .5);
+		set(second, .25);
+		wait(200);
+		const bool a = capture("morph-capture-a");
+		set(first, -.5);
+		set(second, -.25);
+		wait(200);
+		const bool b = capture("morph-capture-b");
+		check("morph_action_looks", a && b);
+		QTimer::singleShot(100, main, [=] {
+			auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+			auto *kind = dialog ? dialog->findChild<QComboBox *>("chat-trigger-kind") : nullptr;
+			auto *target = dialog ? dialog->findChild<QComboBox *>("chat-trigger-target") : nullptr;
+			auto *thenKind = dialog ? dialog->findChild<QComboBox *>("automation-then-1-kind") : nullptr;
+			const bool ok = kind && target && thenKind && kind->findData("morph") >= 0 &&
+					target->findData(key) >= 0 && thenKind->findData("morph") >= 0;
+			check("morph_action_editor", ok);
+			if (!ok) {
+				if (dialog)
+					dialog->reject();
+				return;
+			}
+			auto configure = [&](const char *cmd) {
+				dialog->findChild<QCheckBox *>("chat-trigger-enabled")->setChecked(true);
+				dialog->findChild<QLineEdit *>("chat-trigger-channel")->setText("room");
+				dialog->findChild<QLineEdit *>("chat-trigger-user")->setText("123");
+				dialog->findChild<QLineEdit *>("chat-trigger-command")->setText(cmd);
+			};
+			auto *add = dialog->findChild<QPushButton *>("chat-trigger-add");
+			configure("!a");
+			kind->setCurrentIndex(kind->findData("morph"));
+			target->setCurrentIndex(target->findData(key));
+			dialog->findChild<QSpinBox *>("automation-morph-duration")->setValue(800);
+			add->click();
+			configure("!b");
+			kind->setCurrentIndex(kind->findData("counter"));
+			dialog->findChild<QLineEdit *>("chat-trigger-variable")->setText("points");
+			dialog->findChild<QSpinBox *>("chat-trigger-variable-value")->setValue(1);
+			dialog->findChild<QSpinBox *>("automation-then-count")->setValue(1);
+			thenKind->setCurrentIndex(thenKind->findData("morph"));
+			auto *thenTarget = dialog->findChild<QComboBox *>("automation-then-1-target");
+			thenTarget->setCurrentIndex(thenTarget->findData(key));
+			auto *thenLook = dialog->findChild<QComboBox *>("automation-then-1-morph-look");
+			thenLook->setCurrentIndex(thenLook->findData("b"));
+			dialog->findChild<QSpinBox *>("automation-then-1-morph-duration")->setValue(600);
+			add->click();
+			configure("!branch");
+			kind->setCurrentIndex(kind->findData("morph"));
+			auto *primaryLook = dialog->findChild<QComboBox *>("automation-morph-look");
+			primaryLook->setCurrentIndex(primaryLook->findData("b"));
+			target->setCurrentIndex(target->findData(key));
+			auto *op = dialog->findChild<QComboBox *>("chat-trigger-condition-op");
+			op->setCurrentIndex(op->findData(">="));
+			dialog->findChild<QLineEdit *>("chat-trigger-condition-name")->setText("points");
+			dialog->findChild<QSpinBox *>("chat-trigger-condition-value")->setValue(2);
+			auto *otherwise = dialog->findChild<QComboBox *>("automation-else-kind");
+			otherwise->setCurrentIndex(otherwise->findData("morph"));
+			auto *otherTarget = dialog->findChild<QComboBox *>("automation-else-target");
+			otherTarget->setCurrentIndex(otherTarget->findData(key));
+			dialog->findChild<QSpinBox *>("automation-else-morph-duration")->setValue(600);
+			QTimer::singleShot(1500, dialog, [dialog] { dialog->reject(); });
+			dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+		});
+		menu->trigger();
+	}
+	set(first, -.5);
+	set(second, -.25);
+	wait(200);
+	auto fire = [](const char *id, const char *cmd) {
+		emitChat(id, "room", "123", "live", cmd);
+	};
+	fire("morph-a", "!a");
+	wait(300);
+	check("morph_action_intermediate", read(first) > -.5 && read(first) < .5);
+	auto *module = obs_get_module("timeline");
+	using Call = bool (*)(const char *, size_t, char *, size_t);
+	auto call = module ? reinterpret_cast<Call>(os_dlsym(obs_get_module_lib(module), "timeline_native_action_v1"))
+			   : nullptr;
+	char *raw = obs_frontend_get_current_scene_collection();
+	QJsonObject request{{"action", "morph.recall"},
+			    {"collection", QString::fromUtf8(raw ? raw : "")},
+			    {"target", key},
+			    {"look", "b"},
+			    {"durationMs", 600},
+			    {"easing", "linear"}};
+	bfree(raw);
+	auto invoke = [&](const QJsonObject &r) {
+		const auto bytes = QJsonDocument(r).toJson(QJsonDocument::Compact);
+		char result[4096]{};
+		return call && call(bytes.constData(), bytes.size(), result, sizeof result)
+			       ? QJsonDocument::fromJson(result).object()
+			       : QJsonObject{};
+	};
+	check("morph_action_busy_refused", invoke(request)["error"] == "morph-unavailable-or-busy");
+	wait(750);
+	check("morph_action_primary", endpoint(.5, .25));
+	fire("morph-b", "!b");
+	wait(850);
+	check("morph_action_followup", endpoint(-.5, -.25));
+	fire("morph-branch", "!branch");
+	wait(850);
+	check("morph_action_alternate", endpoint(.5, .25));
+	auto *button = main->findChild<QPushButton *>("macro-morph-b");
+	if (button)
+		button->click();
+	wait(850);
+	check("morph_action_manual_widget", button && endpoint(-.5, -.25));
+	auto direct = request;
+	direct["look"] = "a";
+	const auto admitted = invoke(direct);
+	wait(850);
+	check("morph_action_native_recall",
+	      admitted["ok"].toBool() && admitted["value"] == "submitted" && endpoint(.5, .25));
+	obs_source_filter_remove(source, second);
+	check("morph_action_missing_refused",
+	      invoke(request)["error"] == "morph-unavailable-or-busy" && std::abs(read(first) - .5) < .011);
+	obs_source_filter_add(source, second);
+	obs_frontend_save();
+	obs_source_release(first);
+	obs_source_release(second);
+	obs_source_release(source);
+	if (restart)
+		obs_source_release(sceneSource);
+	else
+		obs_scene_release(scene);
+	main->close();
+}
+
 static void rhythmPersistenceProbe()
 {
 	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
@@ -2858,7 +3065,8 @@ static void frontend(enum obs_frontend_event e, void *)
 		frontendExited = true;
 	if (e == OBS_FRONTEND_EVENT_FINISHED_LOADING)
 		QTimer::singleShot(1800, qApp,
-				   qEnvironmentVariableIsSet("MEDIA_ACTION_PROBE")         ? mediaActionProbe
+				   qEnvironmentVariableIsSet("MORPH_ACTION_PROBE")         ? morphActionProbe
+				   : qEnvironmentVariableIsSet("MEDIA_ACTION_PROBE")       ? mediaActionProbe
 				   : qEnvironmentVariableIsSet("SCENE_ACTION_PROBE")       ? sceneActionProbe
 				   : qEnvironmentVariableIsSet("PARAMETER_ACTION_PROBE")   ? parameterActionProbe
 				   : qEnvironmentVariableIsSet("FILTER_ACTION_PROBE")      ? filterActionProbe

@@ -13,6 +13,8 @@ class ProductionMorph final : public QObject {
 public:
 	ProductionMorph(MacroStripDock *dock, std::function<bool()> blocked);
 	~ProductionMorph() override;
+	QList<LinkedControl::Choice> recallChoices() const;
+	bool recall(const QJsonObject &request, bool checkOnly = false);
 
 private:
 	struct Lane {
@@ -21,8 +23,8 @@ private:
 		double last;
 	};
 	void open();
-	void start(const LinkedControl::Choice &chosen, const QString &scope, const QString &mode, int position,
-		   int duration, const QString &easing, const QString &browser, int opacity);
+	bool start(const LinkedControl::Choice &chosen, const QString &scope, const QString &mode, int position,
+		   int duration, const QString &easing, const QString &browser, int opacity, bool checkOnly = false);
 	void requestLook(const QString &target, const QString &slot, int duration, const QString &easing);
 	void tick();
 	void stop(const QString &reason);
@@ -40,7 +42,7 @@ private:
 	QString scope_, status_ = "Idle", target_;
 	int duration_ = 1500, position_ = 100;
 	QString easing_ = "ease-in-out";
-	bool ready_ = false, exited_ = false, applying_ = false;
+	bool ready_ = false, exited_ = false, applying_ = false, starting_ = false;
 	quint64 generation_ = 0, session_ = 0;
 	double lastProgress_ = 0;
 	QString browserUuid_, browserIdentity_;

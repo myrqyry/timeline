@@ -11,6 +11,8 @@
 #include "scene-item-target.h"
 #include "scene-target.h"
 #include "media-action-target.h"
+#include "morph-action-spec.h"
+#include "production-morph.h"
 #include <QDoubleSpinBox>
 #include <QCheckBox>
 #include <QComboBox>
@@ -99,8 +101,10 @@ void updateActionTarget(QComboBox *target, QComboBox *value, const QString &kind
 	const bool filter = kind == "filter";
 	const bool scene = kind == "scene";
 	const bool media = kind == "media";
-	auto allowed = [filter, scene, media](const QString &id) {
-		return id.isEmpty() || (media    ? MediaActionSpec::validTarget(id)
+	const bool morph = kind == "morph";
+	auto allowed = [filter, scene, media, morph](const QString &id) {
+		return id.isEmpty() || (morph    ? MorphActionSpec::validTarget(id)
+					: media  ? MediaActionSpec::validTarget(id)
 					: scene  ? SceneTarget::valid(id)
 					: filter ? FilterTarget::isExplicit(id)
 						 : SceneItemTarget::isExplicit(id));
@@ -116,7 +120,8 @@ void updateActionTarget(QComboBox *target, QComboBox *value, const QString &kind
 	}
 	if (!allowed(target->currentData().toString()))
 		target->setCurrentIndex(0);
-	target->setItemText(0, media    ? "Select media source"
+	target->setItemText(0, morph    ? "Select linked control"
+			       : media  ? "Select media source"
 			       : scene  ? "Select a scene"
 			       : filter ? "Select a filter"
 					: "Select a scene item");
@@ -272,8 +277,60 @@ QJsonObject mediaAction(const AutomationRule::Action &action)
 	return result;
 }
 
-bool nativeActionAvailable(const AutomationRule::Action &action)
+class MorphActionEditor final : public QWidget {
+public:
+	explicit MorphActionEditor(const QByteArray &name)
+	{
+		auto *layout = new QFormLayout(this);
+		layout->setContentsMargins(0, 0, 0, 0);
+		look = new QComboBox;
+		look->setObjectName(name + "-look");
+		look->addItem("Saved look A", "a");
+		look->addItem("Saved look B", "b");
+		duration = new QSpinBox;
+		duration->setObjectName(name + "-duration");
+		duration->setRange(250, 30000);
+		duration->setSingleStep(250);
+		duration->setSuffix(" ms");
+		easing = new QComboBox;
+		easing->setObjectName(name + "-easing");
+		for (const auto &entry : QList<QPair<QString, QString>>{{"Linear", "linear"},
+									{"Ease in", "ease-in"},
+									{"Ease out", "ease-out"},
+									{"Ease in/out", "ease-in-out"}})
+			easing->addItem(entry.first, entry.second);
+		layout->addRow("Destination", look);
+		layout->addRow("Duration", duration);
+		layout->addRow("Curve", easing);
+		load({});
+	}
+	void capture(QJsonObject &action) const
+	{
+		action["look"] = look->currentData().toString();
+		action["durationMs"] = duration->value();
+		action["easing"] = easing->currentData().toString();
+	}
+	void load(const QJsonObject &action)
+	{
+		look->setCurrentIndex(qMax(0, look->findData(action["look"].toString())));
+		duration->setValue(action["durationMs"].toInt(1500));
+		easing->setCurrentIndex(qMax(0, easing->findData(action["easing"].toString("ease-in-out"))));
+	}
+
+private:
+	QComboBox *look, *easing;
+	QSpinBox *duration;
+};
+QJsonObject morphAction(const AutomationRule::Action &action, const QString &scope)
 {
+	return {{"action", "morph.recall"},        {"collection", scope},
+		{"target", action.target},         {"look", action.look},
+		{"durationMs", action.durationMs}, {"easing", action.easing}};
+}
+bool nativeActionAvailable(const AutomationRule::Action &action, ProductionMorph *morph, const QString &scope)
+{
+	if (action.kind == AutomationRule::ActionKind::Morph)
+		return morph && morph->recall(morphAction(action, scope), true);
 	if (action.kind == AutomationRule::ActionKind::Media)
 		return MediaActionTarget::available(mediaAction(action), true);
 	if (action.kind == AutomationRule::ActionKind::Parameter)
@@ -292,6 +349,8 @@ bool nativeActionAvailable(const AutomationRule::Action &action)
 }
 QJsonObject nativeActionRequest(const AutomationRule::Action &action, const QString &collection)
 {
+	if (action.kind == AutomationRule::ActionKind::Morph)
+		return morphAction(action, collection);
 	if (action.kind == AutomationRule::ActionKind::Media) {
 		auto request = mediaAction(action);
 		request["action"] = "media.control";
@@ -331,6 +390,7 @@ public:
 			r.kind->addItem("Set parameter value", "parameter");
 			r.kind->addItem("Switch scene", "scene");
 			r.kind->addItem("Control media", "media");
+			r.kind->addItem("Recall production look", "morph");
 			row->addRow("Action type", r.kind);
 			r.target = new QComboBox;
 			r.target->setObjectName(key + "target");
@@ -346,6 +406,8 @@ public:
 			row->addRow("Action", r.visible);
 			r.media = new MediaActionEditor(key + "media");
 			row->addRow(r.media);
+			r.morph = new MorphActionEditor(key + "morph");
+			row->addRow(r.morph);
 			r.parameter = new ParameterActionEditor(key + "parameter");
 			row->addRow(r.parameter);
 			r.name = new QLineEdit;
@@ -368,8 +430,10 @@ public:
 				row->setRowVisible(r.target, !counter && !parameter);
 				row->setRowVisible(r.visible, !counter && !parameter &&
 								      r.kind->currentData() != "scene" &&
-								      r.kind->currentData() != "media");
+								      r.kind->currentData() != "media" &&
+								      r.kind->currentData() != "morph");
 				row->setRowVisible(r.media, r.kind->currentData() == "media");
+				row->setRowVisible(r.morph, r.kind->currentData() == "morph");
 				row->setRowVisible(r.parameter, parameter);
 				row->setRowVisible(r.name, counter);
 				row->setRowVisible(r.op, counter);
@@ -396,7 +460,11 @@ public:
 							  {"name", r.name->text().trimmed()},
 							  {"operation", r.op->currentData().toString()},
 							  {"amount", r.value->value()}});
-			else if (r.kind->currentData() == "media") {
+			else if (r.kind->currentData() == "morph") {
+				QJsonObject action{{"kind", "morph"}, {"target", r.target->currentData().toString()}};
+				r.morph->capture(action);
+				result.append(action);
+			} else if (r.kind->currentData() == "media") {
 				QJsonObject action{{"kind", "media"}, {"target", r.target->currentData().toString()}};
 				r.media->capture(action);
 				result.append(action);
@@ -430,6 +498,7 @@ public:
 			r.value->setValue(a["amount"].toInt());
 			r.parameter->load(a["parameter"].toObject());
 			r.media->load(a);
+			r.morph->load(a);
 		}
 	}
 	QSpinBox *count;
@@ -442,6 +511,7 @@ private:
 		QSpinBox *value;
 		ParameterActionEditor *parameter;
 		MediaActionEditor *media;
+		MorphActionEditor *morph;
 	};
 	std::array<Row, maxFollowups> rows{};
 };
@@ -545,13 +615,18 @@ bool mediaAvailable(const QJsonObject &rule)
 	OBSSourceAutoRelease source(obs_get_source_by_uuid(qPrintable(uuid)));
 	return controllableMedia(source);
 }
-bool actionAvailable(const QJsonObject &action)
+bool actionAvailable(const QJsonObject &action, ProductionMorph *morph, const QString &scope)
 {
 	if (action["kind"] == "counter" || action["kind"] == "viewer-counter")
 		return true;
 	if (action["kind"] == "timeline") {
 		QJsonDocument doc;
 		return HeadlessTimeline::readAutomationFile(action["path"].toString(), doc);
+	}
+	if (action["kind"] == "morph") {
+		auto request = action;
+		request["collection"] = scope;
+		return morph && morph->recall(request, true);
 	}
 	if (action["kind"] == "media")
 		return MediaActionTarget::available(action, false);
@@ -567,14 +642,14 @@ bool actionAvailable(const QJsonObject &action)
 	}
 	return SceneItemTarget::exists(action["target"].toString());
 }
-bool followupsAvailable(const QJsonObject &rule, const char *key)
+bool followupsAvailable(const QJsonObject &rule, const char *key, ProductionMorph *morph, const QString &scope)
 {
 	if (!rule.contains(key))
 		return true;
 	if (!AutomationRule::validFollowups(rule[key]))
 		return false;
 	for (const QJsonValue step : rule[key].toArray())
-		if (!actionAvailable(step.toObject()))
+		if (!actionAvailable(step.toObject(), morph, scope))
 			return false;
 	return true;
 }
@@ -590,8 +665,9 @@ bool guiThread()
 	return QCoreApplication::instance() && QThread::currentThread() == QCoreApplication::instance()->thread();
 }
 } // namespace
-ChatTriggers::ChatTriggers(Run run)
+ChatTriggers::ChatTriggers(Run run, std::function<ProductionMorph *()> morph)
 	: run_(std::move(run)),
+	  morph_(std::move(morph)),
 	  streamerbot_([this](const QJsonObject &event) { receiveEvent(event, true); }),
 	  sequences_([this](const QString &scope) {
 		  return ready_ && !dialog_ && !obs_frontend_preview_program_mode_active() && scope == collection();
@@ -1076,6 +1152,7 @@ void ChatTriggers::open()
 	kind->addItem("Set parameter value", "parameter");
 	kind->addItem("Switch scene", "scene");
 	kind->addItem("Control media", "media");
+	kind->addItem("Recall production look", "morph");
 	actionForm->addRow("Action type", kind);
 	auto *path = new QLineEdit;
 	path->setObjectName("chat-trigger-sequence");
@@ -1119,6 +1196,9 @@ void ChatTriggers::open()
 	obs_frontend_source_list_free(&sceneList);
 	for (int i = 1; i < mediaSource->count(); ++i)
 		target->addItem(mediaSource->itemText(i), "media:v1:" + mediaSource->itemData(i).toString());
+	if (auto *morph = morph_ ? morph_() : nullptr)
+		for (const auto &entry : morph->recallChoices())
+			target->addItem(entry.label, "morph:v1:" + entry.id);
 	actionForm->addRow("Target", target);
 	auto *visible = new QComboBox;
 	visible->addItem("Hide", false);
@@ -1127,6 +1207,8 @@ void ChatTriggers::open()
 	actionForm->addRow("Action", visible);
 	auto *mediaActionEditor = new MediaActionEditor("automation-media-action");
 	actionForm->addRow(mediaActionEditor);
+	auto *morphEditor = new MorphActionEditor("automation-morph");
+	actionForm->addRow(morphEditor);
 	auto *parameter = new ParameterActionEditor("automation-parameter");
 	actionForm->addRow(parameter);
 	auto *varName = line("chat-trigger-variable", 64);
@@ -1174,6 +1256,8 @@ void ChatTriggers::open()
 	elseForm->addRow("Action", elseVisible);
 	auto *elseMediaAction = new MediaActionEditor("automation-else-media-action");
 	elseForm->addRow(elseMediaAction);
+	auto *elseMorph = new MorphActionEditor("automation-else-morph");
+	elseForm->addRow(elseMorph);
 	auto *elseParameter = new ParameterActionEditor("automation-else-parameter");
 	elseForm->addRow(elseParameter);
 	auto *elsePath = line("automation-else-path", 1024);
@@ -1211,7 +1295,9 @@ void ChatTriggers::open()
 		const auto selected = elseKind->currentData().toString();
 		const bool boolean = selected == "visibility" || selected == "filter";
 		updateActionTarget(elseTarget, elseVisible, selected);
-		elseForm->setRowVisible(elseTarget, boolean || selected == "scene" || selected == "media");
+		elseForm->setRowVisible(elseTarget,
+					boolean || selected == "scene" || selected == "media" || selected == "morph");
+		elseForm->setRowVisible(elseMorph, selected == "morph");
 		elseForm->setRowVisible(elseMediaAction, selected == "media");
 		elseForm->setRowVisible(elseVisible, boolean);
 		elseForm->setRowVisible(elseParameter, selected == "parameter");
@@ -1370,18 +1456,19 @@ void ChatTriggers::open()
 		const bool isParameter = kind->currentData() == "parameter";
 		target->setEnabled(!timeline && !counter && !isParameter);
 		visible->setEnabled(!timeline && !counter && !isParameter && kind->currentData() != "scene" &&
-				    kind->currentData() != "media");
+				    kind->currentData() != "media" && kind->currentData() != "morph");
 		varName->setEnabled(counter);
 		varOp->setEnabled(counter);
 		amount->setEnabled(counter);
 		actionForm->setRowVisible(fileRow, timeline);
 		actionForm->setRowVisible(queue, timeline);
 		actionForm->setRowVisible(target, !timeline && !counter && !isParameter);
-		actionForm->setRowVisible(visible, !timeline && !counter && !isParameter &&
-							   kind->currentData() != "scene" &&
-							   kind->currentData() != "media");
+		actionForm->setRowVisible(visible,
+					  !timeline && !counter && !isParameter && kind->currentData() != "scene" &&
+						  kind->currentData() != "media" && kind->currentData() != "morph");
 		actionForm->setRowVisible(parameter, isParameter);
 		actionForm->setRowVisible(mediaActionEditor, kind->currentData() == "media");
+		actionForm->setRowVisible(morphEditor, kind->currentData() == "morph");
 		actionForm->setRowVisible(varName, counter);
 		actionForm->setRowVisible(varOp, counter);
 		actionForm->setRowVisible(amount, counter);
@@ -1427,6 +1514,12 @@ void ChatTriggers::open()
 				   {"command", command->text()},
 				   {"target", target->currentData().toString()},
 				   {"visible", visible->currentData().toBool()}};
+		if (kind->currentData() == "morph") {
+			result["version"] = 3;
+			result["kind"] = "morph";
+			result.remove("visible");
+			morphEditor->capture(result);
+		}
 		if (kind->currentData() == "media") {
 			result["version"] = 3;
 			result["kind"] = "media";
@@ -1520,6 +1613,9 @@ void ChatTriggers::open()
 			if (other["kind"] == "visibility" || other["kind"] == "filter") {
 				other["target"] = elseTarget->currentData().toString();
 				other["visible"] = elseVisible->currentData().toBool();
+			} else if (other["kind"] == "morph") {
+				other["target"] = elseTarget->currentData().toString();
+				elseMorph->capture(other);
 			} else if (other["kind"] == "media") {
 				other["target"] = elseTarget->currentData().toString();
 				elseMediaAction->capture(other);
@@ -1612,6 +1708,7 @@ void ChatTriggers::open()
 		amount->setValue(rule["amount"].toInt());
 		parameter->load(rule["parameter"].toObject());
 		mediaActionEditor->load(rule);
+		morphEditor->load(rule);
 		const auto storedCondition = rule["condition"].toObject();
 		const auto terms = storedCondition["terms"].toArray();
 		const auto condition = terms.isEmpty() ? storedCondition : terms.first().toObject();
@@ -1641,6 +1738,7 @@ void ChatTriggers::open()
 		elseAmount->setValue(other["amount"].toInt());
 		elseParameter->load(other["parameter"].toObject());
 		elseMediaAction->load(other);
+		elseMorph->load(other);
 		thenEditor->load(rule["then"].toArray());
 		elseThenEditor->load(rule["otherwiseThen"].toArray());
 		failureEditor->load(rule["onFailure"].toArray());
@@ -1679,6 +1777,8 @@ void ChatTriggers::open()
 				title += " · Variable";
 			else if (rule["kind"] == "viewer-counter")
 				title += " · Viewer counter";
+			else if (rule["kind"] == "morph")
+				title += " · Recall look " + rule["look"].toString().toUpper();
 			else if (rule["kind"] == "media")
 				title += " · Media " + rule["operation"].toString();
 			else if (rule["kind"] == "scene")
@@ -1770,12 +1870,16 @@ void ChatTriggers::open()
 				continue;
 			const auto typed = AutomationRule::migrateLegacyRule(rule);
 			const auto key = typed ? AutomationRule::matchKey(typed->trigger) : QString();
-			const bool available =
-				!rule["enabled"].toBool() ||
-				(mediaAvailable(rule) && actionAvailable(rule) &&
-				 (!rule.contains("otherwise") || actionAvailable(rule["otherwise"].toObject())) &&
-				 followupsAvailable(rule, "then") && followupsAvailable(rule, "otherwiseThen") &&
-				 followupsAvailable(rule, "onFailure") && followupsAvailable(rule, "otherwiseFailure"));
+			auto *morph = morph_ ? morph_() : nullptr;
+			const auto scope = collection();
+			const bool available = !rule["enabled"].toBool() ||
+					       (mediaAvailable(rule) && actionAvailable(rule, morph, scope) &&
+						(!rule.contains("otherwise") ||
+						 actionAvailable(rule["otherwise"].toObject(), morph, scope)) &&
+						followupsAvailable(rule, "then", morph, scope) &&
+						followupsAvailable(rule, "otherwiseThen", morph, scope) &&
+						followupsAvailable(rule, "onFailure", morph, scope) &&
+						followupsAvailable(rule, "otherwiseFailure", morph, scope));
 			if (!typed || keys.contains(key) || !available) {
 				current = i;
 				refresh();
@@ -1964,10 +2068,13 @@ void ChatTriggers::enqueueViewer(const AutomationRule::Rule &rule, const QJsonOb
 bool ChatTriggers::preflightChain(const QList<AutomationRule::Action> &chain) const
 {
 	auto simulated = variables_;
+	bool morphSeen = false;
 	for (const auto &step : chain) {
+		if (step.kind == AutomationRule::ActionKind::Morph && std::exchange(morphSeen, true))
+			return false;
 		if (step.kind == AutomationRule::ActionKind::Counter
 			    ? !simulated.update(step.name, step.operation, step.amount)
-			    : !nativeActionAvailable(step)) {
+			    : !nativeActionAvailable(step, morph_ ? morph_() : nullptr, collection())) {
 			blog(LOG_WARNING, "[Timeline] Automation action chain refused in preflight");
 			return false;
 		}
@@ -1987,7 +2094,7 @@ void ChatTriggers::applyChain(const QList<AutomationRule::Action> &chain, const 
 	}
 	bool changed = false;
 	int completed = 0;
-	bool submittedMedia = false;
+	bool submittedAsync = false;
 	for (const auto &step : chain) {
 		if (!sameScope())
 			break;
@@ -1999,20 +2106,22 @@ void ChatTriggers::applyChain(const QList<AutomationRule::Action> &chain, const 
 			   step.kind == AutomationRule::ActionKind::Filter ||
 			   step.kind == AutomationRule::ActionKind::Parameter ||
 			   step.kind == AutomationRule::ActionKind::Scene ||
-			   step.kind == AutomationRule::ActionKind::Media) {
+			   step.kind == AutomationRule::ActionKind::Media ||
+			   step.kind == AutomationRule::ActionKind::Morph) {
 			ok = run_(nativeActionRequest(step, scope));
 		}
 		if (!ok)
 			break;
-		submittedMedia |= step.kind == AutomationRule::ActionKind::Media;
+		submittedAsync |= step.kind == AutomationRule::ActionKind::Media ||
+				  step.kind == AutomationRule::ActionKind::Morph;
 		++completed;
 	}
 	if (changed && sameScope())
 		obs_frontend_save();
-	trace(completed == chain.size() ? (submittedMedia ? "Chain commands submitted" : "Chain applied")
+	trace(completed == chain.size() ? (submittedAsync ? "Chain commands submitted" : "Chain applied")
 					: "Chain refused or incomplete");
 	blog(completed == chain.size() ? LOG_INFO : LOG_WARNING, "[Timeline] Automation action chain: %d/%d steps %s",
-	     completed, int(chain.size()), submittedMedia ? "submitted/applied" : "applied");
+	     completed, int(chain.size()), submittedAsync ? "submitted/applied" : "applied");
 }
 
 void ChatTriggers::dispatch(int index, const AutomationRule::Rule &rule)
@@ -2119,16 +2228,18 @@ void ChatTriggers::dispatch(int index, const AutomationRule::Rule &rule)
 				   action.kind == AutomationRule::ActionKind::Filter ||
 				   action.kind == AutomationRule::ActionKind::Parameter ||
 				   action.kind == AutomationRule::ActionKind::Scene ||
-				   action.kind == AutomationRule::ActionKind::Media) {
+				   action.kind == AutomationRule::ActionKind::Media ||
+				   action.kind == AutomationRule::ActionKind::Morph) {
 				const auto request = nativeActionRequest(action, current);
 				const bool conditionOk = condition();
 				const bool ok = conditionOk && run_(request);
-				const bool media = action.kind == AutomationRule::ActionKind::Media;
+				const bool async = action.kind == AutomationRule::ActionKind::Media ||
+						   action.kind == AutomationRule::ActionKind::Morph;
 				trace(!conditionOk ? "Condition unavailable or changed"
-				      : ok         ? (media ? "Media command submitted" : "Action applied")
+				      : ok         ? (async ? "Command submitted" : "Action applied")
 						   : "Action refused");
 				blog(ok ? LOG_INFO : LOG_WARNING, "[Timeline] Automation trigger %s",
-				     ok ? (media ? "submitted" : "applied") : "refused");
+				     ok ? (async ? "submitted" : "applied") : "refused");
 			}
 		},
 		Qt::QueuedConnection);

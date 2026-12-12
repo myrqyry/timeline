@@ -191,5 +191,31 @@ int main(int argc, char **argv)
 		action.remove("positionMs");
 		check(op, migrateLegacyRule(with(base, 3, action)).has_value());
 	}
+	const QJsonObject morph{{"kind", "morph"},
+				{"target", "morph:v1:instrument"},
+				{"look", "a"},
+				{"durationMs", 1500},
+				{"easing", "ease-in-out"}};
+	const auto morphRule = migrateLegacyRule(with(base, 3, morph));
+	check("morph_direct", morphRule && morphRule->primary.kind == ActionKind::Morph &&
+				      morphRule->primary.look == "a" && morphRule->primary.durationMs == 1500);
+	const auto morphBranch = migrateLegacyRule(with(v8, 8, {{"otherwise", morph}}));
+	check("morph_alternate",
+	      morphBranch && morphBranch->alternate && morphBranch->alternate->kind == ActionKind::Morph);
+	const auto morphChain = migrateLegacyRule(with(v10, 10, {{"then", QJsonArray{morph}}}));
+	check("morph_followup", morphChain && morphChain->onTrueThen.first().kind == ActionKind::Morph);
+	const auto morphRecovery = migrateLegacyRule(with(v12, 12, {{"onFailure", QJsonArray{morph}}}));
+	check("morph_recovery", morphRecovery && morphRecovery->onTrueFailure.first().kind == ActionKind::Morph);
+	for (const auto &bad : QList<QJsonObject>{{{"target", "instrument"}},
+						  {{"look", "c"}},
+						  {{"durationMs", 249}},
+						  {{"durationMs", 30001}},
+						  {{"durationMs", 1500.5}},
+						  {{"easing", "unknown"}}}) {
+		auto invalid = morph;
+		for (auto it = bad.begin(); it != bad.end(); ++it)
+			invalid[it.key()] = it.value();
+		check("invalid_morph", !migrateLegacyRule(with(base, 3, invalid)));
+	}
 	return failures ? 1 : 0;
 }
