@@ -115,5 +115,32 @@ int main(int argc, char **argv)
 	check("filter_inexact", !migrateLegacyRule(with(filterRule, 3, {{"target", "filter:v1:owner"}})));
 	check("filter_wrong_value_type", !migrateLegacyRule(with(filterRule, 3, {{"visible", 1}})));
 	check("filter_v1_refused", !migrateLegacyRule(with(base, 1, filter)));
+	const QJsonObject parameter{{"version", 1}, {"sourceUuid", "owner"}, {"filterUuid", "effect"},
+				    {"domain", ""}, {"key", "gain"},         {"type", "float"},
+				    {"value", 0.5}};
+	const QJsonObject paramAction{{"kind", "parameter"}, {"parameter", parameter}};
+	const auto directParam = migrateLegacyRule(with(base, 3, paramAction));
+	check("parameter_direct", directParam && directParam->primary.kind == ActionKind::Parameter &&
+					  directParam->primary.parameter == parameter);
+	const auto paramBranch = migrateLegacyRule(with(v8, 8, {{"otherwise", paramAction}}));
+	check("parameter_alternate",
+	      paramBranch && paramBranch->alternate && paramBranch->alternate->kind == ActionKind::Parameter);
+	const auto paramChain = migrateLegacyRule(with(v10, 10, {{"then", QJsonArray{paramAction}}}));
+	check("parameter_followup", paramChain && paramChain->onTrueThen.first().parameter == parameter);
+	const auto paramRecovery = migrateLegacyRule(with(v12, 12, {{"onFailure", QJsonArray{paramAction}}}));
+	check("parameter_recovery", paramRecovery && paramRecovery->onTrueFailure.first().parameter == parameter);
+	auto invalidParam = parameter;
+	invalidParam["type"] = "int";
+	check("parameter_fractional_int_refused",
+	      !migrateLegacyRule(with(base, 3, {{"kind", "parameter"}, {"parameter", invalidParam}})));
+	invalidParam = parameter;
+	invalidParam["domain"] = "mixer";
+	check("parameter_filter_mixer_refused",
+	      !migrateLegacyRule(with(base, 3, {{"kind", "parameter"}, {"parameter", invalidParam}})));
+	invalidParam = parameter;
+	invalidParam["type"] = "text";
+	invalidParam["value"] = QString(513, 'x');
+	check("parameter_oversize_text_refused",
+	      !migrateLegacyRule(with(base, 3, {{"kind", "parameter"}, {"parameter", invalidParam}})));
 	return failures ? 1 : 0;
 }

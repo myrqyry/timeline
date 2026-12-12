@@ -1,5 +1,6 @@
 #include "chat-triggers.h"
 #include "automation-rule.h"
+#include "macro-parameter-widget.h"
 #include "filter-target.h"
 #include <QListView>
 #include <QStandardItemModel>
@@ -110,8 +111,109 @@ void updateBooleanTarget(QComboBox *target, QComboBox *value, bool filter)
 	value->setItemText(0, filter ? "Disable" : "Hide");
 	value->setItemText(1, filter ? "Enable" : "Show");
 }
-bool nativeBooleanAvailable(const AutomationRule::Action &action)
+std::optional<MacroParameter::DefinedValue> decodeParameter(const QJsonObject &payload)
 {
+	return MacroParameter::decodeValue(QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Compact)));
+}
+bool parameterAvailable(const QJsonObject &payload)
+{
+	const auto cue = decodeParameter(payload);
+	if (!cue)
+		return false;
+	const auto spec = MacroParameter::describe(cue->binding);
+	if (!spec)
+		return false;
+	if (cue->binding.type == MacroParameterType::Text)
+		return cue->value.toString().toUtf8().size() <= 512;
+	const double number = cue->value.toDouble();
+	return std::isfinite(number) && number >= spec->min && number <= spec->max;
+}
+QJsonObject parameterRequest(const QJsonObject &payload, const QString &collection)
+{
+	const auto cue = decodeParameter(payload);
+	if (!cue)
+		return {};
+	const auto &b = cue->binding;
+	const auto type = payload["type"].toString();
+	const auto value = type == "bool" ? QJsonValue(cue->value.toDouble() != 0) : payload["value"];
+	if (b.domain == "transform")
+		return {{"action", "transform.set"},
+			{"collection", collection},
+			{"target", b.sourceUuid},
+			{"key", b.key},
+			{"value", value}};
+	const auto target = b.filterUuid.isEmpty() ? "source:v1:" + b.sourceUuid
+						   : FilterTarget::encode(b.sourceUuid, b.filterUuid);
+	if (b.domain == "mixer")
+		return {{"action", "mixer.set"},
+			{"collection", collection},
+			{"target", target},
+			{"key", b.key == "timeline:mixer:mute" ? "mute" : "volume"},
+			{"value", value}};
+	return {{"action", "property.set"},
+		{"collection", collection},
+		{"target", target},
+		{"key", b.key},
+		{"type", type},
+		{"value", value}};
+}
+class ParameterActionEditor final : public QWidget {
+public:
+	explicit ParameterActionEditor(const QByteArray &name)
+	{
+		auto *layout = new QVBoxLayout(this);
+		layout->setContentsMargins(0, 0, 0, 0);
+		auto *button = new QPushButton("Define parameter value");
+		button->setObjectName(name);
+		summary = new QLabel;
+		summary->setTextFormat(Qt::PlainText);
+		summary->setWordWrap(true);
+		layout->addWidget(button);
+		layout->addWidget(summary);
+		connect(button, &QPushButton::clicked, this, [this] {
+			MacroButton initial;
+			std::optional<QVariant> value;
+			if (const auto saved = decodeParameter(payload)) {
+				initial.binding = saved->binding;
+				value = saved->value;
+			}
+			QPointer<ParameterActionEditor> guard(this);
+			const auto chosen = editDefinedParameter(this, initial, value);
+			if (!guard || !chosen || !value)
+				return;
+			load(QJsonDocument::fromJson(MacroParameter::encodeValue({chosen->binding, *value}).toUtf8())
+				     .object());
+		});
+		load({});
+	}
+	void load(const QJsonObject &p)
+	{
+		payload = p;
+		const auto cue = decodeParameter(payload);
+		if (!cue) {
+			summary->setText("No parameter defined");
+			return;
+		}
+		QString target = cue->binding.sourceUuid;
+		for (const auto &entry : MacroParameter::targets())
+			if (entry.sourceUuid == cue->binding.sourceUuid &&
+			    entry.filterUuid == cue->binding.filterUuid) {
+				target = entry.label;
+				break;
+			}
+		summary->setText(target + "\n" + MacroParameter::displayValue(*cue) +
+				 (parameterAvailable(payload) ? QString() : "\nUnavailable or out of range"));
+	}
+	QJsonObject payload;
+
+private:
+	QLabel *summary;
+};
+
+bool nativeActionAvailable(const AutomationRule::Action &action)
+{
+	if (action.kind == AutomationRule::ActionKind::Parameter)
+		return parameterAvailable(action.parameter);
 	if (action.kind == AutomationRule::ActionKind::Visibility)
 		return SceneItemTarget::exists(action.target);
 	if (action.kind == AutomationRule::ActionKind::Filter) {
@@ -120,8 +222,10 @@ bool nativeBooleanAvailable(const AutomationRule::Action &action)
 	}
 	return false;
 }
-QJsonObject nativeBooleanRequest(const AutomationRule::Action &action, const QString &collection)
+QJsonObject nativeActionRequest(const AutomationRule::Action &action, const QString &collection)
 {
+	if (action.kind == AutomationRule::ActionKind::Parameter)
+		return parameterRequest(action.parameter, collection);
 	return {{"action", action.kind == AutomationRule::ActionKind::Filter ? "filter.enabled.set"
 									     : "scene-item.visibility.set"},
 		{"collection", collection},
@@ -148,6 +252,7 @@ public:
 			r.kind->addItem("Scene item visibility", "visibility");
 			r.kind->addItem("Update integer variable", "counter");
 			r.kind->addItem("Filter enabled", "filter");
+			r.kind->addItem("Set parameter value", "parameter");
 			row->addRow("Action type", r.kind);
 			r.target = new QComboBox;
 			r.target->setObjectName(key + "target");
@@ -161,6 +266,8 @@ public:
 			r.visible->addItem("Hide", false);
 			r.visible->addItem("Show", true);
 			row->addRow("Action", r.visible);
+			r.parameter = new ParameterActionEditor(key + "parameter");
+			row->addRow(r.parameter);
 			r.name = new QLineEdit;
 			r.name->setObjectName(key + "name");
 			r.name->setMaxLength(64);
@@ -177,8 +284,10 @@ public:
 			auto update = [row, &r] {
 				const bool counter = r.kind->currentData() == "counter";
 				updateBooleanTarget(r.target, r.visible, r.kind->currentData() == "filter");
-				row->setRowVisible(r.target, !counter);
-				row->setRowVisible(r.visible, !counter);
+				const bool parameter = r.kind->currentData() == "parameter";
+				row->setRowVisible(r.target, !counter && !parameter);
+				row->setRowVisible(r.visible, !counter && !parameter);
+				row->setRowVisible(r.parameter, parameter);
 				row->setRowVisible(r.name, counter);
 				row->setRowVisible(r.op, counter);
 				row->setRowVisible(r.value, counter);
@@ -204,6 +313,8 @@ public:
 							  {"name", r.name->text().trimmed()},
 							  {"operation", r.op->currentData().toString()},
 							  {"amount", r.value->value()}});
+			else if (r.kind->currentData() == "parameter")
+				result.append(QJsonObject{{"kind", "parameter"}, {"parameter", r.parameter->payload}});
 			else
 				result.append(QJsonObject{{"kind", r.kind->currentData().toString()},
 							  {"target", r.target->currentData().toString()},
@@ -227,6 +338,7 @@ public:
 			r.name->setText(a["name"].toString());
 			r.op->setCurrentIndex(a["operation"] == "add" ? 1 : 0);
 			r.value->setValue(a["amount"].toInt());
+			r.parameter->load(a["parameter"].toObject());
 		}
 	}
 	QSpinBox *count;
@@ -237,6 +349,7 @@ private:
 		QComboBox *kind, *target, *visible, *op;
 		QLineEdit *name;
 		QSpinBox *value;
+		ParameterActionEditor *parameter;
 	};
 	std::array<Row, maxFollowups> rows{};
 };
@@ -348,6 +461,8 @@ bool actionAvailable(const QJsonObject &action)
 		QJsonDocument doc;
 		return HeadlessTimeline::readAutomationFile(action["path"].toString(), doc);
 	}
+	if (action["kind"] == "parameter")
+		return parameterAvailable(action["parameter"].toObject());
 	if (action["kind"] == "filter") {
 		OBSSourceAutoRelease filter(FilterTarget::resolve(action["target"].toString()));
 		return bool(filter);
@@ -860,6 +975,7 @@ void ChatTriggers::open()
 	kind->addItem("Update integer variable", "counter");
 	kind->addItem("Update viewer counter", "viewer-counter");
 	kind->addItem("Filter enabled", "filter");
+	kind->addItem("Set parameter value", "parameter");
 	actionForm->addRow("Action type", kind);
 	auto *path = new QLineEdit;
 	path->setObjectName("chat-trigger-sequence");
@@ -900,6 +1016,8 @@ void ChatTriggers::open()
 	visible->addItem("Show", true);
 
 	actionForm->addRow("Action", visible);
+	auto *parameter = new ParameterActionEditor("automation-parameter");
+	actionForm->addRow(parameter);
 	auto *varName = line("chat-trigger-variable", 64);
 	auto *varOp = new QComboBox;
 	varOp->setObjectName("chat-trigger-variable-op");
@@ -943,6 +1061,8 @@ void ChatTriggers::open()
 	elseVisible->addItem("Hide", false);
 	elseVisible->addItem("Show", true);
 	elseForm->addRow("Action", elseVisible);
+	auto *elseParameter = new ParameterActionEditor("automation-else-parameter");
+	elseForm->addRow(elseParameter);
 	auto *elsePath = line("automation-else-path", 1024);
 	auto *elseBrowse = new QPushButton("Browse…");
 	auto *elseFileRow = new QHBoxLayout;
@@ -980,6 +1100,7 @@ void ChatTriggers::open()
 		updateBooleanTarget(elseTarget, elseVisible, selected == "filter");
 		elseForm->setRowVisible(elseTarget, boolean);
 		elseForm->setRowVisible(elseVisible, boolean);
+		elseForm->setRowVisible(elseParameter, selected == "parameter");
 		elseForm->setRowVisible(elseFileRow, selected == "timeline");
 		elseForm->setRowVisible(elseQueue, selected == "timeline");
 		elseForm->setRowVisible(elseName, selected == "counter");
@@ -1132,15 +1253,17 @@ void ChatTriggers::open()
 		updateTrigger();
 		const bool counter = kind->currentData() == "counter" || viewerAction;
 		updateBooleanTarget(target, visible, kind->currentData() == "filter");
-		target->setEnabled(!timeline && !counter);
-		visible->setEnabled(!timeline && !counter);
+		const bool isParameter = kind->currentData() == "parameter";
+		target->setEnabled(!timeline && !counter && !isParameter);
+		visible->setEnabled(!timeline && !counter && !isParameter);
 		varName->setEnabled(counter);
 		varOp->setEnabled(counter);
 		amount->setEnabled(counter);
 		actionForm->setRowVisible(fileRow, timeline);
 		actionForm->setRowVisible(queue, timeline);
-		actionForm->setRowVisible(target, !timeline && !counter);
-		actionForm->setRowVisible(visible, !timeline && !counter);
+		actionForm->setRowVisible(target, !timeline && !counter && !isParameter);
+		actionForm->setRowVisible(visible, !timeline && !counter && !isParameter);
+		actionForm->setRowVisible(parameter, isParameter);
 		actionForm->setRowVisible(varName, counter);
 		actionForm->setRowVisible(varOp, counter);
 		actionForm->setRowVisible(amount, counter);
@@ -1186,6 +1309,13 @@ void ChatTriggers::open()
 				   {"command", command->text()},
 				   {"target", target->currentData().toString()},
 				   {"visible", visible->currentData().toBool()}};
+		if (kind->currentData() == "parameter") {
+			result["version"] = 3;
+			result["kind"] = "parameter";
+			result["parameter"] = parameter->payload;
+			result.remove("target");
+			result.remove("visible");
+		}
 		if (kind->currentData() == "filter") {
 			result["version"] = 3;
 			result["kind"] = "filter";
@@ -1261,6 +1391,8 @@ void ChatTriggers::open()
 			if (other["kind"] == "visibility" || other["kind"] == "filter") {
 				other["target"] = elseTarget->currentData().toString();
 				other["visible"] = elseVisible->currentData().toBool();
+			} else if (other["kind"] == "parameter") {
+				other["parameter"] = elseParameter->payload;
 			} else if (other["kind"] == "timeline") {
 				other["path"] = elsePath->text();
 				other["busy"] = elseQueue->currentData().toString();
@@ -1344,6 +1476,7 @@ void ChatTriggers::open()
 		varName->setText(rule["name"].toString());
 		varOp->setCurrentIndex(qMax(0, varOp->findData(rule["operation"].toString())));
 		amount->setValue(rule["amount"].toInt());
+		parameter->load(rule["parameter"].toObject());
 		const auto storedCondition = rule["condition"].toObject();
 		const auto terms = storedCondition["terms"].toArray();
 		const auto condition = terms.isEmpty() ? storedCondition : terms.first().toObject();
@@ -1371,6 +1504,7 @@ void ChatTriggers::open()
 		elseName->setText(other["name"].toString());
 		elseOp->setCurrentIndex(other["operation"] == "add" ? 1 : 0);
 		elseAmount->setValue(other["amount"].toInt());
+		elseParameter->load(other["parameter"].toObject());
 		thenEditor->load(rule["then"].toArray());
 		elseThenEditor->load(rule["otherwiseThen"].toArray());
 		failureEditor->load(rule["onFailure"].toArray());
@@ -1409,6 +1543,8 @@ void ChatTriggers::open()
 				title += " · Variable";
 			else if (rule["kind"] == "viewer-counter")
 				title += " · Viewer counter";
+			else if (rule["kind"] == "parameter")
+				title += " · Parameter";
 			else if (rule["kind"] == "filter")
 				title += rule["visible"].toBool() ? " · Enable filter" : " · Disable filter";
 			else
@@ -1490,7 +1626,7 @@ void ChatTriggers::open()
 			    rule["channel"].toString().isEmpty() && rule["user"].toString().isEmpty() &&
 			    rule["command"].toString().isEmpty() && rule["target"].toString().isEmpty() &&
 			    rule["path"].toString().isEmpty() && rule["name"].toString().isEmpty() &&
-			    !rule.contains("condition") && !rule.contains("then"))
+			    !rule.contains("condition") && !rule.contains("then") && !rule.contains("parameter"))
 				continue;
 			const auto typed = AutomationRule::migrateLegacyRule(rule);
 			const auto key = typed ? AutomationRule::matchKey(typed->trigger) : QString();
@@ -1691,7 +1827,7 @@ bool ChatTriggers::preflightChain(const QList<AutomationRule::Action> &chain) co
 	for (const auto &step : chain) {
 		if (step.kind == AutomationRule::ActionKind::Counter
 			    ? !simulated.update(step.name, step.operation, step.amount)
-			    : !nativeBooleanAvailable(step)) {
+			    : !nativeActionAvailable(step)) {
 			blog(LOG_WARNING, "[Timeline] Automation action chain refused in preflight");
 			return false;
 		}
@@ -1719,8 +1855,9 @@ void ChatTriggers::applyChain(const QList<AutomationRule::Action> &chain, const 
 			ok = variables_.update(step.name, step.operation, step.amount);
 			changed |= ok;
 		} else if (step.kind == AutomationRule::ActionKind::Visibility ||
-			   step.kind == AutomationRule::ActionKind::Filter) {
-			ok = run_(nativeBooleanRequest(step, scope));
+			   step.kind == AutomationRule::ActionKind::Filter ||
+			   step.kind == AutomationRule::ActionKind::Parameter) {
+			ok = run_(nativeActionRequest(step, scope));
 		}
 		if (!ok)
 			break;
@@ -1834,8 +1971,9 @@ void ChatTriggers::dispatch(int index, const AutomationRule::Rule &rule)
 				     : admitted == Admission::Started ? "admitted"
 								      : "refused");
 			} else if (action.kind == AutomationRule::ActionKind::Visibility ||
-				   action.kind == AutomationRule::ActionKind::Filter) {
-				const auto request = nativeBooleanRequest(action, current);
+				   action.kind == AutomationRule::ActionKind::Filter ||
+				   action.kind == AutomationRule::ActionKind::Parameter) {
+				const auto request = nativeActionRequest(action, current);
 				const bool conditionOk = condition();
 				const bool ok = conditionOk && run_(request);
 				trace(!conditionOk ? "Condition unavailable or changed"

@@ -19,6 +19,8 @@
 #include <QThread>
 #include <functional>
 #include <QSpinBox>
+#include <QDoubleSpinBox>
+#include <cmath>
 #include <QFile>
 #include <QDir>
 #include <QJsonArray>
@@ -2415,6 +2417,170 @@ static void filterActionProbe()
 	main->close();
 }
 
+static void parameterActionProbe()
+{
+	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	const bool restart = qEnvironmentVariableIsSet("PARAMETER_ACTION_RESTART");
+	auto *source = restart ? obs_get_source_by_name("Parameter automation target")
+			       : obs_source_create("color_source_v3", "Parameter automation target", nullptr, nullptr);
+	auto *sceneSource = restart ? obs_get_source_by_name("Parameter automation scene") : nullptr;
+	auto *scene = restart ? (sceneSource ? obs_scene_from_source(sceneSource) : nullptr)
+			      : obs_scene_create("Parameter automation scene");
+	if (!restart && scene && source)
+		obs_scene_add(scene, source);
+	auto getFilter = [&](const char *name) {
+		auto *filter = !source   ? nullptr
+			       : restart ? obs_source_get_filter_by_name(source, name)
+					 : obs_source_create_private("color_filter_v2", name, nullptr);
+		if (filter && !restart)
+			obs_source_filter_add(source, filter);
+		return filter;
+	};
+	auto *first = getFilter("Parameter first");
+	auto *second = getFilter("Parameter second");
+	auto *menu = main->findChild<QAction *>("timeline-chat-triggers");
+	check("parameter_action_fixture", source && scene && first && second && menu);
+	if (!source || !scene || !first || !second || !menu) {
+		main->close();
+		return;
+	}
+	auto read = [](obs_source_t *filter) {
+		auto *settings = obs_source_get_settings(filter);
+		const auto result = obs_data_get_double(settings, "contrast");
+		obs_data_release(settings);
+		return result;
+	};
+	auto set = [](obs_source_t *filter, double value) {
+		auto *settings = obs_data_create();
+		obs_data_set_double(settings, "contrast", value);
+		obs_source_update(filter, settings);
+		obs_data_release(settings);
+	};
+	auto near = [](double x, double y) {
+		return std::abs(x - y) < 0.011;
+	};
+	if (!restart) {
+		QTimer::singleShot(100, main, [=] {
+			auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+			auto *kind = dialog ? dialog->findChild<QComboBox *>("chat-trigger-kind") : nullptr;
+			auto *thenKind = dialog ? dialog->findChild<QComboBox *>("automation-then-1-kind") : nullptr;
+			const bool found = kind && thenKind && kind->findData("parameter") >= 0 &&
+					   thenKind->findData("parameter") >= 0;
+			check("parameter_action_editor", found);
+			if (!found) {
+				if (dialog)
+					dialog->reject();
+				return;
+			}
+			auto define = [&](const char *buttonName, const QString &filter, double value) {
+				auto *button = dialog->findChild<QPushButton *>(buttonName);
+				if (!button)
+					return false;
+				bool ok = false;
+				QObject context;
+				QTimer::singleShot(100, &context, [&] {
+					auto *picker = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+					auto *target = picker ? picker->findChild<QComboBox *>("macro-parameter-target")
+							      : nullptr;
+					auto *property =
+						picker ? picker->findChild<QComboBox *>("macro-parameter-property")
+						       : nullptr;
+					auto *spin =
+						picker ? picker->findChild<QDoubleSpinBox *>("parameter-defined-value")
+						       : nullptr;
+					if (target && property && spin) {
+						for (int i = 0; i < target->count(); ++i)
+							if (target->itemText(i).contains(filter)) {
+								target->setCurrentIndex(i);
+								break;
+							}
+						for (int i = 0; i < property->count(); ++i)
+							if (property->itemText(i).contains("contrast",
+											   Qt::CaseInsensitive)) {
+								property->setCurrentIndex(i);
+								spin->setValue(value);
+								ok = near(spin->value(), value);
+								break;
+							}
+					}
+					if (picker && picker != dialog) {
+						if (ok)
+							picker->findChild<QDialogButtonBox *>()
+								->button(QDialogButtonBox::Ok)
+								->click();
+						else
+							picker->reject();
+					}
+				});
+				button->click();
+				return ok;
+			};
+			auto configure = [&](const char *cmd) {
+				dialog->findChild<QCheckBox *>("chat-trigger-enabled")->setChecked(true);
+				dialog->findChild<QLineEdit *>("chat-trigger-channel")->setText("room");
+				dialog->findChild<QLineEdit *>("chat-trigger-user")->setText("123");
+				dialog->findChild<QLineEdit *>("chat-trigger-command")->setText(cmd);
+			};
+			auto *add = dialog->findChild<QPushButton *>("chat-trigger-add");
+			configure("!direct");
+			kind->setCurrentIndex(kind->findData("parameter"));
+			dialog->findChild<QSpinBox *>("automation-then-count")->setValue(1);
+			thenKind->setCurrentIndex(thenKind->findData("parameter"));
+			const bool primary = define("automation-parameter", "Parameter first", .25);
+			const bool follow = define("automation-then-1-parameter", "Parameter second", .5);
+			add->click();
+			configure("!set");
+			kind->setCurrentIndex(kind->findData("counter"));
+			dialog->findChild<QLineEdit *>("chat-trigger-variable")->setText("points");
+			dialog->findChild<QSpinBox *>("chat-trigger-variable-value")->setValue(0);
+			add->click();
+			configure("!branch");
+			kind->setCurrentIndex(kind->findData("parameter"));
+			const bool branch = define("automation-parameter", "Parameter first", .75);
+			auto *op = dialog->findChild<QComboBox *>("chat-trigger-condition-op");
+			op->setCurrentIndex(op->findData(">="));
+			dialog->findChild<QLineEdit *>("chat-trigger-condition-name")->setText("points");
+			dialog->findChild<QSpinBox *>("chat-trigger-condition-value")->setValue(1);
+			auto *otherwise = dialog->findChild<QComboBox *>("automation-else-kind");
+			otherwise->setCurrentIndex(otherwise->findData("parameter"));
+			const bool alternate = define("automation-else-parameter", "Parameter second", -.25);
+			check("parameter_action_picker", primary && follow && branch && alternate);
+			QTimer::singleShot(1500, dialog, [dialog] { dialog->reject(); });
+			dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+		});
+		menu->trigger();
+	}
+	set(first, 0);
+	set(second, 0);
+	emitChat("parameter-direct", "room", "123", "live", "!direct");
+	QCoreApplication::processEvents();
+	check("parameter_primary_and_followup", near(read(first), .25) && near(read(second), .5));
+	emitChat("parameter-set", "room", "123", "live", "!set");
+	QCoreApplication::processEvents();
+	emitChat("parameter-branch", "room", "123", "live", "!branch");
+	QCoreApplication::processEvents();
+	check("parameter_alternate_exact", near(read(first), .25) && near(read(second), -.25));
+	if (restart) {
+		QEventLoop cooldown;
+		QTimer::singleShot(1100, &cooldown, &QEventLoop::quit);
+		cooldown.exec();
+		obs_source_filter_remove(source, second);
+		set(first, 0);
+		emitChat("parameter-stale", "room", "123", "live", "!direct");
+		QCoreApplication::processEvents();
+		check("parameter_stale_chain_refused", near(read(first), 0));
+	}
+	obs_frontend_save();
+	obs_source_release(first);
+	obs_source_release(second);
+	if (restart)
+		obs_source_release(sceneSource);
+	else
+		obs_scene_release(scene);
+	obs_source_release(source);
+	main->close();
+}
+
 static void rhythmPersistenceProbe()
 {
 	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
@@ -2449,7 +2615,8 @@ static void frontend(enum obs_frontend_event e, void *)
 		frontendExited = true;
 	if (e == OBS_FRONTEND_EVENT_FINISHED_LOADING)
 		QTimer::singleShot(1800, qApp,
-				   qEnvironmentVariableIsSet("FILTER_ACTION_PROBE")        ? filterActionProbe
+				   qEnvironmentVariableIsSet("PARAMETER_ACTION_PROBE")     ? parameterActionProbe
+				   : qEnvironmentVariableIsSet("FILTER_ACTION_PROBE")      ? filterActionProbe
 				   : qEnvironmentVariableIsSet("STREAMERBOT_PROBE")        ? streamerbotProbe
 				   : qEnvironmentVariableIsSet("RHYTHM_PERSISTENCE_PROBE") ? rhythmPersistenceProbe
 				   : qEnvironmentVariableIsSet("TAIL_PROBE")               ? sequenceTailProbe

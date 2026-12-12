@@ -922,3 +922,21 @@ zero skips/fails. Final isolated real OBS filter probe 8/8, chat/legacy
 native filter recovery sequence is not yet qualified. Scene switches,
 parameter sets, morph recalls and media actions remain E-42 work.
 Successful probe scratch directories removed. No install or push.
+
+### E-42 — direct parameter actions
+
+Added Set parameter value to primary/alternate/follow-up/recovery actions
+using the existing defined-parameter picker and canonical cue payload.
+The runtime maps configured source/filter properties, transforms and mixer
+values to the existing checked native registry; chain preflight verifies
+live schema and ranges. No external cue files or chat-supplied values.
+Text is capped at 512 UTF-8 bytes; this is a point write, not a ramp.
+RED missing action kind/payload; GREEN 49 rule assertions (7 added).
+OBS32 build and strict Xvfb CTest 6/6, 159 Qt/libobs passes, zero skips/fails.
+Real OBS filter-property editor, primary/followup/alternate/restart/stale
+chain probe 9/9; existing filter enable probe 8/8. Dedicated direct mixer,
+transform, text and recovery runtime qualification remains outstanding.
+Initial probe selected the wrong mode; fixed registration and reran twice.
+Success scratch directories removed; initial failed harness evidence retained.
+Next E-42 scene/media/morph actions; E-41 flat storage migration remains.
+No install or push.

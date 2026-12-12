@@ -2,6 +2,7 @@
 #include "automation-variables.h"
 #include <QFileInfo>
 #include <QUuid>
+#include <cmath>
 
 namespace AutomationRule {
 namespace {
@@ -30,6 +31,44 @@ bool validFilterTarget(const QString &target)
 	return target.size() <= 256 && !target.contains(QChar::Null) && parts.size() == 4 && parts[0] == "filter" &&
 	       parts[1] == "v1" && !parts[2].isEmpty() && !parts[3].isEmpty();
 }
+bool validParameter(const QJsonObject &p)
+{
+	if (p.size() != 7 || p["version"].toInt(-1) != 1)
+		return false;
+	for (const auto *key : {"sourceUuid", "filterUuid", "domain", "key", "type"}) {
+		if (!p[key].isString() || p[key].toString().size() > 256 || p[key].toString().contains(QChar::Null))
+			return false;
+	}
+	const auto source = p["sourceUuid"].toString();
+	const auto filter = p["filterUuid"].toString();
+	const auto domain = p["domain"].toString();
+	const auto key = p["key"].toString();
+	const auto type = p["type"].toString();
+	const auto value = p["value"];
+	if (source.isEmpty() || key.isEmpty())
+		return false;
+	if (domain == "transform") {
+		if (!source.startsWith("scene-item:v1:") || !filter.isEmpty() || type != "float")
+			return false;
+	} else {
+		if (source.contains(':') || filter.contains(':'))
+			return false;
+		if (domain == "mixer") {
+			if (!filter.isEmpty() || !((key == "timeline:mixer:mute" && type == "bool") ||
+						   (key == "timeline:mixer:volume" && type == "float")))
+				return false;
+		} else if (!domain.isEmpty()) {
+			return false;
+		}
+	}
+	if (type == "text")
+		return domain.isEmpty() && value.isString() && !value.toString().contains(QChar::Null) &&
+		       value.toString().toUtf8().size() <= 512;
+	if (!value.isDouble() || !std::isfinite(value.toDouble()))
+		return false;
+	const auto v = value.toDouble();
+	return type == "float" || (type == "int" && v == std::round(v)) || (type == "bool" && (v == 0 || v == 1));
+}
 bool validAlternateAction(const QJsonObject &action)
 {
 	const auto kind = action["kind"].toString();
@@ -38,6 +77,8 @@ bool validAlternateAction(const QJsonObject &action)
 		return action.size() == 3 && target.startsWith(QStringLiteral("scene-item:")) && target.size() <= 256 &&
 		       !target.contains(QChar::Null) && action["visible"].isBool();
 	}
+	if (kind == "parameter")
+		return action.size() == 2 && validParameter(action["parameter"].toObject());
 	if (kind == "filter")
 		return action.size() == 3 && validFilterTarget(action["target"].toString()) &&
 		       action["visible"].isBool();
@@ -117,7 +158,7 @@ bool validRule(const QJsonObject &rule)
 			return false;
 		if (rule.contains("then") &&
 		    ((rule.contains("kind") && rule["kind"] != "visibility" && rule["kind"] != "counter" &&
-		      rule["kind"] != "timeline" && rule["kind"] != "filter") ||
+		      rule["kind"] != "timeline" && rule["kind"] != "filter" && rule["kind"] != "parameter") ||
 		     !validFollowups(rule["then"])))
 			return false;
 		if (rule.contains("otherwiseThen") &&
@@ -206,6 +247,9 @@ bool validRule(const QJsonObject &rule)
 	}
 	if ((version == 3 || version == 4 || version == 5 || version == 6 || version == 7) && rule["kind"] == "filter")
 		return validFilterTarget(target) && rule["visible"].isBool();
+	if ((version == 3 || version == 4 || version == 5 || version == 6 || version == 7) &&
+	    rule["kind"] == "parameter")
+		return validParameter(rule["parameter"].toObject());
 	return (version == 1 || ((version == 3 || version == 4 || version == 5 || version == 6 || version == 7) &&
 				 rule["kind"] == "visibility")) &&
 	       target.startsWith(QStringLiteral("scene-item:")) && target.size() <= 256 &&
@@ -219,8 +263,10 @@ Action decodeAction(const QJsonObject &value)
 	a.kind = kind == "counter"          ? ActionKind::Counter
 		 : kind == "timeline"       ? ActionKind::Timeline
 		 : kind == "filter"         ? ActionKind::Filter
+		 : kind == "parameter"      ? ActionKind::Parameter
 		 : kind == "viewer-counter" ? ActionKind::ViewerCounter
 					    : ActionKind::Visibility;
+	a.parameter = value["parameter"].toObject();
 	a.target = value["target"].toString();
 	a.visible = value["visible"].toBool();
 	a.name = value["name"].toString();

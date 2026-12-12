@@ -1,7 +1,7 @@
 # Native automation triggers
 
 Timeline can consume Chatterino12's versioned native chat event signal inside OBS
-without requiring Streamer.bot, a separate bot process, or a network listener. An optional local Streamer.bot input can replace the native signal for one configured room. Supports up to 32 configurable rules per scene collection, using chat commands, native hotkeys, interval timers, channel reward redemptions or OBS lifecycle events. Actions include explicit show/hide, filter enable/disable, saved Timeline sequences and integer variable updates. New rules are disabled by default.
+without requiring Streamer.bot, a separate bot process, or a network listener. An optional local Streamer.bot input can replace the native signal for one configured room. Supports up to 32 configurable rules per scene collection, using chat commands, native hotkeys, interval timers, channel reward redemptions or OBS lifecycle events. Actions include explicit show/hide, filter enable/disable, defined parameter values, saved Timeline sequences and integer variable updates. New rules are disabled by default.
 
 ## Setup
 
@@ -103,11 +103,11 @@ in the disposable test home.
 For a visibility or integer-variable action, use **Then (in order)** to
 configure up to three additional actions on that branch. Both the primary
 and optional false branch can have their own ordered chain of up to four
-total actions. Visibility actions use exact scene-item identities; filter actions use exact owner/filter identities; variable
+total actions. Visibility actions use exact scene-item identities; filter actions use exact owner/filter identities; parameter actions use the live parameter schema; variable
 actions use the existing collection-local integer store. Conditions choose
 the branch once before the chain, not after each individual step.
 
-Before any write, the runtime checks every scene-item and filter target and simulates
+Before any write, the runtime checks every scene-item, filter and parameter target/value and simulates
 the ordered variable updates on a copy of the store. An unavailable target,
 overflow or capacity violation refuses the chain without applying any of
 its actions. Actual writes then run in order on the GUI thread. A changed
@@ -143,7 +143,7 @@ changing their storage format. Other cues may still run after a failure;
 already applied writes are not rolled back. Control-state readback is
 not a guarantee of rendered frames, audible output, or future state.
 **If playback is incomplete** optionally defines up to three immediate
-visibility, filter or integer-variable recovery actions, independently on either
+visibility, filter, parameter or integer-variable recovery actions, independently on either
 sequence branch. Only an admitted sequence reaching its natural end with
 one or more incomplete cue outcomes selects recovery instead of the
 success continuation. Cancellation, queue expiry, busy refusal, invalid
@@ -179,6 +179,26 @@ Existing rule formats are still read unchanged.
 Run `tests/native/run-filter-action.sh build_x86_64/timeline.so` for the
 real OBS editor, direct chain, alternate branch, restart and removed-target
 preflight probes.
+
+## Direct parameter actions
+
+Choose **Set parameter value**, then **Define parameter value** in a primary,
+alternate or immediate follow-up action. The same parameter editor used by
+Timeline cues supplies exact source/filter bindings and the declared type,
+range and step. Supported domains are exposed source/filter properties,
+scene-item transforms, and mixer volume/mute. Values are configured locally,
+not taken from chat input. Text is limited to 512 UTF-8 bytes.
+
+The native action registry revalidates each write against the live schema
+and checks readback. Chain preflight checks all parameter targets and values
+before applying earlier actions, but later write failures still stop the
+chain without rolling back previous changes. Missing targets are not
+replaced by name. This is a point action, not a ramp; use a saved timeline
+for duration-based automation. Older builds do not understand this action.
+
+Run `tests/native/run-parameter-action.sh build_x86_64/timeline.so` for the
+real OBS filter-property editor, primary/follow-up, alternate, restart and
+removed-target preflight probes.
 
 ## Reusable saved sequences
 
@@ -343,7 +363,7 @@ baseVersion; older builds refuse these rules rather than ignoring terms.
 Single comparisons and existing version 8 branch rules remain compatible.
 
 For a configured comparison, the **If false** section offers Skip (the
-default) or scene-item visibility, filter enabled state, saved
+default) or scene-item visibility, filter enabled state, defined parameter value, saved
 sequence or integer variable update. The primary action is the true branch.
 An unavailable/invalid variable is indeterminate, not false: neither branch
 runs. A rule with an alternate action chooses exactly one branch at deferred
