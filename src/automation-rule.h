@@ -7,7 +7,7 @@
 
 namespace AutomationRule {
 enum class TriggerKind { Chat, Hotkey, Timer, Reward, Lifecycle, Media, ViewerChat };
-enum class ActionKind { Visibility, Counter, Timeline, ViewerCounter, Filter, Parameter };
+enum class ActionKind { Visibility, Counter, Timeline, ViewerCounter, Filter, Parameter, Scene };
 enum class ConditionMode { All, Any };
 struct Trigger {
 	TriggerKind kind = TriggerKind::Chat;

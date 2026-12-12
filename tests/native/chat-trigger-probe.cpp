@@ -2581,6 +2581,120 @@ static void parameterActionProbe()
 	main->close();
 }
 
+static void sceneActionProbe()
+{
+	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	const bool restart = qEnvironmentVariableIsSet("SCENE_ACTION_RESTART");
+	auto get = [restart](const char *name) {
+		return restart ? obs_get_source_by_name(name) : obs_scene_get_source(obs_scene_create(name));
+	};
+	auto *first = get("Automation scene first");
+	auto *second = get(restart ? "Automation scene renamed" : "Automation scene second");
+	auto *third = get("Automation scene third");
+	auto *menu = main->findChild<QAction *>("timeline-chat-triggers");
+	QCoreApplication::processEvents();
+	check("scene_action_fixture", first && second && third && menu);
+	if (!first || !second || !third || !menu) {
+		main->close();
+		return;
+	}
+	auto key = [](obs_source_t *scene) {
+		return QString("scene:v1:") + QString::fromUtf8(obs_source_get_uuid(scene));
+	};
+	auto isCurrent = [](obs_source_t *scene) {
+		auto *current = obs_frontend_get_current_scene();
+		const bool match = current == scene;
+		if (current)
+			obs_source_release(current);
+		return match;
+	};
+	if (!restart) {
+		QTimer::singleShot(100, main, [=] {
+			auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+			auto *kind = dialog ? dialog->findChild<QComboBox *>("chat-trigger-kind") : nullptr;
+			auto *target = dialog ? dialog->findChild<QComboBox *>("chat-trigger-target") : nullptr;
+			auto *thenKind = dialog ? dialog->findChild<QComboBox *>("automation-then-1-kind") : nullptr;
+			auto *thenTarget = dialog ? dialog->findChild<QComboBox *>("automation-then-1-target")
+						  : nullptr;
+			const bool found = kind && target && thenKind && thenTarget && kind->findData("scene") >= 0 &&
+					   thenKind->findData("scene") >= 0 && target->findData(key(second)) >= 0 &&
+					   thenTarget->findData(key(third)) >= 0;
+			check("scene_action_editor", found);
+			if (!found) {
+				if (dialog)
+					dialog->reject();
+				return;
+			}
+			auto configure = [&](const char *cmd) {
+				dialog->findChild<QCheckBox *>("chat-trigger-enabled")->setChecked(true);
+				dialog->findChild<QLineEdit *>("chat-trigger-channel")->setText("room");
+				dialog->findChild<QLineEdit *>("chat-trigger-user")->setText("123");
+				dialog->findChild<QLineEdit *>("chat-trigger-command")->setText(cmd);
+			};
+			auto *add = dialog->findChild<QPushButton *>("chat-trigger-add");
+			configure("!direct");
+			kind->setCurrentIndex(kind->findData("scene"));
+			target->setCurrentIndex(target->findData(key(second)));
+			add->click();
+			configure("!chain");
+			kind->setCurrentIndex(kind->findData("counter"));
+			dialog->findChild<QLineEdit *>("chat-trigger-variable")->setText("points");
+			dialog->findChild<QSpinBox *>("chat-trigger-variable-value")->setValue(0);
+			dialog->findChild<QSpinBox *>("automation-then-count")->setValue(1);
+			thenKind->setCurrentIndex(thenKind->findData("scene"));
+			thenTarget->setCurrentIndex(thenTarget->findData(key(third)));
+			add->click();
+			configure("!branch");
+			kind->setCurrentIndex(kind->findData("scene"));
+			target->setCurrentIndex(target->findData(key(third)));
+			auto *op = dialog->findChild<QComboBox *>("chat-trigger-condition-op");
+			op->setCurrentIndex(op->findData(">="));
+			dialog->findChild<QLineEdit *>("chat-trigger-condition-name")->setText("points");
+			dialog->findChild<QSpinBox *>("chat-trigger-condition-value")->setValue(1);
+			auto *otherwise = dialog->findChild<QComboBox *>("automation-else-kind");
+			otherwise->setCurrentIndex(otherwise->findData("scene"));
+			auto *otherTarget = dialog->findChild<QComboBox *>("automation-else-target");
+			otherTarget->setCurrentIndex(otherTarget->findData(key(first)));
+			QTimer::singleShot(1500, dialog, [dialog] { dialog->reject(); });
+			dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+		});
+		menu->trigger();
+		obs_source_set_name(second, "Automation scene renamed");
+	}
+	auto settle = [] {
+		QEventLoop loop;
+		QTimer::singleShot(500, &loop, &QEventLoop::quit);
+		loop.exec();
+	};
+	obs_frontend_set_current_scene(first);
+	settle();
+	emitChat("scene-direct", "room", "123", "live", "!direct");
+	settle();
+	check("scene_primary_renamed", isCurrent(second));
+	emitChat("scene-chain", "room", "123", "live", "!chain");
+	settle();
+	check("scene_followup", isCurrent(third));
+	emitChat("scene-branch", "room", "123", "live", "!branch");
+	settle();
+	check("scene_alternate", isCurrent(first));
+	if (restart) {
+		// The same display name must not substitute for the removed UUID.
+		obs_source_remove(second);
+		auto *replacement = obs_scene_create("Automation scene renamed");
+		settle();
+		emitChat("scene-stale", "room", "123", "live", "!direct");
+		settle();
+		check("scene_removed_refused", isCurrent(first));
+		if (replacement)
+			obs_scene_release(replacement);
+	}
+	obs_frontend_save();
+	obs_source_release(first);
+	obs_source_release(second);
+	obs_source_release(third);
+	main->close();
+}
+
 static void rhythmPersistenceProbe()
 {
 	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
@@ -2615,7 +2729,8 @@ static void frontend(enum obs_frontend_event e, void *)
 		frontendExited = true;
 	if (e == OBS_FRONTEND_EVENT_FINISHED_LOADING)
 		QTimer::singleShot(1800, qApp,
-				   qEnvironmentVariableIsSet("PARAMETER_ACTION_PROBE")     ? parameterActionProbe
+				   qEnvironmentVariableIsSet("SCENE_ACTION_PROBE")         ? sceneActionProbe
+				   : qEnvironmentVariableIsSet("PARAMETER_ACTION_PROBE")   ? parameterActionProbe
 				   : qEnvironmentVariableIsSet("FILTER_ACTION_PROBE")      ? filterActionProbe
 				   : qEnvironmentVariableIsSet("STREAMERBOT_PROBE")        ? streamerbotProbe
 				   : qEnvironmentVariableIsSet("RHYTHM_PERSISTENCE_PROBE") ? rhythmPersistenceProbe

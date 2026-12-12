@@ -25,6 +25,10 @@ const char *mediaSignalName(const QString &id)
 		return "media_ended";
 	return nullptr;
 }
+bool validSceneTarget(const QString &target)
+{
+	return target.startsWith("scene:v1:") && validMediaUuid(target.mid(9));
+}
 bool validFilterTarget(const QString &target)
 {
 	const auto parts = target.split(QLatin1Char(':'));
@@ -77,6 +81,8 @@ bool validAlternateAction(const QJsonObject &action)
 		return action.size() == 3 && target.startsWith(QStringLiteral("scene-item:")) && target.size() <= 256 &&
 		       !target.contains(QChar::Null) && action["visible"].isBool();
 	}
+	if (kind == "scene")
+		return action.size() == 2 && validSceneTarget(action["target"].toString());
 	if (kind == "parameter")
 		return action.size() == 2 && validParameter(action["parameter"].toObject());
 	if (kind == "filter")
@@ -158,7 +164,8 @@ bool validRule(const QJsonObject &rule)
 			return false;
 		if (rule.contains("then") &&
 		    ((rule.contains("kind") && rule["kind"] != "visibility" && rule["kind"] != "counter" &&
-		      rule["kind"] != "timeline" && rule["kind"] != "filter" && rule["kind"] != "parameter") ||
+		      rule["kind"] != "timeline" && rule["kind"] != "filter" && rule["kind"] != "parameter" &&
+		      rule["kind"] != "scene") ||
 		     !validFollowups(rule["then"])))
 			return false;
 		if (rule.contains("otherwiseThen") &&
@@ -250,6 +257,8 @@ bool validRule(const QJsonObject &rule)
 	if ((version == 3 || version == 4 || version == 5 || version == 6 || version == 7) &&
 	    rule["kind"] == "parameter")
 		return validParameter(rule["parameter"].toObject());
+	if ((version >= 3 && version <= 7) && rule["kind"] == "scene")
+		return validSceneTarget(target);
 	return (version == 1 || ((version == 3 || version == 4 || version == 5 || version == 6 || version == 7) &&
 				 rule["kind"] == "visibility")) &&
 	       target.startsWith(QStringLiteral("scene-item:")) && target.size() <= 256 &&
@@ -264,6 +273,7 @@ Action decodeAction(const QJsonObject &value)
 		 : kind == "timeline"       ? ActionKind::Timeline
 		 : kind == "filter"         ? ActionKind::Filter
 		 : kind == "parameter"      ? ActionKind::Parameter
+		 : kind == "scene"          ? ActionKind::Scene
 		 : kind == "viewer-counter" ? ActionKind::ViewerCounter
 					    : ActionKind::Visibility;
 	a.parameter = value["parameter"].toObject();

@@ -142,5 +142,21 @@ int main(int argc, char **argv)
 	invalidParam["value"] = QString(513, 'x');
 	check("parameter_oversize_text_refused",
 	      !migrateLegacyRule(with(base, 3, {{"kind", "parameter"}, {"parameter", invalidParam}})));
+	const QJsonObject scene{{"kind", "scene"}, {"target", "scene:v1:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"}};
+	const auto sceneRule = migrateLegacyRule(with(base, 3, scene));
+	check("scene_direct", sceneRule && sceneRule->primary.kind == ActionKind::Scene &&
+				      sceneRule->primary.target == scene["target"].toString());
+	const auto sceneBranch = migrateLegacyRule(with(v8, 8, {{"otherwise", scene}}));
+	check("scene_alternate",
+	      sceneBranch && sceneBranch->alternate && sceneBranch->alternate->kind == ActionKind::Scene);
+	const auto sceneChain = migrateLegacyRule(with(v10, 10, {{"then", QJsonArray{scene}}}));
+	check("scene_followup", sceneChain && sceneChain->onTrueThen.first().kind == ActionKind::Scene);
+	const auto sceneRecovery = migrateLegacyRule(with(v12, 12, {{"onFailure", QJsonArray{scene}}}));
+	check("scene_recovery", sceneRecovery && sceneRecovery->onTrueFailure.first().kind == ActionKind::Scene);
+	check("scene_name_refused", !migrateLegacyRule(with(base, 3, {{"kind", "scene"}, {"target", "Main"}})));
+	check("scene_item_refused", !migrateLegacyRule(with(base, 3, {{"kind", "scene"}, {"target", base["target"]}})));
+	check("scene_null_uuid_refused",
+	      !migrateLegacyRule(
+		      with(base, 3, {{"kind", "scene"}, {"target", "scene:v1:00000000-0000-0000-0000-000000000000"}})));
 	return failures ? 1 : 0;
 }

@@ -20,5 +20,5 @@ automation_runtime_verify "$root/obs.log"
 echo "OBS_EXIT=$rc"
 grep ACTIONREG "$root/obs.log" || true
 [[ "$rc" == 0 ]]
-[[ $(grep -c 'ACTIONREG .*=[1]$' "$root/obs.log") == 48 ]]
+[[ $(grep -c 'ACTIONREG .*=[1]$' "$root/obs.log") == 53 ]]
 ! grep -q 'ACTIONREG .*=[0]$' "$root/obs.log" || exit 1

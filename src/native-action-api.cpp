@@ -2,6 +2,7 @@
 #include "macro-parameter.h"
 #include "filter-target.h"
 #include "scene-item-target.h"
+#include "scene-target.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <cmath>
@@ -163,12 +164,27 @@ QJsonObject dispatch(const QJsonObject &request, const QString &collection)
 			{"actions",
 			 QJsonArray{"scene-item.visibility.get", "scene-item.visibility.set", "transform.get",
 				    "transform.set", "filter.enabled.get", "filter.enabled.set", "property.describe",
-				    "property.get", "property.set", "property.list", "mixer.get", "mixer.set"}}};
+				    "property.get", "property.set", "property.list", "mixer.get", "mixer.set",
+				    "scene.switch"}}};
 	if (collection.isEmpty() || !request["collection"].isString() || request["collection"].toString() != collection)
 		return error("collection-mismatch");
 	const auto target = request["target"].toString();
 	if (target.isEmpty() || target.size() > 256 || target.contains(QChar::Null))
 		return error("invalid-target");
+	if (action == "scene.switch") {
+		if (obs_frontend_preview_program_mode_active())
+			return error("studio-mode");
+		if (!SceneTarget::valid(target))
+			return error("invalid-target");
+		OBSSourceAutoRelease scene(SceneTarget::resolve(target));
+		if (!scene)
+			return error("target-unavailable");
+		obs_frontend_set_current_scene(scene);
+		OBSSourceAutoRelease observed(obs_frontend_get_current_scene());
+		if (!observed || SceneTarget::encode(observed) != target)
+			return error("readback-mismatch");
+		return value(target);
+	}
 	if (action == "property.describe" || action == "property.get" || action == "property.set" ||
 	    action == "property.list")
 		return parameterAction(request, target, false);

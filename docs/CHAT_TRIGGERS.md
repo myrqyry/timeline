@@ -1,7 +1,7 @@
 # Native automation triggers
 
 Timeline can consume Chatterino12's versioned native chat event signal inside OBS
-without requiring Streamer.bot, a separate bot process, or a network listener. An optional local Streamer.bot input can replace the native signal for one configured room. Supports up to 32 configurable rules per scene collection, using chat commands, native hotkeys, interval timers, channel reward redemptions or OBS lifecycle events. Actions include explicit show/hide, filter enable/disable, defined parameter values, saved Timeline sequences and integer variable updates. New rules are disabled by default.
+without requiring Streamer.bot, a separate bot process, or a network listener. An optional local Streamer.bot input can replace the native signal for one configured room. Supports up to 32 configurable rules per scene collection, using chat commands, native hotkeys, interval timers, channel reward redemptions or OBS lifecycle events. Actions include direct scene switching, explicit show/hide, filter enable/disable, defined parameter values, saved Timeline sequences and integer variable updates. New rules are disabled by default.
 
 ## Setup
 
@@ -107,7 +107,7 @@ total actions. Visibility actions use exact scene-item identities; filter action
 actions use the existing collection-local integer store. Conditions choose
 the branch once before the chain, not after each individual step.
 
-Before any write, the runtime checks every scene-item, filter and parameter target/value and simulates
+Before any write, the runtime checks every scene, scene-item, filter and parameter target/value and simulates
 the ordered variable updates on a copy of the store. An unavailable target,
 overflow or capacity violation refuses the chain without applying any of
 its actions. Actual writes then run in order on the GUI thread. A changed
@@ -199,6 +199,19 @@ for duration-based automation. Older builds do not understand this action.
 Run `tests/native/run-parameter-action.sh build_x86_64/timeline.so` for the
 real OBS filter-property editor, primary/follow-up, alternate, restart and
 removed-target preflight probes.
+
+## Direct scene switches
+
+Choose **Switch scene** and select an existing scene in the current
+collection. Available in primary, alternate and follow-up actions,
+including sequence completion/recovery. Scenes are bound by UUID rather
+than display name: renaming does not break the binding and replacing a
+removed scene with the same name does not redirect the action. The current
+OBS transition is used unchanged. Studio Mode remains excluded from
+automation; this action does not promise visual transition completion.
+
+Run `tests/native/run-scene-action.sh build_x86_64/timeline.so` for the
+editor, primary, alternate, follow-up, rename, restart and stale scene probes.
 
 ## Reusable saved sequences
 
@@ -363,7 +376,7 @@ baseVersion; older builds refuse these rules rather than ignoring terms.
 Single comparisons and existing version 8 branch rules remain compatible.
 
 For a configured comparison, the **If false** section offers Skip (the
-default) or scene-item visibility, filter enabled state, defined parameter value, saved
+default) or scene switching, scene-item visibility, filter enabled state, defined parameter value, saved
 sequence or integer variable update. The primary action is the true branch.
 An unavailable/invalid variable is indeterminate, not false: neither branch
 runs. A rule with an alternate action chooses exactly one branch at deferred

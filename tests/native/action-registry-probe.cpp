@@ -47,6 +47,25 @@ static void probe()
 	auto *item = scene && source ? obs_scene_add(scene, source) : nullptr;
 	auto *other = scene && source ? obs_scene_add(scene, source) : nullptr;
 	check("fixtures", item && other);
+	QCoreApplication::processEvents();
+	const auto sceneKey =
+		scene ? QString("scene:v1:") + QString::fromUtf8(obs_source_get_uuid(obs_scene_get_source(scene)))
+		      : QString();
+	check("scene_catalog", actions.contains("scene.switch"));
+	check("scene_switch", ok({{"action", "scene.switch"}, {"target", sceneKey}}));
+	auto *current = obs_frontend_get_current_scene();
+	check("scene_current", scene && current == obs_scene_get_source(scene));
+	if (current)
+		obs_source_release(current);
+	check("scene_name_refused", !ok({{"action", "scene.switch"}, {"target", "Registry test"}}));
+	obs_frontend_set_preview_program_mode(true);
+	QCoreApplication::processEvents();
+	check("scene_studio_refused",
+	      obs_frontend_preview_program_mode_active() &&
+		      invoke({{"action", "scene.switch"}, {"target", sceneKey}})["error"] == "studio-mode");
+	obs_frontend_set_preview_program_mode(false);
+	QCoreApplication::processEvents();
+
 	if (item && other) {
 		const QString target = QString("scene-item:v1:%1:%2:%3")
 					       .arg(QString::fromUtf8(obs_source_get_uuid(obs_scene_get_source(scene))))

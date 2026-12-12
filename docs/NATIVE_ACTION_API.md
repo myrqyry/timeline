@@ -57,6 +57,7 @@ Request: `{"action":"describe"}`. Response: `{"ok":true,"version":1,"actions":[.
 | property.set | same | key, type, value |
 | mixer.get | source:v1:source-uuid | key: mute or volume |
 | mixer.set | same | key: mute or volume; value |
+| scene.switch | scene:v1:scene-uuid | none |
 
 
 Exact scene-item identities distinguish duplicate placements of the same
@@ -65,6 +66,10 @@ or reparenting. There is no display-name fallback. Both get and set return
 `{"ok":true,"value":...}` on success. Failures return
 `{"ok":false,"error":"..."}` (e.g. collection-mismatch, invalid-target,
 invalid-value, unsupported-parameter, target-unavailable, readback-mismatch).
+
+Scene switches accept only frontend-listed scenes in the current collection,
+use the current OBS transition, and refuse Studio Mode. Successful readback
+confirms the current scene identity, not completion of the visual transition.
 
 Transform keys and their ranges are owned by MacroParameter:
 position-x / position-y (±16384 px, 0.5 px step), rotation (±3600°, 0.1°

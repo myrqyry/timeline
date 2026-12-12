@@ -940,3 +940,20 @@ Initial probe selected the wrong mode; fixed registration and reran twice.
 Success scratch directories removed; initial failed harness evidence retained.
 Next E-42 scene/media/morph actions; E-41 flat storage migration remains.
 No install or push.
+
+### E-42 — direct scene switching
+
+Added Switch scene to primary/alternate/follow-up/recovery actions.
+Exact scene:v1:UUID resolves only frontend-listed scenes in the current
+collection. The native action registry exposes scene.switch, refuses
+Studio Mode and checks the selected scene identity after the write.
+Uses the current OBS transition unchanged, not transition completion or
+temporary transition overrides. Name-only and stale UUID targets refused.
+RED missing scene action enum; GREEN 56 rule assertions (7 added).
+Linux OBS32 build, strict Xvfb CTest 6/6 and 159 Qt/libobs passes.
+Native scene editor/primary/alternate/follow-up/rename/restart/stale
+10/10; action registry 53/53 including Studio Mode refusal.
+Dedicated scene recovery and transition-completion tests not performed.
+Native API and automation docs updated; successful scratch removed.
+Next E-42 media controls and morph recalls; E-41 flat storage remains.
+No install or push.
