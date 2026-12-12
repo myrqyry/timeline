@@ -1,7 +1,7 @@
 # Native automation triggers
 
 Timeline can consume Chatterino12's versioned native chat event signal inside OBS
-without requiring Streamer.bot, a separate bot process, or a network listener. An optional local Streamer.bot input can replace the native signal for one configured room. Supports up to 32 configurable rules per scene collection, using chat commands, native hotkeys, interval timers, channel reward redemptions or OBS lifecycle events. Actions include explicit show/hide, saved Timeline sequences and integer variable updates. New rules are disabled by default.
+without requiring Streamer.bot, a separate bot process, or a network listener. An optional local Streamer.bot input can replace the native signal for one configured room. Supports up to 32 configurable rules per scene collection, using chat commands, native hotkeys, interval timers, channel reward redemptions or OBS lifecycle events. Actions include explicit show/hide, filter enable/disable, saved Timeline sequences and integer variable updates. New rules are disabled by default.
 
 ## Setup
 
@@ -12,14 +12,14 @@ without requiring Streamer.bot, a separate bot process, or a network listener. A
    provider account ID (not their display name), and an exact command such as
    `!hide`. Commands are case-sensitive and accept no arguments.
 4. Choose Scene item visibility, select the specific scene-item placement and
-   choose Hide or Show; or choose Run saved timeline and browse to a sequence
+   choose Hide or Show; choose Filter enabled to enable or disable an exact source filter; or choose Run saved timeline and browse to a sequence
    JSON file. Enable the command. Duplicate placements are separately selectable.
    Use Add to create another rule, the rule selector to edit existing rules,
    or Remove to delete a rule from the draft. Save commits the entire draft;
    Cancel discards edits. Rules with identical provider/channel/user/command
    combinations are rejected.
 5. Send the configured command as the authorized account in the chosen room.
-   The target should change visibility or the selected sequence should play.
+   The target should change visibility or filter enabled state, or the selected sequence should play.
    No chat reply is sent.
 
 Rules are stored in the active OBS scene collection, not global settings.
@@ -103,11 +103,11 @@ in the disposable test home.
 For a visibility or integer-variable action, use **Then (in order)** to
 configure up to three additional actions on that branch. Both the primary
 and optional false branch can have their own ordered chain of up to four
-total actions. Visibility actions use exact scene-item identities; variable
+total actions. Visibility actions use exact scene-item identities; filter actions use exact owner/filter identities; variable
 actions use the existing collection-local integer store. Conditions choose
 the branch once before the chain, not after each individual step.
 
-Before any write, the runtime checks every scene-item target and simulates
+Before any write, the runtime checks every scene-item and filter target and simulates
 the ordered variable updates on a copy of the store. An unavailable target,
 overflow or capacity violation refuses the chain without applying any of
 its actions. Actual writes then run in order on the GUI thread. A changed
@@ -143,7 +143,7 @@ changing their storage format. Other cues may still run after a failure;
 already applied writes are not rolled back. Control-state readback is
 not a guarantee of rendered frames, audible output, or future state.
 **If playback is incomplete** optionally defines up to three immediate
-visibility or integer-variable recovery actions, independently on either
+visibility, filter or integer-variable recovery actions, independently on either
 sequence branch. Only an admitted sequence reaching its natural end with
 one or more incomplete cue outcomes selects recovery instead of the
 success continuation. Cancellation, queue expiry, busy refusal, invalid
@@ -164,6 +164,21 @@ completion, cancellation, FIFO, stale target and restart probes. Set
 Run `tests/native/run-chain-trigger.sh build_x86_64/timeline.so` for the
 editor, ordered visibility/counter effects, false-branch execution,
 overflow preflight, removed-target refusal and restart persistence checks.
+
+## Direct filter actions
+
+Choose **Filter enabled** in the primary action, alternate action or an
+immediate follow-up (including playback completion/recovery). The target
+picker shows filters rather than scene items; choose Enable or Disable.
+The owner and filter UUIDs identify the actual filter, even when display
+names match. Removed or replaced filters are refused, not retargeted by name.
+No single-cue timeline file is needed. Older builds do not understand the
+new filter action kind; use a current build for collections containing it.
+Existing rule formats are still read unchanged.
+
+Run `tests/native/run-filter-action.sh build_x86_64/timeline.so` for the
+real OBS editor, direct chain, alternate branch, restart and removed-target
+preflight probes.
 
 ## Reusable saved sequences
 
@@ -328,7 +343,7 @@ baseVersion; older builds refuse these rules rather than ignoring terms.
 Single comparisons and existing version 8 branch rules remain compatible.
 
 For a configured comparison, the **If false** section offers Skip (the
-default) or any of the three action types: scene-item visibility, saved
+default) or scene-item visibility, filter enabled state, saved
 sequence or integer variable update. The primary action is the true branch.
 An unavailable/invalid variable is indeterminate, not false: neither branch
 runs. A rule with an alternate action chooses exactly one branch at deferred
@@ -375,7 +390,7 @@ cooldown (maximum 32 pending actions across the collection). A bounded
 512-ID cache keyed by event type, provider, room and event identity limits replay. Editing, collection changes, shutdown and Studio Mode
 suppress dispatch. Queued work is invalidated on editing/collection changes.
 The native action endpoint rechecks the current collection and exact target
-and reads the visibility state back for direct actions. Logs distinguish
+and reads the visibility or filter enabled state back for direct actions. Logs distinguish
 applied/refused and sequence admission/finish, and
 do not log the chat body or account ID. The cache is session/configuration
 scoped, not durable exactly-once delivery. This is not an external authorization service or reliable event-delivery protocol.

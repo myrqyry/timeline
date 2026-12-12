@@ -1,5 +1,8 @@
 #include "chat-triggers.h"
 #include "automation-rule.h"
+#include "filter-target.h"
+#include <QListView>
+#include <QStandardItemModel>
 #include "headless-timeline.h"
 #include <QFileDialog>
 #include <QFileInfo>
@@ -85,6 +88,47 @@ private:
 	QHash<const void *, QWidget *> rows;
 };
 constexpr int maxFollowups = 3;
+// All boolean action pickers share the exact target catalog, but expose
+// only the domain selected by the action kind. Never coerce a filter to a scene item.
+void updateBooleanTarget(QComboBox *target, QComboBox *value, bool filter)
+{
+	auto allowed = [filter](const QString &id) {
+		return id.isEmpty() || (filter ? FilterTarget::isExplicit(id) : SceneItemTarget::isExplicit(id));
+	};
+	auto *model = qobject_cast<QStandardItemModel *>(target->model());
+	auto *view = qobject_cast<QListView *>(target->view());
+	for (int i = 0; i < target->count(); ++i) {
+		const bool ok = allowed(target->itemData(i).toString());
+		if (model && model->item(i))
+			model->item(i)->setEnabled(ok);
+		if (view)
+			view->setRowHidden(i, !ok);
+	}
+	if (!allowed(target->currentData().toString()))
+		target->setCurrentIndex(0);
+	target->setItemText(0, filter ? "Select a filter" : "Select a scene item");
+	value->setItemText(0, filter ? "Disable" : "Hide");
+	value->setItemText(1, filter ? "Enable" : "Show");
+}
+bool nativeBooleanAvailable(const AutomationRule::Action &action)
+{
+	if (action.kind == AutomationRule::ActionKind::Visibility)
+		return SceneItemTarget::exists(action.target);
+	if (action.kind == AutomationRule::ActionKind::Filter) {
+		OBSSourceAutoRelease filter(FilterTarget::resolve(action.target));
+		return bool(filter);
+	}
+	return false;
+}
+QJsonObject nativeBooleanRequest(const AutomationRule::Action &action, const QString &collection)
+{
+	return {{"action", action.kind == AutomationRule::ActionKind::Filter ? "filter.enabled.set"
+									     : "scene-item.visibility.set"},
+		{"collection", collection},
+		{"target", action.target},
+		{"value", action.visible}};
+}
+
 class FollowupEditor final : public QGroupBox {
 public:
 	FollowupEditor(const QByteArray &prefix, const QComboBox *targets) : QGroupBox("Then (in order)")
@@ -103,6 +147,7 @@ public:
 			r.kind->setObjectName(key + "kind");
 			r.kind->addItem("Scene item visibility", "visibility");
 			r.kind->addItem("Update integer variable", "counter");
+			r.kind->addItem("Filter enabled", "filter");
 			row->addRow("Action type", r.kind);
 			r.target = new QComboBox;
 			r.target->setObjectName(key + "target");
@@ -110,7 +155,7 @@ public:
 			r.target->setMinimumContentsLength(18);
 			for (int j = 0; j < targets->count(); ++j)
 				r.target->addItem(targets->itemText(j), targets->itemData(j));
-			row->addRow("Scene item", r.target);
+			row->addRow("Target", r.target);
 			r.visible = new QComboBox;
 			r.visible->setObjectName(key + "visible");
 			r.visible->addItem("Hide", false);
@@ -131,6 +176,7 @@ public:
 			row->addRow("Value", r.value);
 			auto update = [row, &r] {
 				const bool counter = r.kind->currentData() == "counter";
+				updateBooleanTarget(r.target, r.visible, r.kind->currentData() == "filter");
 				row->setRowVisible(r.target, !counter);
 				row->setRowVisible(r.visible, !counter);
 				row->setRowVisible(r.name, counter);
@@ -159,7 +205,7 @@ public:
 							  {"operation", r.op->currentData().toString()},
 							  {"amount", r.value->value()}});
 			else
-				result.append(QJsonObject{{"kind", "visibility"},
+				result.append(QJsonObject{{"kind", r.kind->currentData().toString()},
 							  {"target", r.target->currentData().toString()},
 							  {"visible", r.visible->currentData().toBool()}});
 		}
@@ -171,11 +217,12 @@ public:
 		for (int i = 0; i < maxFollowups; ++i) {
 			auto &r = rows[i];
 			const auto a = i < actions.size() ? actions.at(i).toObject() : QJsonObject{};
-			r.kind->setCurrentIndex(a["kind"] == "counter" ? 1 : 0);
+			r.kind->setCurrentIndex(qMax(0, r.kind->findData(a["kind"].toString())));
 			const auto target = a["target"].toString();
 			if (!target.isEmpty() && r.target->findData(target) < 0)
 				r.target->addItem("Unavailable saved target", target);
 			r.target->setCurrentIndex(qMax(0, r.target->findData(target)));
+			updateBooleanTarget(r.target, r.visible, r.kind->currentData() == "filter");
 			r.visible->setCurrentIndex(a["visible"].toBool() ? 1 : 0);
 			r.name->setText(a["name"].toString());
 			r.op->setCurrentIndex(a["operation"] == "add" ? 1 : 0);
@@ -300,6 +347,10 @@ bool actionAvailable(const QJsonObject &action)
 	if (action["kind"] == "timeline") {
 		QJsonDocument doc;
 		return HeadlessTimeline::readAutomationFile(action["path"].toString(), doc);
+	}
+	if (action["kind"] == "filter") {
+		OBSSourceAutoRelease filter(FilterTarget::resolve(action["target"].toString()));
+		return bool(filter);
 	}
 	return SceneItemTarget::exists(action["target"].toString());
 }
@@ -808,6 +859,7 @@ void ChatTriggers::open()
 	kind->addItem("Run saved timeline", "timeline");
 	kind->addItem("Update integer variable", "counter");
 	kind->addItem("Update viewer counter", "viewer-counter");
+	kind->addItem("Filter enabled", "filter");
 	actionForm->addRow("Action type", kind);
 	auto *path = new QLineEdit;
 	path->setObjectName("chat-trigger-sequence");
@@ -835,10 +887,14 @@ void ChatTriggers::open()
 	target->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
 	target->setMinimumContentsLength(18);
 	target->addItem("Select a scene item", QString());
-	for (const auto &entry : MacroParameter::targets())
+	const auto targets = MacroParameter::targets();
+	for (const auto &entry : targets)
 		if (SceneItemTarget::isExplicit(entry.sourceUuid))
 			target->addItem(entry.label, entry.sourceUuid);
-	actionForm->addRow("Scene item", target);
+	for (const auto &entry : targets)
+		if (!entry.filterUuid.isEmpty())
+			target->addItem(entry.label, FilterTarget::encode(entry.sourceUuid, entry.filterUuid));
+	actionForm->addRow("Target", target);
 	auto *visible = new QComboBox;
 	visible->addItem("Hide", false);
 	visible->addItem("Show", true);
@@ -881,7 +937,7 @@ void ChatTriggers::open()
 	elseTarget->setMinimumContentsLength(18);
 	for (int i = 0; i < target->count(); ++i)
 		elseTarget->addItem(target->itemText(i), target->itemData(i));
-	elseForm->addRow("Scene item", elseTarget);
+	elseForm->addRow("Target", elseTarget);
 	auto *elseVisible = new QComboBox;
 	elseVisible->setObjectName("automation-else-visible");
 	elseVisible->addItem("Hide", false);
@@ -920,8 +976,10 @@ void ChatTriggers::open()
 	elseForm->addRow(elseFailureEditor);
 	auto updateElse = [&] {
 		const auto selected = elseKind->currentData().toString();
-		elseForm->setRowVisible(elseTarget, selected == "visibility");
-		elseForm->setRowVisible(elseVisible, selected == "visibility");
+		const bool boolean = selected == "visibility" || selected == "filter";
+		updateBooleanTarget(elseTarget, elseVisible, selected == "filter");
+		elseForm->setRowVisible(elseTarget, boolean);
+		elseForm->setRowVisible(elseVisible, boolean);
 		elseForm->setRowVisible(elseFileRow, selected == "timeline");
 		elseForm->setRowVisible(elseQueue, selected == "timeline");
 		elseForm->setRowVisible(elseName, selected == "counter");
@@ -1073,6 +1131,7 @@ void ChatTriggers::open()
 		viewerAction = kind->currentData() == "viewer-counter";
 		updateTrigger();
 		const bool counter = kind->currentData() == "counter" || viewerAction;
+		updateBooleanTarget(target, visible, kind->currentData() == "filter");
 		target->setEnabled(!timeline && !counter);
 		visible->setEnabled(!timeline && !counter);
 		varName->setEnabled(counter);
@@ -1127,6 +1186,10 @@ void ChatTriggers::open()
 				   {"command", command->text()},
 				   {"target", target->currentData().toString()},
 				   {"visible", visible->currentData().toBool()}};
+		if (kind->currentData() == "filter") {
+			result["version"] = 3;
+			result["kind"] = "filter";
+		}
 		if (kind->currentData() == "timeline") {
 			result["version"] = 2;
 			result["kind"] = "timeline";
@@ -1195,7 +1258,7 @@ void ChatTriggers::open()
 		}
 		if (result.contains("condition") && !elseKind->currentData().toString().isEmpty()) {
 			QJsonObject other{{"kind", elseKind->currentData().toString()}};
-			if (other["kind"] == "visibility") {
+			if (other["kind"] == "visibility" || other["kind"] == "filter") {
 				other["target"] = elseTarget->currentData().toString();
 				other["visible"] = elseVisible->currentData().toBool();
 			} else if (other["kind"] == "timeline") {
@@ -1269,12 +1332,13 @@ void ChatTriggers::open()
 		channel->setText(rule["channel"].toString());
 		user->setText(rule["user"].toString());
 		command->setText(rule["command"].toString());
+		kind->setCurrentIndex(qMax(0, kind->findData(rule["kind"].toString())));
 		const auto saved = rule["target"].toString();
 		if (!saved.isEmpty() && target->findData(saved) < 0)
 			target->addItem("Unavailable saved target", saved);
 		target->setCurrentIndex(qMax(0, target->findData(saved)));
+		updateBooleanTarget(target, visible, kind->currentData() == "filter");
 		visible->setCurrentIndex(rule["visible"].toBool() ? 1 : 0);
-		kind->setCurrentIndex(qMax(0, kind->findData(rule["kind"].toString())));
 		path->setText(rule["path"].toString());
 		queue->setCurrentIndex(rule["busy"] == "fifo" ? 1 : 0);
 		varName->setText(rule["name"].toString());
@@ -1300,6 +1364,7 @@ void ChatTriggers::open()
 		if (!alternateTarget.isEmpty() && elseTarget->findData(alternateTarget) < 0)
 			elseTarget->addItem("Unavailable saved target", alternateTarget);
 		elseTarget->setCurrentIndex(qMax(0, elseTarget->findData(alternateTarget)));
+		updateBooleanTarget(elseTarget, elseVisible, elseKind->currentData() == "filter");
 		elseVisible->setCurrentIndex(other["visible"].toBool() ? 1 : 0);
 		elsePath->setText(other["path"].toString());
 		elseQueue->setCurrentIndex(other["busy"] == "fifo" ? 1 : 0);
@@ -1344,6 +1409,8 @@ void ChatTriggers::open()
 				title += " · Variable";
 			else if (rule["kind"] == "viewer-counter")
 				title += " · Viewer counter";
+			else if (rule["kind"] == "filter")
+				title += rule["visible"].toBool() ? " · Enable filter" : " · Disable filter";
 			else
 				title += rule["visible"].toBool() ? " · Show" : " · Hide";
 			if (rule["condition"].toObject().contains("terms"))
@@ -1624,8 +1691,7 @@ bool ChatTriggers::preflightChain(const QList<AutomationRule::Action> &chain) co
 	for (const auto &step : chain) {
 		if (step.kind == AutomationRule::ActionKind::Counter
 			    ? !simulated.update(step.name, step.operation, step.amount)
-			    : (step.kind != AutomationRule::ActionKind::Visibility ||
-			       !SceneItemTarget::exists(step.target))) {
+			    : !nativeBooleanAvailable(step)) {
 			blog(LOG_WARNING, "[Timeline] Automation action chain refused in preflight");
 			return false;
 		}
@@ -1652,11 +1718,9 @@ void ChatTriggers::applyChain(const QList<AutomationRule::Action> &chain, const 
 		if (step.kind == AutomationRule::ActionKind::Counter) {
 			ok = variables_.update(step.name, step.operation, step.amount);
 			changed |= ok;
-		} else if (step.kind == AutomationRule::ActionKind::Visibility) {
-			ok = run_(QJsonObject{{"action", "scene-item.visibility.set"},
-					      {"collection", scope},
-					      {"target", step.target},
-					      {"value", step.visible}});
+		} else if (step.kind == AutomationRule::ActionKind::Visibility ||
+			   step.kind == AutomationRule::ActionKind::Filter) {
+			ok = run_(nativeBooleanRequest(step, scope));
 		}
 		if (!ok)
 			break;
@@ -1769,11 +1833,9 @@ void ChatTriggers::dispatch(int index, const AutomationRule::Rule &rule)
 				     admitted == Admission::Queued    ? "queued"
 				     : admitted == Admission::Started ? "admitted"
 								      : "refused");
-			} else if (action.kind == AutomationRule::ActionKind::Visibility) {
-				const QJsonObject request{{"action", "scene-item.visibility.set"},
-							  {"collection", current},
-							  {"target", action.target},
-							  {"value", action.visible}};
+			} else if (action.kind == AutomationRule::ActionKind::Visibility ||
+				   action.kind == AutomationRule::ActionKind::Filter) {
+				const auto request = nativeBooleanRequest(action, current);
 				const bool conditionOk = condition();
 				const bool ok = conditionOk && run_(request);
 				trace(!conditionOk ? "Condition unavailable or changed"

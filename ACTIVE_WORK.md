@@ -901,3 +901,24 @@ lifecycle 16, media 12, branch 21, tail/recovery 30, Streamer.bot 9:
 186 assertions passed in total. Successful scratch directories removed.
 E-41 runtime migration complete; new persistence schema not required for
 this checkpoint. Next E-42 action vocabulary. No install or push.
+
+### E-42 — direct filter action (first verified slice)
+
+Automation editor, typed decoder and dispatcher now support exact
+owner/filter UUID enable/disable in primary and alternate actions,
+ordered follow-ups and playback completion/recovery chains. Shared
+target pickers restrict the choices to the current action domain.
+Dispatch reuses filter.enabled.set in the native action registry; chain
+preflight refuses an unavailable filter before touching earlier targets.
+Existing rules remain readable. New filter actions extend the accepted
+legacy action vocabulary; older builds cannot execute those rule sets.
+The E-41 flat on-disk AST remains a separate migration, not completed
+by the typed runtime conversion.
+
+RED missing filter action enum; GREEN 42 rule assertions (8 added).
+OBS32 Linux build and strict Xvfb CTest 6/6, 159 Qt/libobs passes,
+zero skips/fails. Final isolated real OBS filter probe 8/8, chat/legacy
+70/70 and branch 21/21. Filter recovery decoding is tested; a dedicated
+native filter recovery sequence is not yet qualified. Scene switches,
+parameter sets, morph recalls and media actions remain E-42 work.
+Successful probe scratch directories removed. No install or push.

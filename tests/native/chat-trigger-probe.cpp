@@ -2297,6 +2297,124 @@ static void streamerbotProbe()
 	main->close();
 }
 
+static void filterActionProbe()
+{
+	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	const bool restart = qEnvironmentVariableIsSet("FILTER_ACTION_RESTART");
+	auto *source = restart ? obs_get_source_by_name("Filter automation target")
+			       : obs_source_create("color_source_v3", "Filter automation target", nullptr, nullptr);
+	auto *sceneSource = restart ? obs_get_source_by_name("Filter automation scene") : nullptr;
+	auto *scene = restart ? (sceneSource ? obs_scene_from_source(sceneSource) : nullptr)
+			      : obs_scene_create("Filter automation scene");
+	if (!restart && scene && source)
+		obs_scene_add(scene, source);
+	auto getFilter = [&](const char *name) {
+		auto *filter = !source   ? nullptr
+			       : restart ? obs_source_get_filter_by_name(source, name)
+					 : obs_source_create_private("color_filter_v2", name, nullptr);
+		if (filter && !restart)
+			obs_source_filter_add(source, filter);
+		return filter;
+	};
+	auto *first = getFilter("Automation first");
+	auto *second = getFilter("Automation second");
+	auto *menu = main->findChild<QAction *>("timeline-chat-triggers");
+	check("filter_action_fixture", source && scene && first && second && menu);
+	if (!source || !scene || !first || !second || !menu) {
+		main->close();
+		return;
+	}
+	auto key = [source](obs_source_t *filter) {
+		return QString("filter:v1:%1:%2")
+			.arg(QString::fromUtf8(obs_source_get_uuid(source)),
+			     QString::fromUtf8(obs_source_get_uuid(filter)));
+	};
+	if (!restart) {
+		QTimer::singleShot(100, main, [=] {
+			auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+			auto *kind = dialog ? dialog->findChild<QComboBox *>("chat-trigger-kind") : nullptr;
+			auto *target = dialog ? dialog->findChild<QComboBox *>("chat-trigger-target") : nullptr;
+			auto *thenKind = dialog ? dialog->findChild<QComboBox *>("automation-then-1-kind") : nullptr;
+			auto *thenTarget = dialog ? dialog->findChild<QComboBox *>("automation-then-1-target")
+						  : nullptr;
+			const bool found = kind && target && thenKind && thenTarget && kind->findData("filter") >= 0 &&
+					   thenKind->findData("filter") >= 0 && target->findData(key(first)) >= 0 &&
+					   thenTarget->findData(key(second)) >= 0;
+			check("filter_action_editor", found);
+			if (!found) {
+				if (dialog)
+					dialog->reject();
+				return;
+			}
+			auto configure = [&](const char *cmd) {
+				dialog->findChild<QCheckBox *>("chat-trigger-enabled")->setChecked(true);
+				dialog->findChild<QLineEdit *>("chat-trigger-channel")->setText("room");
+				dialog->findChild<QLineEdit *>("chat-trigger-user")->setText("123");
+				dialog->findChild<QLineEdit *>("chat-trigger-command")->setText(cmd);
+			};
+			auto *add = dialog->findChild<QPushButton *>("chat-trigger-add");
+			configure("!direct");
+			kind->setCurrentIndex(kind->findData("filter"));
+			target->setCurrentIndex(target->findData(key(first)));
+			dialog->findChild<QSpinBox *>("automation-then-count")->setValue(1);
+			thenKind->setCurrentIndex(thenKind->findData("filter"));
+			thenTarget->setCurrentIndex(thenTarget->findData(key(second)));
+			add->click();
+			configure("!set");
+			kind->setCurrentIndex(kind->findData("counter"));
+			dialog->findChild<QLineEdit *>("chat-trigger-variable")->setText("points");
+			dialog->findChild<QSpinBox *>("chat-trigger-variable-value")->setValue(0);
+			add->click();
+			configure("!branch");
+			kind->setCurrentIndex(kind->findData("filter"));
+			target->setCurrentIndex(target->findData(key(first)));
+			auto *op = dialog->findChild<QComboBox *>("chat-trigger-condition-op");
+			op->setCurrentIndex(op->findData(">="));
+			dialog->findChild<QLineEdit *>("chat-trigger-condition-name")->setText("points");
+			dialog->findChild<QSpinBox *>("chat-trigger-condition-value")->setValue(1);
+			auto *otherwise = dialog->findChild<QComboBox *>("automation-else-kind");
+			otherwise->setCurrentIndex(otherwise->findData("filter"));
+			auto *otherTarget = dialog->findChild<QComboBox *>("automation-else-target");
+			otherTarget->setCurrentIndex(otherTarget->findData(key(second)));
+			dialog->findChild<QComboBox *>("automation-else-visible")->setCurrentIndex(1);
+			QTimer::singleShot(1500, dialog, [dialog] { dialog->reject(); });
+			dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+		});
+		menu->trigger();
+	}
+	obs_source_set_enabled(first, true);
+	obs_source_set_enabled(second, true);
+	emitChat("filter-direct", "room", "123", "live", "!direct");
+	QCoreApplication::processEvents();
+	check("filter_primary_and_followup", !obs_source_enabled(first) && !obs_source_enabled(second));
+	emitChat("filter-set", "room", "123", "live", "!set");
+	QCoreApplication::processEvents();
+	emitChat("filter-branch", "room", "123", "live", "!branch");
+	QCoreApplication::processEvents();
+	check("filter_alternate_exact", !obs_source_enabled(first) && obs_source_enabled(second));
+	if (restart) {
+		// Removing the second target must refuse the entire chain before
+		// touching its still-available first target.
+		QEventLoop cooldown;
+		QTimer::singleShot(1100, &cooldown, &QEventLoop::quit);
+		cooldown.exec();
+		obs_source_filter_remove(source, second);
+		obs_source_set_enabled(first, true);
+		emitChat("filter-stale", "room", "123", "live", "!direct");
+		QCoreApplication::processEvents();
+		check("filter_stale_chain_refused", obs_source_enabled(first));
+	}
+	obs_frontend_save();
+	obs_source_release(first);
+	obs_source_release(second);
+	if (restart)
+		obs_source_release(sceneSource);
+	else
+		obs_scene_release(scene);
+	obs_source_release(source);
+	main->close();
+}
+
 static void rhythmPersistenceProbe()
 {
 	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
@@ -2331,18 +2449,19 @@ static void frontend(enum obs_frontend_event e, void *)
 		frontendExited = true;
 	if (e == OBS_FRONTEND_EVENT_FINISHED_LOADING)
 		QTimer::singleShot(1800, qApp,
-				   qEnvironmentVariableIsSet("STREAMERBOT_PROBE") ? streamerbotProbe
+				   qEnvironmentVariableIsSet("FILTER_ACTION_PROBE")        ? filterActionProbe
+				   : qEnvironmentVariableIsSet("STREAMERBOT_PROBE")        ? streamerbotProbe
 				   : qEnvironmentVariableIsSet("RHYTHM_PERSISTENCE_PROBE") ? rhythmPersistenceProbe
-				   : qEnvironmentVariableIsSet("TAIL_PROBE")             ? sequenceTailProbe
-				   : qEnvironmentVariableIsSet("CHAIN_PROBE")            ? actionChainProbe
-				   : qEnvironmentVariableIsSet("BRANCH_PROBE")           ? branchProbe
-				   : qEnvironmentVariableIsSet("WORKFLOW_EDITOR_PROBE")  ? workflowEditorProbe
-				   : qEnvironmentVariableIsSet("MEDIA_EVENT_PROBE")      ? mediaEventProbe
-				   : qEnvironmentVariableIsSet("LIFECYCLE_PROBE")        ? lifecycleProbe
-				   : qEnvironmentVariableIsSet("VIEWER_COUNTER_PROBE")   ? viewerCounterProbe
-				   : qEnvironmentVariableIsSet("REWARD_PROBE")           ? rewardProbe
-				   : qEnvironmentVariableIsSet("TIMER_PROBE")            ? timerProbe
-											 : probe);
+				   : qEnvironmentVariableIsSet("TAIL_PROBE")               ? sequenceTailProbe
+				   : qEnvironmentVariableIsSet("CHAIN_PROBE")              ? actionChainProbe
+				   : qEnvironmentVariableIsSet("BRANCH_PROBE")             ? branchProbe
+				   : qEnvironmentVariableIsSet("WORKFLOW_EDITOR_PROBE")    ? workflowEditorProbe
+				   : qEnvironmentVariableIsSet("MEDIA_EVENT_PROBE")        ? mediaEventProbe
+				   : qEnvironmentVariableIsSet("LIFECYCLE_PROBE")          ? lifecycleProbe
+				   : qEnvironmentVariableIsSet("VIEWER_COUNTER_PROBE")     ? viewerCounterProbe
+				   : qEnvironmentVariableIsSet("REWARD_PROBE")             ? rewardProbe
+				   : qEnvironmentVariableIsSet("TIMER_PROBE")              ? timerProbe
+											   : probe);
 }
 bool obs_module_load(void)
 {

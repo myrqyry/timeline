@@ -24,6 +24,12 @@ const char *mediaSignalName(const QString &id)
 		return "media_ended";
 	return nullptr;
 }
+bool validFilterTarget(const QString &target)
+{
+	const auto parts = target.split(QLatin1Char(':'));
+	return target.size() <= 256 && !target.contains(QChar::Null) && parts.size() == 4 && parts[0] == "filter" &&
+	       parts[1] == "v1" && !parts[2].isEmpty() && !parts[3].isEmpty();
+}
 bool validAlternateAction(const QJsonObject &action)
 {
 	const auto kind = action["kind"].toString();
@@ -32,6 +38,9 @@ bool validAlternateAction(const QJsonObject &action)
 		return action.size() == 3 && target.startsWith(QStringLiteral("scene-item:")) && target.size() <= 256 &&
 		       !target.contains(QChar::Null) && action["visible"].isBool();
 	}
+	if (kind == "filter")
+		return action.size() == 3 && validFilterTarget(action["target"].toString()) &&
+		       action["visible"].isBool();
 	if (kind == "counter")
 		return action.size() == 4 && AutomationVariables::validName(action["name"].toString()) &&
 		       (action["operation"] == "set" || action["operation"] == "add") &&
@@ -106,9 +115,10 @@ bool validRule(const QJsonObject &rule)
 					       rule["otherwise"].toObject()["kind"] == "timeline";
 		if ((version == 11) != (primarySequence || alternateSequence))
 			return false;
-		if (rule.contains("then") && ((rule.contains("kind") && rule["kind"] != "visibility" &&
-					       rule["kind"] != "counter" && rule["kind"] != "timeline") ||
-					      !validFollowups(rule["then"])))
+		if (rule.contains("then") &&
+		    ((rule.contains("kind") && rule["kind"] != "visibility" && rule["kind"] != "counter" &&
+		      rule["kind"] != "timeline" && rule["kind"] != "filter") ||
+		     !validFollowups(rule["then"])))
 			return false;
 		if (rule.contains("otherwiseThen") &&
 		    (!rule["otherwise"].isObject() || !validFollowups(rule["otherwiseThen"])))
@@ -194,6 +204,8 @@ bool validRule(const QJsonObject &rule)
 		return path.size() <= 1024 && !path.contains(QChar::Null) && QFileInfo(path).isAbsolute() &&
 		       (!rule.contains("busy") || rule["busy"] == "drop" || rule["busy"] == "fifo");
 	}
+	if ((version == 3 || version == 4 || version == 5 || version == 6 || version == 7) && rule["kind"] == "filter")
+		return validFilterTarget(target) && rule["visible"].isBool();
 	return (version == 1 || ((version == 3 || version == 4 || version == 5 || version == 6 || version == 7) &&
 				 rule["kind"] == "visibility")) &&
 	       target.startsWith(QStringLiteral("scene-item:")) && target.size() <= 256 &&
@@ -206,6 +218,7 @@ Action decodeAction(const QJsonObject &value)
 	const auto kind = value["kind"].toString();
 	a.kind = kind == "counter"          ? ActionKind::Counter
 		 : kind == "timeline"       ? ActionKind::Timeline
+		 : kind == "filter"         ? ActionKind::Filter
 		 : kind == "viewer-counter" ? ActionKind::ViewerCounter
 					    : ActionKind::Visibility;
 	a.target = value["target"].toString();

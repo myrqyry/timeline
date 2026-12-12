@@ -99,5 +99,21 @@ int main(int argc, char **argv)
 		      collection.matchSocial("twitch", "room", false, "123", "!go").action == -1);
 	check("clear_replaces_both",
 	      collection.replace({}) && collection.records().isEmpty() && collection.rules().isEmpty());
+	const QJsonObject filter{{"kind", "filter"}, {"target", "filter:v1:owner:effect"}, {"visible", false}};
+	const auto filterRule = with(base, 3, filter);
+	const auto direct = migrateLegacyRule(filterRule);
+	check("filter_direct", direct && direct->primary.kind == ActionKind::Filter &&
+				       direct->primary.target == "filter:v1:owner:effect" && !direct->primary.visible);
+	const auto filterBranch = migrateLegacyRule(with(v8, 8, {{"otherwise", filter}}));
+	check("filter_alternate",
+	      filterBranch && filterBranch->alternate && filterBranch->alternate->kind == ActionKind::Filter);
+	const auto filterChain = migrateLegacyRule(with(v10, 10, {{"then", QJsonArray{filter}}}));
+	check("filter_followup", filterChain && filterChain->onTrueThen.first().kind == ActionKind::Filter);
+	const auto filterFailure = migrateLegacyRule(with(v12, 12, {{"onFailure", QJsonArray{filter}}}));
+	check("filter_failure", filterFailure && filterFailure->onTrueFailure.first().kind == ActionKind::Filter);
+	check("filter_wrong_domain", !migrateLegacyRule(with(filterRule, 3, {{"target", base["target"]}})));
+	check("filter_inexact", !migrateLegacyRule(with(filterRule, 3, {{"target", "filter:v1:owner"}})));
+	check("filter_wrong_value_type", !migrateLegacyRule(with(filterRule, 3, {{"visible", 1}})));
+	check("filter_v1_refused", !migrateLegacyRule(with(base, 1, filter)));
 	return failures ? 1 : 0;
 }
