@@ -510,29 +510,35 @@ authentication and transport; Timeline has no separate network listener.
 
 ## Saving and recovery
 
-Settings save in the writable per-plugin configuration directory using
-atomic file writes. Timeline edits debounce for 250 ms, Macro Strip edits
-for 300 ms. Timeline documents accept the current object format and legacy
-bare event arrays. See the [file formats](ARCHITECTURE.md#persistence-and-file-formats).
+Each OBS scene collection contains its own named Timeline bank. Open
+Timeline settings → **Timelines** to switch, create, rename or remove
+timelines (up to 32 per collection). Stop playback or recording before
+switching named timelines. Switching OBS scene collections stops playback,
+commits the armed take, clears session-only music bindings and restores
+the incoming collection's last selected timeline. Undo history and the
+cue clipboard are local to the active timeline session.
 
-Default Linux locations:
+Timeline edits request an OBS scene-collection save after 250 ms.
+Macro Strip still saves its global workspace to its plugin configuration
+directory after 300 ms. Manual Timeline import/export uses individual JSON
+documents, including legacy bare event arrays.
 
-```text
-~/.config/obs-studio/plugin_config/timeline/timeline.json
-~/.config/obs-studio/plugin_config/timeline/macro_buttons.json
-```
+**Migrating from the global timeline:** select the intended collection,
+choose or create a named timeline, then choose **Import legacy global
+timeline…**. Confirm replacing the selected timeline. The original
+`~/.config/obs-studio/plugin_config/timeline/timeline.json` (on Linux)
+is not automatically imported or overwritten, since its original collection
+cannot be inferred. You can also import it using **Load Timeline**.
 
-If Timeline starts with a damaged or unreadable configuration, automatic
-saving is blocked. Import a valid document using **Load Timeline** to recover.
-The original file must first be copied to a unique sibling
-`timeline.json.recovery-<uuid>`; if that copy fails, the import is rejected
-and the original remains protected. A successful recovery re-enables automatic
-saving. Invalid imports do not change the current timeline.
+Unreadable or unknown-version banks are preserved exactly in the scene
+collection and editing/playback is disabled. Restore a known-good OBS
+scene collection backup to recover. Invalid individual JSON imports do not
+replace the active timeline.
 
 A valid legacy installed Macro Strip file at
 `~/.config/obs-studio/plugins/timeline/data/macro_buttons.json` is imported
 if the canonical config is absent, without deleting the original.
-Scene-collection copies are recovery backups, not replacements for a
+Macro Strip scene-collection copies are recovery backups, not replacements for a
 newer authoritative file or unsaved edits.
 
 If saving Macro Strip fails, changes remain authoritative in memory until

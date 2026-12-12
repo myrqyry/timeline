@@ -436,17 +436,18 @@ state, and is disabled during playback.
 
 ## Compatibility and saved state
 
-Timeline and Macro Strip save automatically to OBS's plugin configuration
-directory. On Linux this is `~/.config/obs-studio/plugin_config/timeline/`.
-Timeline documents can also be imported/exported as JSON, including legacy
-bare event arrays. Both docks use atomic configuration writes.
+Timeline saves named timelines in each OBS scene collection. Use the
+Timeline settings menu → **Timelines** to create, select, rename or remove
+a timeline. Switching collections stops playback and restores that
+collection's selected timeline. The former global `timeline.json` is
+not overwritten: select the intended collection and timeline, then choose
+**Import legacy global timeline…** to copy it into the bank.
+Manual import/export continues to use individual JSON timeline documents,
+including legacy bare event arrays. Unknown or unreadable banks are retained
+unchanged with editing disabled; restore a known-good scene collection backup.
 
-If Timeline cannot load its existing configuration, automatic saving is
-disabled to protect the original. Use **Load Timeline** to import a valid
-backup. Timeline copies the unreadable file to a unique sibling named
-`timeline.json.recovery-<uuid>` before allowing saves again. If the original
-cannot be preserved, the import fails visibly rather than overwriting it.
-An invalid import does not replace the current timeline.
+Macro Strip still saves automatically to OBS's plugin configuration
+directory (`~/.config/obs-studio/plugin_config/timeline/` on Linux).
 
 Macro Strip saves all tabbed and individual strips in one workspace.
 Scene-collection copies are recovery backups, not replacements for newer

@@ -1044,3 +1044,34 @@ build exposed one remaining legacy event-label lookup; corrected before
 native tests. No install/push. E-41 and E-42 implemented. Next E-02
 collection-bound timeline storage; inspect legacy global timeline file
 and collection save/load lifecycle before changing persistence.
+
+### E-02 — collection-local named timeline banks
+
+Production TimelineDock now stores version-1 timeline_bank_v1 JSON in
+OBS scene collection module data: up to 32 unique named timelines,
+selected index and existing timeline documents. Settings > Timelines
+supports switch/create/rename/remove and explicit legacy global import.
+Legacy timeline.json is never automatically written or adopted; operator
+chooses destination because its historical collection cannot be inferred.
+Standalone explicit-path mode retained for existing file API/tests.
+Synchronous outgoing snapshot before OBS saves/clears collection;
+incoming load and no-load new-collection readiness handled. Stop
+scheduler/executor, commit armed take, cancel gestures, clear clipboard
+and session-only music state; reset undo on load. Save snapshots active
+recording without stopping it (OBS saves before EXIT). Generation fences
+queued hotkeys and relevant modal edits/imports. Unknown/malformed bank
+or unknown cue type is retained and disables editing/playback.
+RED collection B retained A cue; GREEN isolation and armed-take/unknown
+payload tests. OBS32 build, strict Xvfb CTest 6/6, 161 Qt/libobs passes.
+Native bank 17/17 over initial/restart/future-schema phases, exact legacy
+file preservation and distinct saved collection payloads. URL-data cues
+18/18 with installed provider present/absent after explicit import.
+Source-action probe imported and played but 2/6 assertions failed:
+installed URLSource binary lacks mqr_source_actions_v1 descriptor marker
+and all native source actions were refused; provider qualification remains
+outstanding, not a verified bank regression. First probe incorrectly
+expected enabled Loop on empty timeline; corrected to Play readiness.
+Full filesystem caused one staging failure; removed only test-generated
+plugin copies from this turn's scratch, retaining evidence.
+Docs updated. No install/push. Next E-05 bulk target repair; collection
+duplicate UUID remapping and delete/rename edge-case qualification remain.

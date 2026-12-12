@@ -2101,6 +2101,89 @@ private slots:
 			 static_cast<int>(TimelineHitTesting::kMarkerGrabRadiusPx * 2.0));
 	}
 
+	void testCollectionTimelineBankIsolation()
+	{
+		TimelineDock dock;
+		auto *model = dock.findChild<TimelineModel *>();
+		QVERIFY(model);
+		OBSDataAutoRelease first(obs_data_create()), second(obs_data_create());
+		TimelineDock::saveCallback(first, false, &dock);
+		TimelineDock::frontendEventCallback(OBS_FRONTEND_EVENT_FINISHED_LOADING, &dock);
+		TimelineEvent cue;
+		cue.id = "collection-a";
+		cue.type = TimelineEventType::SceneSwitch;
+		cue.timeMs = 1234;
+		model->addEvent(cue);
+		TimelineDock::frontendEventCallback(OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING, &dock);
+		TimelineDock::saveCallback(first, true, &dock);
+		TimelineDock::frontendEventCallback(OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP, &dock);
+		TimelineDock::saveCallback(second, false, &dock);
+		TimelineDock::frontendEventCallback(OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED, &dock);
+		QVERIFY(model->getEvents().empty());
+		cue.id = "collection-b";
+		model->addEvent(cue);
+		TimelineDock::saveCallback(second, true, &dock);
+		TimelineDock::frontendEventCallback(OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING, &dock);
+		TimelineDock::frontendEventCallback(OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP, &dock);
+		TimelineDock::saveCallback(first, false, &dock);
+		TimelineDock::frontendEventCallback(OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED, &dock);
+		QCOMPARE(model->getEvents().size(), 1);
+		QCOMPARE(model->getEvents().front().id, QString("collection-a"));
+		QVERIFY(!model->canUndo());
+		QVERIFY(!QByteArray(obs_data_get_string(first, "timeline_bank_v1")).isEmpty());
+		QVERIFY(QByteArray(obs_data_get_string(first, "timeline_bank_v1")) !=
+			QByteArray(obs_data_get_string(second, "timeline_bank_v1")));
+	}
+
+	void testCollectionTimelineBankArmedTakeAndUnknownPayload()
+	{
+		TimelineDock dock;
+		auto *model = dock.findChild<TimelineModel *>();
+		auto *record = dock.findChild<QPushButton *>("timeline-record-automation-btn");
+		auto *play = dock.findChild<QPushButton *>("timeline-play-btn");
+		QVERIFY(model && record && play);
+		OBSDataAutoRelease data(obs_data_create());
+		// A brand-new OBS collection can omit the load callback.
+		TimelineDock::frontendEventCallback(OBS_FRONTEND_EVENT_FINISHED_LOADING, &dock);
+		QVERIFY(play->isEnabled());
+		record->click();
+		QVERIFY(record->isChecked());
+		dock.recordParameterChange({"source-id", {}, "gain", MacroParameterType::Float}, 0.25);
+		TimelineDock::saveCallback(data, true, &dock);
+		auto savedEvents = [&] {
+			return QJsonDocument::fromJson(QByteArray(obs_data_get_string(data, "timeline_bank_v1")))
+				.object()["timelines"]
+				.toArray()
+				.at(0)
+				.toObject()["document"]
+				.toObject()["events"]
+				.toArray();
+		};
+		QCOMPARE(savedEvents().size(), 1);
+		QVERIFY(model->getEvents().empty());
+		QVERIFY(record->isChecked());
+		record->click();
+		TimelineDock::saveCallback(data, true, &dock);
+		QCOMPARE(savedEvents().size(), 1);
+		QCOMPARE(model->getEvents().size(), 1);
+		TimelineDock::frontendEventCallback(OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING, &dock);
+		TimelineDock::frontendEventCallback(OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP, &dock);
+		const QByteArray raw = "{ \"version\": 42, \"timelines\": [] }\n";
+		obs_data_set_string(data, "timeline_bank_v1", raw.constData());
+		TimelineDock::saveCallback(data, false, &dock);
+		TimelineDock::frontendEventCallback(OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED, &dock);
+		QVERIFY(model->getEvents().empty());
+		QVERIFY(!play->isEnabled());
+		QVERIFY(!dock.runRhythmTrigger("start"));
+		TimelineDock::saveCallback(data, true, &dock);
+		QCOMPARE(QByteArray(obs_data_get_string(data, "timeline_bank_v1")), raw);
+		TimelineDock::frontendEventCallback(OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING, &dock);
+		TimelineDock::frontendEventCallback(OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP, &dock);
+		TimelineDock::frontendEventCallback(OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED, &dock);
+		QVERIFY(play->isEnabled());
+		QVERIFY(model->getEvents().empty());
+	}
+
 	void testTimelineRecoveryImportPreservesOriginalAndResumesPersistence()
 	{
 		QTemporaryDir dir;

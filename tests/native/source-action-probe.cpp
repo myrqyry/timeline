@@ -11,6 +11,7 @@
 #include <QJsonArray>
 #include <cstdint>
 #include <cstring>
+#include "import-legacy-timeline.h"
 OBS_DECLARE_MODULE()
 static obs_source_t *provider = nullptr;
 static constexpr const char *uuid = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
@@ -67,6 +68,11 @@ static void probe()
 	if (module)
 		snapshot = reinterpret_cast<Snapshot>(os_dlsym(obs_get_module_lib(module), "urlsource_snapshot_v1"));
 	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	if (!importLegacyTimeline(main)) {
+		check("legacy_import_unavailable", false);
+		main->close();
+		return;
+	}
 	auto *play = main->findChild<QPushButton *>("timeline-play-btn");
 	check("play_button", play != nullptr);
 	QTimer::singleShot(1200, qApp, [play] {

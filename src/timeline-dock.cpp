@@ -17,6 +17,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QSignalBlocker>
 
 #include "timeline-event-item.h"
 #include "timeline-hit-testing.h"
@@ -185,7 +186,10 @@ TimelineDock::TimelineDock(QWidget *parent, const QString &storageFilePath)
 
 	// Initial Load
 	blog(LOG_INFO, "[Timeline] ├─ Loading data");
-	load();
+	if (!storageFilePath.isEmpty())
+		load();
+	else
+		setEnabled(false); // Wait for the frontend collection lifecycle.
 
 	blog(LOG_INFO, "[Timeline] └─ Dock ready");
 }
@@ -210,11 +214,17 @@ TimelineDock::~TimelineDock()
 
 void TimelineDock::saveCallback(obs_data_t *save_data, bool saving, void *private_data)
 {
-	(void)save_data;
 	TimelineDock *dock = static_cast<TimelineDock *>(private_data);
-	if (saving && !dock->frontendExited) {
-		QMetaObject::invokeMethod(dock, &TimelineDock::save, Qt::QueuedConnection);
-	}
+	if (!dock->storageFilePath.isEmpty())
+		return;
+	// OBS invokes these synchronously on the GUI thread, before saving
+	// the outgoing scene collection or after loading the incoming one.
+	if (saving) {
+		if (save_data)
+			dock->saveCollectionBank(save_data);
+	} else if (!dock->frontendExited)
+		dock->loadCollectionBank(save_data ? QByteArray(obs_data_get_string(save_data, "timeline_bank_v1"))
+						   : QByteArray{});
 }
 
 void TimelineDock::setObsWebSocketVendor(void *vendor)
@@ -232,7 +242,14 @@ void TimelineDock::hotkeyPlayPause(void *data, obs_hotkey_id id, obs_hotkey_t *h
 	if (!pressed)
 		return;
 	TimelineDock *dock = static_cast<TimelineDock *>(data);
-	QMetaObject::invokeMethod(dock, &TimelineDock::onPlayClicked, Qt::QueuedConnection);
+	const auto generation = dock->documentGeneration.load();
+	QMetaObject::invokeMethod(
+		dock,
+		[dock, generation] {
+			if (generation == dock->documentGeneration.load() && dock->timelineReady())
+				dock->onPlayClicked();
+		},
+		Qt::QueuedConnection);
 }
 
 void TimelineDock::hotkeyStop(void *data, obs_hotkey_id id, obs_hotkey_t *hotkey, bool pressed)
@@ -242,7 +259,14 @@ void TimelineDock::hotkeyStop(void *data, obs_hotkey_id id, obs_hotkey_t *hotkey
 	if (!pressed)
 		return;
 	TimelineDock *dock = static_cast<TimelineDock *>(data);
-	QMetaObject::invokeMethod(dock, &TimelineDock::onStopClicked, Qt::QueuedConnection);
+	const auto generation = dock->documentGeneration.load();
+	QMetaObject::invokeMethod(
+		dock,
+		[dock, generation] {
+			if (generation == dock->documentGeneration.load() && dock->timelineReady())
+				dock->onStopClicked();
+		},
+		Qt::QueuedConnection);
 }
 
 void TimelineDock::hotkeyRestart(void *data, obs_hotkey_id id, obs_hotkey_t *hotkey, bool pressed)
@@ -252,7 +276,14 @@ void TimelineDock::hotkeyRestart(void *data, obs_hotkey_id id, obs_hotkey_t *hot
 	if (!pressed)
 		return;
 	TimelineDock *dock = static_cast<TimelineDock *>(data);
-	QMetaObject::invokeMethod(dock, &TimelineDock::onRestartHotkey, Qt::QueuedConnection);
+	const auto generation = dock->documentGeneration.load();
+	QMetaObject::invokeMethod(
+		dock,
+		[dock, generation] {
+			if (generation == dock->documentGeneration.load() && dock->timelineReady())
+				dock->onRestartHotkey();
+		},
+		Qt::QueuedConnection);
 }
 
 void TimelineDock::frontendEventCallback(enum obs_frontend_event event, void *private_data)
@@ -264,17 +295,25 @@ void TimelineDock::frontendEventCallback(enum obs_frontend_event event, void *pr
 		QMetaObject::invokeMethod(dock, [dock] { dock->refreshTheme(); }, Qt::QueuedConnection);
 		break;
 	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING:
-		QMetaObject::invokeMethod(
-			dock,
-			[dock]() {
-				if (dock->frontendExited)
-					return;
-				dock->save();
-				obs_frontend_save();
-			},
-			Qt::QueuedConnection);
+		if (dock->storageFilePath.isEmpty() && !dock->frontendExited)
+			dock->suspendCollection();
+		break;
+	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP:
+		if (dock->storageFilePath.isEmpty() && !dock->frontendExited) {
+			dock->suspendCollection();
+			dock->collectionLoaded = false;
+			dock->bank.clear();
+			dock->unreadableBank.clear();
+			dock->activeBankEntry = 0;
+		}
+		break;
+	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED:
+		if (dock->storageFilePath.isEmpty() && !dock->frontendExited)
+			dock->activateCollection();
 		break;
 	case OBS_FRONTEND_EVENT_FINISHED_LOADING:
+		if (dock->storageFilePath.isEmpty() && !dock->frontendExited)
+			dock->activateCollection();
 		QMetaObject::invokeMethod(
 			dock,
 			[dock]() {
@@ -286,6 +325,8 @@ void TimelineDock::frontendEventCallback(enum obs_frontend_event event, void *pr
 	case OBS_FRONTEND_EVENT_EXIT:
 		// The frontend API is retired immediately after this callback returns.
 		// Stop synchronously; queued hotkeys must not restart playback.
+		if (dock->storageFilePath.isEmpty())
+			dock->suspendCollection();
 		dock->frontendExited = true;
 		dock->finishAutomationRecording();
 		dock->scheduler->stop();
@@ -301,7 +342,7 @@ void TimelineDock::frontendEventCallback(enum obs_frontend_event event, void *pr
 
 void TimelineDock::onRestartHotkey()
 {
-	if (frontendExited)
+	if (!timelineReady())
 		return;
 	finishAutomationRecording();
 	scheduler->restart();
@@ -322,8 +363,280 @@ QString TimelineDock::configFilePath() const
 	return result;
 }
 
+QJsonObject TimelineDock::currentDocument() const
+{
+	return TimelineSerialization::toJsonObject(*model, loopCheckbox->isChecked(), endTimeSpinbox->value(),
+						   snapCheckbox->isChecked(), getSnapIntervalMs(), bpm, gridToBpm,
+						   noteLengthBeats, centerControls, alternatingBg, compactMode,
+						   showEndTimeOnDock, scheduler->getCurrentTime(), pixelsPerSecond,
+						   showRecordButton);
+}
+
+bool TimelineDock::timelineReady() const
+{
+	return !frontendExited && (!storageFilePath.isEmpty() || (collectionReady && unreadableBank.isEmpty()));
+}
+
+bool TimelineDock::bankEditable() const
+{
+	return timelineReady() && storageFilePath.isEmpty() && !loadingTimeline && !scheduler->isPlaying() &&
+	       !automationRecorder.active() && !isDragging && !draggingPlayhead && !draggingEndMarker;
+}
+
+void TimelineDock::captureBankEntry()
+{
+	if (!collectionLoaded || !unreadableBank.isEmpty() || activeBankEntry < 0 || activeBankEntry >= bank.size())
+		return;
+	auto document = currentDocument();
+	// OBS saves before its EXIT notification. Snapshot an armed take without
+	// stopping recording or changing the live history on ordinary autosaves.
+	if (automationRecorder.active()) {
+		auto recorder = automationRecorder;
+		TimelineModel snapshot;
+		snapshot.fromJson(model->toJson());
+		snapshot.addEvents(recorder.finish());
+		document["events"] = snapshot.toJson();
+	}
+	bank[activeBankEntry].document = document;
+}
+
+void TimelineDock::suspendCollection()
+{
+	if (!collectionReady)
+		return;
+	++documentGeneration;
+	collectionReady = false;
+	setEnabled(false);
+	finishAutomationRecording();
+	scheduler->stop();
+	executor->cancelAll();
+	finishDurationResize(false);
+	finishSelectionGesture(false);
+	draggingPlayhead = draggingEndMarker = isDragging = false;
+	clearMusicIntent();
+	captureBankEntry();
+	debounceSaveTimer->stop();
+}
+
+void TimelineDock::loadCollectionBank(const QByteArray &bytes)
+{
+	suspendCollection();
+	++documentGeneration;
+	collectionLoaded = true;
+	collectionReady = false;
+	bank.clear();
+	unreadableBank.clear();
+	activeBankEntry = 0;
+	if (!bytes.isEmpty()) {
+		const auto json = QJsonDocument::fromJson(bytes);
+		const auto root = json.object();
+		const auto entries = root["timelines"].toArray();
+		const auto active = root["active"].toInt(-1);
+		bool valid = json.isObject() && root.size() == 3 && root["version"] == 1 && !entries.isEmpty() &&
+			     entries.size() <= 32 && root["active"].isDouble() && root["active"].toDouble() == active &&
+			     active >= 0 && active < entries.size();
+		QSet<QString> names;
+		for (const auto value : entries) {
+			const auto item = value.toObject();
+			const auto name = item["name"].toString();
+			const auto doc = item["document"].toObject();
+			if (!valid || item.size() != 2 || name.isEmpty() || name != name.trimmed() ||
+			    name.size() > 64 || names.contains(name.toCaseFolded()) || !doc["events"].isArray()) {
+				valid = false;
+				break;
+			}
+			for (const auto cue : doc["events"].toArray()) {
+				const auto type = cue.toObject()["type"];
+				if (!cue.isObject() || !type.isDouble() || type.toDouble() != type.toInt(-1) ||
+				    type.toInt(-1) < 0 || type.toInt(-1) > int(TimelineEventType::AitumAction)) {
+					valid = false;
+					break;
+				}
+			}
+			if (!valid)
+				break;
+			names.insert(name.toCaseFolded());
+			bank.append({name, doc});
+		}
+		if (valid)
+			activeBankEntry = active;
+		else {
+			bank.clear();
+			unreadableBank = bytes;
+			blog(LOG_WARNING, "[Timeline] Unreadable collection timeline bank preserved; edits disabled");
+		}
+	}
+	if (bank.isEmpty()) {
+		bank.append({tr("Default"), QJsonObject{{"events", QJsonArray{}}}});
+		if (unreadableBank.isEmpty() && QFileInfo::exists(configFilePath()))
+			blog(LOG_INFO,
+			     "[Timeline] Legacy global timeline retained; use Timelines → Import legacy global timeline");
+	}
+	applyBankEntry();
+}
+
+void TimelineDock::activateCollection()
+{
+	if (!collectionLoaded)
+		loadCollectionBank({});
+	collectionReady = true;
+	setEnabled(unreadableBank.isEmpty());
+	setToolTip(unreadableBank.isEmpty()
+			   ? QString()
+			   : tr("Unreadable timeline bank preserved. Restore an OBS scene collection backup."));
+	rebuildBankMenu();
+}
+
+void TimelineDock::applyBankEntry()
+{
+	++documentGeneration;
+	clearMusicIntent();
+	finishAutomationRecording(false);
+	scheduler->stop();
+	executor->cancelAll();
+	debounceSaveTimer->stop();
+	clipboard.clear();
+	loadingTimeline = true;
+	model->blockSignals(true);
+	TimelineDocument doc;
+	const auto root = bank.at(activeBankEntry).document;
+	TimelineSerialization::fromJsonDocument(QJsonDocument(root), *model, doc);
+	applyTimelineDocument(doc);
+	model->blockSignals(false);
+	loadingTimeline = false;
+	debounceSaveTimer->stop();
+	updateHistoryControls();
+	rebuildEventItems();
+	updateLayout();
+	recordAutomationButton->setEnabled(true);
+	updatePlayButtonIcon();
+	rebuildBankMenu();
+}
+
+void TimelineDock::saveCollectionBank(obs_data_t *data)
+{
+	if (!collectionLoaded)
+		return;
+	if (!unreadableBank.isEmpty()) {
+		obs_data_set_string(data, "timeline_bank_v1", unreadableBank.constData());
+		return;
+	}
+	if (collectionReady)
+		captureBankEntry();
+	QJsonArray entries;
+	for (const auto &entry : bank)
+		entries.append(QJsonObject{{"name", entry.name}, {"document", entry.document}});
+	const auto bytes =
+		QJsonDocument(QJsonObject{{"version", 1}, {"active", activeBankEntry}, {"timelines", entries}})
+			.toJson(QJsonDocument::Compact);
+	obs_data_set_string(data, "timeline_bank_v1", bytes.constData());
+}
+
+void TimelineDock::changeBankEntry(int index)
+{
+	if (!bankEditable() || index < 0 || index >= bank.size() || index == activeBankEntry)
+		return;
+	captureBankEntry();
+	activeBankEntry = index;
+	applyBankEntry();
+	save();
+}
+
+void TimelineDock::createBankEntry()
+{
+	if (!bankEditable() || bank.size() >= 32)
+		return;
+	const auto generation = documentGeneration.load();
+	bool accepted = false;
+	const auto name =
+		QInputDialog::getText(this, tr("New timeline"), tr("Name"), QLineEdit::Normal, {}, &accepted).trimmed();
+	if (!accepted || generation != documentGeneration.load() || !bankEditable() || name.isEmpty() ||
+	    name.size() > 64)
+		return;
+	for (const auto &entry : bank)
+		if (entry.name.toCaseFolded() == name.toCaseFolded()) {
+			QMessageBox::warning(this, tr("New timeline"), tr("A timeline with this name already exists."));
+			return;
+		}
+	captureBankEntry();
+	bank.append({name, QJsonObject{{"events", QJsonArray{}}}});
+	activeBankEntry = bank.size() - 1;
+	applyBankEntry();
+	save();
+}
+
+void TimelineDock::renameBankEntry()
+{
+	if (!bankEditable())
+		return;
+	const auto generation = documentGeneration.load();
+	bool accepted = false;
+	const auto name = QInputDialog::getText(this, tr("Rename timeline"), tr("Name"), QLineEdit::Normal,
+						bank.at(activeBankEntry).name, &accepted)
+				  .trimmed();
+	if (!accepted || generation != documentGeneration.load() || !bankEditable() || name.isEmpty() ||
+	    name.size() > 64)
+		return;
+	for (int i = 0; i < bank.size(); ++i)
+		if (i != activeBankEntry && bank.at(i).name.toCaseFolded() == name.toCaseFolded()) {
+			QMessageBox::warning(this, tr("Rename timeline"),
+					     tr("A timeline with this name already exists."));
+			return;
+		}
+	bank[activeBankEntry].name = name;
+	rebuildBankMenu();
+	save();
+}
+
+void TimelineDock::removeBankEntry()
+{
+	if (!bankEditable() || bank.size() <= 1)
+		return;
+	const auto generation = documentGeneration.load();
+	if (QMessageBox::question(this, tr("Remove timeline"), tr("Remove the active timeline from this collection?"),
+				  QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes ||
+	    generation != documentGeneration.load() || !bankEditable())
+		return;
+	bank.removeAt(activeBankEntry);
+	activeBankEntry = qMin(activeBankEntry, int(bank.size()) - 1);
+	applyBankEntry();
+	save();
+}
+
+void TimelineDock::importLegacyTimeline()
+{
+	if (!bankEditable())
+		return;
+	const auto generation = documentGeneration.load();
+	const auto path = configFilePath();
+	if (path.isEmpty() || !QFileInfo::exists(path))
+		return;
+	if (QMessageBox::question(
+		    this, tr("Import legacy timeline"),
+		    tr("Replace this named timeline with the old global timeline? The original file will remain unchanged."),
+		    QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes ||
+	    generation != documentGeneration.load() || !bankEditable())
+		return;
+	QString error;
+	if (!importTimelineFile(path, &error))
+		QMessageBox::warning(this, tr("Import legacy timeline"), error);
+}
+
+void TimelineDock::rebuildBankMenu()
+{
+	if (!bankMenu)
+		return;
+	bankMenu->setTitle(bank.isEmpty() ? tr("Timelines") : tr("Timelines: %1").arg(bank.at(activeBankEntry).name));
+	// Do not destroy actions while one of their triggered signals is executing.
+}
+
 void TimelineDock::save()
 {
+	if (storageFilePath.isEmpty()) {
+		if (timelineReady() && !loadingTimeline)
+			obs_frontend_save();
+		return;
+	}
 	const QString configPath = configFilePath();
 	if (configPath.isEmpty())
 		return;
@@ -347,6 +660,8 @@ void TimelineDock::save()
 
 void TimelineDock::load()
 {
+	if (storageFilePath.isEmpty())
+		return;
 	clearMusicIntent();
 	// Loading a new document must not carry pending capture into it.
 	finishAutomationRecording(false);
@@ -648,12 +963,46 @@ void TimelineDock::setupUi()
 	settingsMenu->addSeparator();
 	settingsMenu->addAction(obs_module_text("TimelineDock.SaveTimeline"), this, &TimelineDock::onSaveClicked);
 	settingsMenu->addAction(obs_module_text("TimelineDock.LoadTimeline"), this, &TimelineDock::onLoadClicked);
+	if (storageFilePath.isEmpty()) {
+		bankMenu = settingsMenu->addMenu(tr("Timelines"));
+		bankMenu->setObjectName("timeline-bank-menu");
+		connect(bankMenu, &QMenu::aboutToShow, this, [this] {
+			bankMenu->clear();
+			const bool editable = bankEditable();
+			for (int i = 0; i < bank.size(); ++i) {
+				auto *action = bankMenu->addAction(bank.at(i).name, this,
+								   [this, i, generation = documentGeneration.load()] {
+									   if (generation == documentGeneration.load())
+										   changeBankEntry(i);
+								   });
+				action->setObjectName(QString("timeline-bank-entry-%1").arg(i));
+				action->setCheckable(true);
+				action->setChecked(i == activeBankEntry);
+				action->setEnabled(editable && i != activeBankEntry);
+			}
+			bankMenu->addSeparator();
+			auto *create = bankMenu->addAction(tr("New timeline…"), this, &TimelineDock::createBankEntry);
+			create->setObjectName("timeline-bank-new");
+			create->setEnabled(editable && bank.size() < 32);
+			auto *rename = bankMenu->addAction(tr("Rename current…"), this, &TimelineDock::renameBankEntry);
+			rename->setObjectName("timeline-bank-rename");
+			rename->setEnabled(editable);
+			auto *remove = bankMenu->addAction(tr("Remove current…"), this, &TimelineDock::removeBankEntry);
+			remove->setEnabled(editable && bank.size() > 1);
+			auto *legacy = bankMenu->addAction(tr("Import legacy global timeline…"), this,
+							   &TimelineDock::importLegacyTimeline);
+			legacy->setObjectName("timeline-bank-legacy");
+			legacy->setEnabled(editable && QFileInfo::exists(configFilePath()));
+		});
+	}
 	auto *musicMenu = settingsMenu->addMenu(tr("Music intent cues"));
 	musicIntentStatus = musicMenu->addAction(tr("No cue track loaded"));
 	musicIntentStatus->setEnabled(false);
 	musicMenu->addAction(tr("Import intent.timeline.json…"), this, [this] {
+		const auto generation = documentGeneration.load();
 		const auto file = QFileDialog::getOpenFileName(this, tr("Import authored music cues"), {}, tr("JSON files (*.json)"));
-		if (!file.isEmpty() && !importMusicIntentFile(file))
+		if (!file.isEmpty() && generation == documentGeneration.load() && timelineReady() &&
+		    !importMusicIntentFile(file))
 			QMessageBox::warning(this, tr("Music intent cues"), tr("Invalid cue file. Previous track retained."));
 	});
 	musicMenu->addAction(tr("Clear cue track"), this, &TimelineDock::clearMusicIntent);
@@ -1197,6 +1546,8 @@ bool TimelineDock::bindMusicMediaSource(const QString &uuid)
 
 mqr_musical_transport_v1 TimelineDock::musicalTransportSnapshot() const
 {
+	if (!timelineReady())
+		return {};
 	if (!musicMediaUuid.isEmpty()) {
 		auto *source = obs_get_source_by_uuid(musicMediaUuid.toUtf8().constData());
 		mqr_musical_transport_v1 out{};
@@ -1228,6 +1579,8 @@ mqr_musical_transport_v1 TimelineDock::musicalTransportSnapshot() const
 
 bool TimelineDock::importMusicIntentFile(const QString &fileName)
 {
+	if (!timelineReady())
+		return false;
 	QFile file(fileName);
 	if (!file.open(QIODevice::ReadOnly) || file.size() > 8 * 1024 * 1024 ||
 	    !musicIntent.load(file.read(8 * 1024 * 1024 + 1)))
@@ -1939,6 +2292,8 @@ void TimelineDock::finishAutomationRecording(bool commit)
 
 void TimelineDock::onRecordAutomationClicked()
 {
+	if (!timelineReady())
+		return;
 	if (recordAutomationButton->isChecked()) {
 		if (scheduler->isPlaying() || !automationRecorder.start(scheduler->getCurrentTime())) {
 			recordAutomationButton->setChecked(false);
@@ -1956,7 +2311,7 @@ void TimelineDock::onRecordAutomationClicked()
 
 bool TimelineDock::runRhythmTrigger(const QString &action)
 {
-	if (frontendExited || !scheduler || automationRecorder.active() || loadingTimeline || configLoadFailed ||
+	if (!timelineReady() || !scheduler || automationRecorder.active() || loadingTimeline || configLoadFailed ||
 	    isDragging || draggingPlayhead || draggingEndMarker)
 		return false;
 	if (action == "start" && !scheduler->isPlaying()) {
@@ -1973,7 +2328,7 @@ bool TimelineDock::runRhythmTrigger(const QString &action)
 
 void TimelineDock::onPlayClicked()
 {
-	if (frontendExited)
+	if (!timelineReady())
 		return;
 	if (automationRecorder.active()) {
 		finishAutomationRecording();
@@ -2014,7 +2369,7 @@ void TimelineDock::onPlayClicked()
 
 void TimelineDock::onStopClicked()
 {
-	if (frontendExited)
+	if (!timelineReady())
 		return;
 	finishAutomationRecording();
 	scheduler->restart();
@@ -2106,18 +2461,16 @@ void TimelineDock::onSnapToggled(bool checked)
 
 void TimelineDock::onSaveClicked()
 {
+	const auto generation = documentGeneration.load();
 	QString fileName = QFileDialog::getSaveFileName(this, "Save Timeline", "", "JSON Files (*.json)");
-	if (fileName.isEmpty())
+	if (fileName.isEmpty() || generation != documentGeneration.load() || !timelineReady())
 		return;
 
 	if (!fileName.endsWith(".json", Qt::CaseInsensitive)) {
 		fileName += ".json";
 	}
 
-	const QJsonObject root = TimelineSerialization::toJsonObject(
-		*model, loopCheckbox->isChecked(), endTimeSpinbox->value(), snapCheckbox->isChecked(),
-		getSnapIntervalMs(), bpm, gridToBpm, noteLengthBeats, centerControls, alternatingBg, compactMode,
-		showEndTimeOnDock, scheduler->getCurrentTime(), pixelsPerSecond, showRecordButton);
+	const QJsonObject root = currentDocument();
 	QString errorMessage;
 	if (TimelineSerialization::saveToFile(fileName, root, &errorMessage)) {
 		blog(LOG_INFO, "[Timeline] Exported → %s", fileName.toStdString().c_str());
@@ -2130,6 +2483,11 @@ void TimelineDock::onSaveClicked()
 
 bool TimelineDock::importTimelineFile(const QString &fileName, QString *errorMessage)
 {
+	if (!timelineReady()) {
+		if (errorMessage)
+			*errorMessage = tr("Timeline collection is unavailable.");
+		return false;
+	}
 	QJsonDocument doc;
 	if (!TimelineSerialization::loadFromFile(fileName, doc, errorMessage))
 		return false;
@@ -2156,6 +2514,9 @@ bool TimelineDock::importTimelineFile(const QString &fileName, QString *errorMes
 
 	clearMusicIntent();
 	finishAutomationRecording(false);
+	scheduler->stop();
+	executor->cancelAll();
+	++documentGeneration;
 	debounceSaveTimer->stop();
 	loadingTimeline = true;
 	model->blockSignals(true);
@@ -2174,8 +2535,9 @@ bool TimelineDock::importTimelineFile(const QString &fileName, QString *errorMes
 
 void TimelineDock::onLoadClicked()
 {
+	const auto generation = documentGeneration.load();
 	const QString fileName = QFileDialog::getOpenFileName(this, "Load Timeline", "", "JSON Files (*.json)");
-	if (fileName.isEmpty())
+	if (fileName.isEmpty() || generation != documentGeneration.load() || !timelineReady())
 		return;
 
 	QString errorMessage;
@@ -2411,7 +2773,9 @@ void TimelineDock::promptRippleEdit(double startMs, bool remove)
 	dialog.setDoubleDecimals(3);
 	dialog.setDoubleRange(0.001, 3600.0);
 	dialog.setDoubleValue(std::clamp(getSnapIntervalMs() / 1000.0, 0.001, 3600.0));
-	if (dialog.exec() != QDialog::Accepted || !rippleEditAllowed())
+	const auto generation = documentGeneration.load();
+	if (dialog.exec() != QDialog::Accepted || generation != documentGeneration.load() || !timelineReady() ||
+	    !rippleEditAllowed())
 		return;
 	const auto result = model->rippleTime(startMs, dialog.doubleValue() * 1000.0, remove, scheduler->getEndTime());
 	const char *error = nullptr;
@@ -2708,8 +3072,9 @@ void TimelineDock::placeNewEvent(double timeMs)
 	if (snapped < 0.0)
 		snapped = 0.0;
 
+	const auto generation = documentGeneration.load();
 	EventEditor editor(snapped, this);
-	if (editor.exec() != QDialog::Accepted)
+	if (editor.exec() != QDialog::Accepted || generation != documentGeneration.load() || !timelineReady())
 		return;
 
 	TimelineEvent evt;
@@ -3105,9 +3470,10 @@ void TimelineDock::onEventDoubleClicked(TimelineEventItem *item, const QString &
 		return;
 
 	TimelineEvent evt = *original;
+	const auto generation = documentGeneration.load();
 	EventEditor editor(evt, this);
 
-	if (editor.exec() == QDialog::Accepted) {
+	if (editor.exec() == QDialog::Accepted && generation == documentGeneration.load() && timelineReady()) {
 		editor.getUpdatedEvent(evt);
 		evt.id = eventId; // Preserve ID
 		model->replaceEventById(eventId, evt);

@@ -587,14 +587,19 @@ current plugin, but all persistent event changes still pass through the model.
 ### Construction and persistence
 
 Construction creates the core objects, registers Qt metatypes, builds the UI,
-connects scheduler signals, installs a 250 ms save debounce timer, registers OBS
-callbacks and hotkeys, then loads the module configuration
-(`src/timeline-dock.cpp`).
+connects scheduler signals, installs a 250 ms save debounce timer and
+registers OBS callbacks and hotkeys. The production dock waits for OBS's
+collection load/ready lifecycle before enabling playback and editing.
 
-The automatic timeline file is obtained through
-`obs_module_get_config_path(..., "timeline.json")`, not the plugin install data
-directory (`src/timeline-dock.cpp`). Manual Save and Load use a file
-dialog and the same JSON document format (`src/timeline-dock.cpp`).
+The OBS module save callback owns the collection-local `timeline_bank_v1`
+JSON string (version 1, active index, named timeline documents). The
+outgoing bank is captured synchronously on collection-changing before
+OBS saves and clears scene data. Incoming load callbacks replace the
+bank; a collection with no callback gets an empty default bank on readiness.
+Queued hotkeys and blocking editor dialogs use a document generation fence.
+The original global module config file is a read-only migration source
+for automatic persistence purposes; manual Save and Load retain the
+individual timeline JSON format. Unknown bank versions are retained unchanged.
 
 ### Model-to-view synchronization
 
@@ -823,7 +828,8 @@ in-memory edits take precedence.
 | --- | --- | --- |
 | Installed binary | `${TIMELINE_PLUGIN_ROOT}/bin/64bit/timeline.so` on Linux | CMake install (`CMakeLists.txt:122-129`) |
 | Installed plugin data | `${TIMELINE_PLUGIN_ROOT}/data/` | CMake install (`CMakeLists.txt:127-129`) |
-| Timeline settings | `obs_module_get_config_path(..., "timeline.json")` | OBS module config API (`src/timeline-dock.cpp`) |
+| Timeline bank | Scene collection modules: `timeline_bank_v1` | OBS save/load callbacks (`src/timeline-dock.cpp`) |
+| Legacy global timeline | `obs_module_get_config_path(..., "timeline.json")` | Explicit migration only |
 | Macro buttons | `obs_module_config_path("macro_buttons.json")` | Macro Strip (`src/plugin-main.cpp`, `src/macro-strip-dock.cpp`) |
 | Manual timeline export | User-selected JSON path | Timeline dock (`src/timeline-dock.cpp`) |
 

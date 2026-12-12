@@ -21,6 +21,8 @@
 #include "obs-executor.h"
 #include "macro-automation-recorder.h"
 #include <QElapsedTimer>
+#include <atomic>
+#include <QJsonObject>
 
 class TimelineEventItem;
 struct TimelineDocument;
@@ -101,6 +103,32 @@ private slots:
 
 private:
 	QString configFilePath() const;
+	QJsonObject currentDocument() const;
+	void loadCollectionBank(const QByteArray &bytes);
+	void saveCollectionBank(obs_data_t *data);
+	void captureBankEntry();
+	void suspendCollection();
+	void activateCollection();
+	void applyBankEntry();
+	void rebuildBankMenu();
+	bool bankEditable() const;
+	bool timelineReady() const;
+	void changeBankEntry(int index);
+	void createBankEntry();
+	void renameBankEntry();
+	void removeBankEntry();
+	void importLegacyTimeline();
+	struct BankEntry {
+		QString name;
+		QJsonObject document;
+	};
+	QList<BankEntry> bank;
+	QByteArray unreadableBank;
+	int activeBankEntry = 0;
+	bool collectionLoaded = false;
+	bool collectionReady = false;
+	std::atomic<quint64> documentGeneration{0};
+	QMenu *bankMenu = nullptr;
 	void setupUi();
 	void setupModeToggle();
 	void applyTimelineDocument(const TimelineDocument &doc);

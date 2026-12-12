@@ -10,6 +10,7 @@
 #include <QJsonArray>
 #include <util/platform.h>
 #include <cstring>
+#include "import-legacy-timeline.h"
 
 OBS_DECLARE_MODULE()
 static obs_source_t *provider = nullptr;
@@ -78,6 +79,11 @@ static void probe()
 	} else
 		check("provider_missing", !obs_get_module("obs-urlsource"));
 	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	if (!importLegacyTimeline(main)) {
+		check("legacy_import_unavailable", false);
+		main->close();
+		return;
+	}
 	play = main->findChild<QPushButton *>("timeline-play-btn");
 	check("play_button", play != nullptr);
 	if (!play) {
