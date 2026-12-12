@@ -351,7 +351,10 @@ Timeline Production Morph**. Choose **+ → A/B morph control…** and select
 that linked control, a label, duration (250–30000 ms), and easing. A or B
 recalls the corresponding saved look using the existing morph engine.
 The tooltip reports the result or refusal. Capture/replacement remains
-in the Tools dialog; an active morph can be stopped there. Missing or
+in the Tools dialog; an active morph can be stopped there. During a native-only
+transition, recall another look on the same control to retarget smoothly
+from current values. Repeating the current destination leaves its clock running.
+Browser-bound morphs retain the busy guard. Missing or
 incompatible slots, Studio Mode and competing operations refuse recall.
 The widget's configuration is saved in its strip; the looks themselves
 remain separate, collection-scoped files.

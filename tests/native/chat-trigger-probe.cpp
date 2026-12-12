@@ -1,3 +1,4 @@
+#include "../../src/shared-synapse/morph_progress_v1.hpp"
 #include <obs-module.h>
 #include <util/platform.h>
 #include <obs-frontend-api.h>
@@ -3036,8 +3037,28 @@ static void morphActionProbe()
 			       ? QJsonDocument::fromJson(result).object()
 			       : QJsonObject{};
 	};
-	check("morph_action_busy_refused", invoke(request)["error"] == "morph-unavailable-or-busy");
-	wait(750);
+	auto invalid = request;
+	invalid["target"] = "morph:v1:missing";
+	check("morph_action_other_target_refused", invoke(invalid)["error"] == "morph-unavailable-or-busy");
+	synapse::MorphProgressV1 oldFrame{}, nextFrame{}, repeatedFrame{};
+	const bool oldRead = synapse::read_morph_v1(oldFrame);
+	const double beforeA = read(first), beforeB = read(second);
+	const auto reversed = invoke(request);
+	check("morph_action_retarget_submitted", reversed["ok"].toBool() && reversed["value"] == "submitted");
+	check("morph_action_retarget_no_jump", endpoint(beforeA, beforeB));
+	check("morph_action_retarget_new_session", oldRead && synapse::read_morph_v1(nextFrame) &&
+		nextFrame.session != oldFrame.session && nextFrame.state == synapse::MorphRunning &&
+		nextFrame.progress == 0);
+	wait(220);
+	const auto repeated = invoke(request);
+	check("morph_action_repeat_no_restart", repeated["ok"].toBool() &&
+		synapse::read_morph_v1(repeatedFrame) && repeatedFrame.session == nextFrame.session &&
+		repeatedFrame.progress > 0);
+	check("morph_action_retarget_intermediate", read(first) < beforeA && read(first) > -.5);
+	wait(550);
+	check("morph_action_retarget_endpoint", endpoint(-.5, -.25));
+	fire("morph-primary-again", "!a");
+	wait(950);
 	check("morph_action_primary", endpoint(.5, .25));
 	fire("morph-b", "!b");
 	wait(850);
@@ -3050,6 +3071,17 @@ static void morphActionProbe()
 		button->click();
 	wait(850);
 	check("morph_action_manual_widget", button && endpoint(-.5, -.25));
+	auto *buttonA = main->findChild<QPushButton *>("macro-morph-a");
+	if (buttonA)
+		buttonA->click();
+	wait(240);
+	const auto widgetA = read(first), widgetB = read(second);
+	if (button)
+		button->click();
+	check("morph_action_widget_retarget_no_jump", buttonA && button && widgetA > -.5 && widgetA < .5 &&
+		endpoint(widgetA, widgetB));
+	wait(800);
+	check("morph_action_widget_retarget_endpoint", endpoint(-.5, -.25));
 	auto direct = request;
 	direct["look"] = "a";
 	const auto admitted = invoke(direct);

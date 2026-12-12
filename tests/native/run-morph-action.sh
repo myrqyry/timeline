@@ -19,8 +19,8 @@ JSON
 for phase in initial restart; do
   args=(MORPH_ACTION_PROBE=1)
   [[ "$phase" != restart ]] || args+=(MORPH_ACTION_RESTART=1)
-  expected=11
-  [[ "$phase" != restart ]] || expected=9
+  expected=19
+  [[ "$phase" != restart ]] || expected=17
   set +e
   timeout 24s xvfb-run -a -s '-screen 0 1600x1000x24' env HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_CACHE_HOME="$home/.cache" XDG_DATA_HOME="$home/.local/share" LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 "${args[@]}" "${automation_launcher[@]}" obs --multi --disable-shutdown-check --no-updater >"$root/$phase.log" 2>&1
   rc=$?

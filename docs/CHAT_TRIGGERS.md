@@ -287,7 +287,7 @@ recall these saved looks directly. The saved snapshot is revalidated
 against current bindings, schemas and browser identity before admission.
 No separate single-cue timeline file or additional snapshot is created.
 
-Morph recalls refuse missing/incompatible looks, active morphs, Timeline
+Morph recalls refuse missing/incompatible looks, conflicting morph ownership, Timeline
 playback/recording, Crowd Conductor ownership and Studio Mode. A chain
 may submit at most one morph; other immediate actions are not delayed
 until the morph completes and conflicting changes can abort the morph.

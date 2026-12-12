@@ -1102,3 +1102,23 @@ Remaining: native conditional-scene/parameter/media repair and very large
 catalog performance not separately qualified; scene cues still name-based.
 Next E-07 interruptible morphs; inspect existing ownership guards and
 continuity before changing the engine.
+
+### E-07 phase 1 — continuous native-only retargeting
+
+Same exact linked control may recall another saved look while running.
+Preflight captures actual live values and checks previous binding/schema/
+readback, control record and scope. Failed admissions leave the running
+morph alone; old timer is stopped without an aborted progress frame,
+new session starts at zero; repeated same slot is a no-op. Tick/start
+reentrancy and generation fences retained. Different controls and
+browser-bound transitions still refuse takeover (browser opacity readback
+is not available). No ABI changes. Existing Tools action remains Stop.
+RED native retarget refusal; second RED repeated active slot restarted.
+GREEN 36 native initial/restart checks including new progress session,
+zero immediate native value jump, intermediate motion, endpoints,
+same-slot no-op, and actual Macro Strip A/B widget retarget. All existing
+automation branches retained; strict CTest 6/6, 164 Qt/libobs passes.
+Successful native scratch removed on Windows volume; failed scratch
+retained for diagnosis. Docs updated. No install/push.
+E-07 named slot capture/rename/delete, selectable multi-slot widget and
+inline progress indicator remain next; preserve A/B v1 compatibility.

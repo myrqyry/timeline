@@ -338,9 +338,8 @@ QList<Choice> ProductionMorph::recallChoices() const
 
 bool ProductionMorph::recall(const QJsonObject &request, bool checkOnly)
 {
-	if (!MorphActionSpec::valid(request) || !dock_ || !ready_ || dialog_ || starting_ || blocked_() ||
-	    !lanes_.isEmpty() || obs_frontend_preview_program_mode_active() ||
-	    request["collection"].toString() != collection())
+	if (!MorphActionSpec::valid(request) || !dock_ || !ready_ || dialog_ || starting_ || applying_ || blocked_() ||
+	    obs_frontend_preview_program_mode_active() || request["collection"].toString() != collection())
 		return false;
 	const auto id = request["target"].toString().mid(9);
 	const auto record = dock_->linkedControlRecord(id);
@@ -364,14 +363,22 @@ void ProductionMorph::requestLook(const QString &target, const QString &slot, in
 bool ProductionMorph::start(const Choice &chosen, const QString &scope, const QString &mode, int position, int duration,
 			    const QString &easing, const QString &browser, int opacity, bool checkOnly)
 {
-	if (starting_ || !ready_ || !dock_ || blocked_() || obs_frontend_preview_program_mode_active() ||
-	    scope.isEmpty() || scope != collection() || !lanes_.isEmpty() || duration < 250 || duration > 30000 ||
+	if (starting_ || applying_ || !ready_ || !dock_ || blocked_() || obs_frontend_preview_program_mode_active() ||
+	    scope.isEmpty() || scope != collection() || duration < 250 || duration > 30000 ||
 	    (easing != "linear" && easing != "ease-in" && easing != "ease-out" && easing != "ease-in-out"))
 		return false;
 	QScopedValueRollback<bool> starting(starting_, true);
 	const auto revision = generation_;
+	const auto previous = lanes_;
+	const bool retargeting = !previous.isEmpty();
+	// Only the current exact linked instrument may supersede its native
+	// morph. Browser consumers do not yet expose actual opacity readback.
+	if (retargeting &&
+	    (chosen.id != target_ || scope != scope_ || chosen.record != record_ || !browserUuid_.isEmpty()))
+		return false;
 	auto refuse = [&](const QString &reason) {
-		if (!checkOnly && generation_ == revision) {
+		// A refused request must not cancel or replace a healthy running morph.
+		if (!retargeting && !checkOnly && generation_ == revision) {
 			target_ = chosen.id;
 			stop(reason);
 		}
@@ -389,8 +396,7 @@ bool ProductionMorph::start(const Choice &chosen, const QString &scope, const QS
 		return refuse("Primary unavailable");
 	}
 	auto values = MacroParameter::linkedValues(
-		macro->binding, spec->valueAt(int(std::round(spec->steps() * position / 100.0))),
-		macro->links);
+		macro->binding, spec->valueAt(int(std::round(spec->steps() * position / 100.0))), macro->links);
 	if (!values) {
 		return refuse("Linked target unavailable");
 	}
@@ -416,11 +422,21 @@ bool ProductionMorph::start(const Choice &chosen, const QString &scope, const QS
 		    *actual > live->max + 1e-6) {
 			return refuse("Cannot capture current values");
 		}
-		prepared.append({{{entry.binding, *actual}, entry.value.toDouble(), easing},
-				 *live,
-				 *actual});
+		prepared.append({{{entry.binding, *actual}, entry.value.toDouble(), easing}, *live, *actual});
 	}
 	const auto browserUuid = saved ? saved->browser : browser;
+	if (retargeting) {
+		if (!browserUuid.isEmpty() || prepared.size() != previous.size())
+			return false;
+		for (qsizetype i = 0; i < prepared.size(); ++i) {
+			const auto &old = previous.at(i);
+			const auto &next = prepared.at(i);
+			if (MacroParameter::bindingIdentity(old.ramp.start.binding) !=
+				    MacroParameter::bindingIdentity(next.ramp.start.binding) ||
+			    !(old.spec == next.spec) || std::abs(old.last - next.last) > 1e-6)
+				return false; // Preserve external/manual ownership checks.
+		}
+	}
 	QString identity;
 	if (!browserUuid.isEmpty()) {
 		OBSSourceAutoRelease source(obs_get_source_by_uuid(browserUuid.toUtf8().constData()));
@@ -434,14 +450,20 @@ bool ProductionMorph::start(const Choice &chosen, const QString &scope, const QS
 	    obs_frontend_preview_program_mode_active() || dock_->linkedControlRecord(chosen.id) != chosen.record ||
 	    prepared.isEmpty())
 		return false;
-	if (checkOnly)
+	if (checkOnly || (retargeting && mode != "position" && mode == mode_))
 		return true;
+	if (retargeting) {
+		// Supersede without emitting an aborted frame. The next running
+		// session begins exactly at the last verified live values.
+		timer_.stop();
+	}
 	browserUuid_ = browserUuid;
 	browserIdentity_ = identity;
 	browserOpacity_ = saved ? saved->opacity : opacity;
 	lanes_ = std::move(prepared);
 	record_ = chosen.record;
 	target_ = chosen.id;
+	mode_ = mode;
 	scope_ = scope;
 	duration_ = duration;
 	position_ = position;
@@ -468,7 +490,7 @@ bool ProductionMorph::start(const Choice &chosen, const QString &scope, const QS
 }
 void ProductionMorph::tick()
 {
-	if (lanes_.isEmpty() || applying_)
+	if (lanes_.isEmpty() || applying_ || starting_)
 		return;
 	if (!ready_ || !dock_ || blocked_() || scope_ != collection() || obs_frontend_preview_program_mode_active() ||
 	    !browserValid()) {
@@ -531,7 +553,7 @@ void ProductionMorph::tick()
 		lanes_[i].last = *actual;
 	}
 	publish(progress, progress >= 1.0 ? synapse::MorphCompleted : synapse::MorphRunning);
-	if (progress >= 1.0)
+	if (generation_ == revision && progress >= 1.0)
 		stop("Completed");
 }
 void ProductionMorph::frontend(obs_frontend_event event, void *ptr)

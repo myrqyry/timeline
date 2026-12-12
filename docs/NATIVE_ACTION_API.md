@@ -81,8 +81,10 @@ return void and may enqueue decoder work. There is no synchronous playback
 or seek completion guarantee.
 
 Morph recalls use the existing collection-bound saved A/B look and
-Production Morph engine. They refuse unavailable, incompatible or busy
-controls, Studio Mode and conflicting ownership. Success returns
+Production Morph engine. A native-only morph may retarget another look on the
+same exact linked control; repeated destination requests do not restart it.
+Other busy controls, browser-bound handoffs, unavailable or incompatible
+looks, Studio Mode and conflicting ownership are refused. Success returns
 `{"ok":true,"value":"submitted"}`, not a completion guarantee. Use the
 existing morph progress interface to observe progress and terminal state.
 

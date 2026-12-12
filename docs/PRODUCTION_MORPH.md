@@ -109,8 +109,13 @@ from the strip menu. Choose a linked knob/slider by stable ID, label,
 duration and curve. A and B initiate the same validated snapshot recall
 as the dialog; actual current values are the starting points. Missing
 linked controls or looks, incompatible schemas and browser identities,
-and competing operations refuse the request. A running morph is not
-interrupted by another widget click; the Tools action stops it. Widget
+and competing operations refuse the request. A different saved look on the same exact linked control can retarget a
+running native-only morph without a write at handoff. Every new ramp
+starts at the actual verified readback, and progress starts at zero
+under a new session ID without an aborted frame. Repeating the current
+destination is a no-op (does not reset the clock). Different instruments,
+changed bindings or schemas, external edits, and browser-bound
+transitions retain the busy/ownership guards. The Tools action stops it. Widget
 configuration is persisted and can be edited or duplicated independently
 of the linked control's saved look files. Capture still uses Tools.
 

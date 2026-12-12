@@ -39,7 +39,7 @@ private:
 	QElapsedTimer clock_;
 	QList<Lane> lanes_;
 	QJsonObject record_;
-	QString scope_, status_ = "Idle", target_;
+	QString scope_, status_ = "Idle", target_, mode_;
 	int duration_ = 1500, position_ = 100;
 	QString easing_ = "ease-in-out";
 	bool ready_ = false, exited_ = false, applying_ = false, starting_ = false;
