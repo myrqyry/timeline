@@ -2,6 +2,7 @@
 #include "macro-parameter.h"
 #include "timeline-dock.h"
 #include "media-target.h"
+#include "cue-target-repair.h"
 #include <obs-module.h>
 
 #include <QGraphicsLineItem>
@@ -42,6 +43,8 @@
 #include <QApplication>
 #include <QShortcut>
 #include <QScrollBar>
+#include <QScrollArea>
+#include <QFormLayout>
 #include <QRubberBand>
 #include <QMenu>
 #include <QTimer>
@@ -963,6 +966,11 @@ void TimelineDock::setupUi()
 	settingsMenu->addSeparator();
 	settingsMenu->addAction(obs_module_text("TimelineDock.SaveTimeline"), this, &TimelineDock::onSaveClicked);
 	settingsMenu->addAction(obs_module_text("TimelineDock.LoadTimeline"), this, &TimelineDock::onLoadClicked);
+	auto *repairTargets =
+		settingsMenu->addAction(tr("Repair missing cue targets…"), this, &TimelineDock::repairMissingTargets);
+	repairTargets->setObjectName("timeline-repair-targets");
+	connect(settingsMenu, &QMenu::aboutToShow, this,
+		[this, repairTargets] { repairTargets->setEnabled(timelineReady() && rippleEditAllowed()); });
 	if (storageFilePath.isEmpty()) {
 		bankMenu = settingsMenu->addMenu(tr("Timelines"));
 		bankMenu->setObjectName("timeline-bank-menu");
@@ -3178,6 +3186,126 @@ void TimelineDock::connectItemSignals(TimelineEventItem *item, const QString &ev
 			model->replaceEventById(eventId, updatedEvt);
 		}
 	});
+}
+
+void TimelineDock::repairMissingTargets()
+{
+	if (!timelineReady() || !rippleEditAllowed() || draggingPlayhead || draggingEndMarker)
+		return;
+	const auto generation = documentGeneration.load();
+	// Do not enumerate plugin properties while holding references into the live model.
+	const auto snapshot = model->getEvents();
+	struct Group {
+		std::vector<TimelineEvent> cues;
+		QComboBox *choice = nullptr;
+	};
+	QList<Group> groups;
+	QHash<QString, int> indices;
+	int unsupported = 0;
+	for (const auto &cue : snapshot) {
+		if (!ObsExecutor::hasMissingTarget(cue))
+			continue;
+		const auto key = CueTargetRepair::groupKey(cue);
+		if (key.isEmpty()) {
+			++unsupported;
+			continue;
+		}
+		if (!indices.contains(key)) {
+			indices.insert(key, groups.size());
+			groups.append(Group{});
+		}
+		groups[indices.value(key)].cues.push_back(cue);
+	}
+	if (generation != documentGeneration.load() || !timelineReady())
+		return;
+	if (groups.isEmpty()) {
+		QMessageBox::information(this, tr("Repair cue targets"),
+					 unsupported
+						 ? tr("%1 missing cue(s) require individual editing.").arg(unsupported)
+						 : tr("No missing cue targets found."));
+		return;
+	}
+	QDialog dialog(this);
+	dialog.setObjectName("timeline-repair-dialog");
+	dialog.setWindowTitle(tr("Repair missing cue targets"));
+	dialog.resize(680, 440);
+	auto *layout = new QVBoxLayout(&dialog);
+	auto *intro = new QLabel(tr(
+		"Choose a replacement for each broken target. All cues in a group will be repaired together. Unselected groups are unchanged."));
+	intro->setWordWrap(true);
+	layout->addWidget(intro);
+	if (unsupported) {
+		auto *note = new QLabel(tr("%1 other missing cue(s) require individual editing.").arg(unsupported));
+		note->setWordWrap(true);
+		layout->addWidget(note);
+	}
+	auto *scroll = new QScrollArea;
+	scroll->setWidgetResizable(true);
+	auto *body = new QWidget;
+	auto *form = new QFormLayout(body);
+	form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+	const auto catalog = MacroParameter::targets();
+	QHash<int, CueTargetRepair::Choices> catalogs;
+	for (int i = 0; i < groups.size(); ++i) {
+		auto &group = groups[i];
+		const auto &first = group.cues.front();
+		const auto family = CueTargetRepair::family(first);
+		const int key = int(family);
+		if (!catalogs.contains(key))
+			catalogs.insert(key, CueTargetRepair::choices(family, catalog));
+		group.choice = new QComboBox;
+		group.choice->setObjectName(QString("timeline-repair-target-%1").arg(i));
+		group.choice->addItem(tr("Leave unchanged"), QString());
+		for (const auto &choice : catalogs.value(key)) {
+			bool compatible = std::all_of(group.cues.begin(), group.cues.end(), [&](const auto &cue) {
+				return CueTargetRepair::rebind(cue, choice.id).has_value();
+			});
+			if (compatible)
+				group.choice->addItem(choice.label, choice.id);
+		}
+		auto *label =
+			new QLabel(tr("%1 · %2 cue(s)").arg(CueTargetRepair::groupLabel(first)).arg(group.cues.size()));
+		label->setTextFormat(Qt::PlainText);
+		label->setToolTip(CueTargetRepair::groupKey(first));
+		label->setWordWrap(true);
+		form->addRow(label, group.choice);
+		if (group.choice->count() == 1)
+			group.choice->setToolTip(tr("No compatible replacement is currently available."));
+	}
+	scroll->setWidget(body);
+	layout->addWidget(scroll, 1);
+	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Apply | QDialogButtonBox::Cancel);
+	connect(buttons->button(QDialogButtonBox::Apply), &QPushButton::clicked, &dialog, &QDialog::accept);
+	connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+	layout->addWidget(buttons);
+	if (generation != documentGeneration.load() || !timelineReady() || dialog.exec() != QDialog::Accepted ||
+	    generation != documentGeneration.load() || !timelineReady() || !rippleEditAllowed() || draggingPlayhead ||
+	    draggingEndMarker)
+		return;
+	std::vector<std::pair<TimelineEvent, TimelineEvent>> edits;
+	for (const auto &group : groups) {
+		const auto choice = group.choice->currentData().toString();
+		if (choice.isEmpty())
+			continue;
+		for (const auto &cue : group.cues) {
+			const auto replacement = CueTargetRepair::rebind(cue, choice);
+			if (!replacement || !ObsExecutor::hasMissingTarget(cue)) {
+				QMessageBox::warning(
+					this, tr("Repair cue targets"),
+					tr("A target changed while the dialog was open. No cues were repaired."));
+				return;
+			}
+			edits.emplace_back(cue, *replacement);
+		}
+	}
+	if (edits.empty() || generation != documentGeneration.load() || !timelineReady() || !rippleEditAllowed())
+		return;
+	if (!model->replaceEventsChecked(edits)) {
+		QMessageBox::warning(this, tr("Repair cue targets"),
+				     tr("The timeline changed while the dialog was open. No cues were repaired."));
+		return;
+	}
+	debounceSaveTimer->start();
 }
 
 void TimelineDock::refreshVisibleCueHealth()

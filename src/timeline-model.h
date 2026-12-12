@@ -38,6 +38,8 @@ public:
 	bool removeEventById(const QString &id);
 	bool updateEventTimeById(const QString &id, double newTimeMs);
 	bool replaceEventById(const QString &id, const TimelineEvent &event);
+	// All expected originals must still match; commit as one undo step.
+	bool replaceEventsChecked(const std::vector<std::pair<TimelineEvent, TimelineEvent>> &edits);
 	std::optional<TimelineEvent> findEventById(const QString &id) const;
 
 	// Serialization

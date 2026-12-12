@@ -152,6 +152,7 @@ private:
 	void updateToolbarIcons();
 	void refreshTheme();
 	void refreshVisibleCueHealth();
+	void repairMissingTargets();
 	void updateHistoryControls();
 	void undoEdit();
 	void redoEdit();

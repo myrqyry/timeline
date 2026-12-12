@@ -211,6 +211,25 @@ bool TimelineModel::replaceEventById(const QString &id, const TimelineEvent &eve
 	return true;
 }
 
+bool TimelineModel::replaceEventsChecked(const std::vector<std::pair<TimelineEvent, TimelineEvent>> &edits)
+{
+	auto next = events;
+	QSet<QString> seen;
+	for (const auto &[original, replacement] : edits) {
+		if (original.id.isEmpty() || replacement.id != original.id || seen.contains(original.id))
+			return false;
+		seen.insert(original.id);
+		const auto match =
+			std::find_if(next.begin(), next.end(), [&](const auto &cue) { return cue.id == original.id; });
+		if (match == next.end() || !sameEvent(*match, original) ||
+		    std::find_if(std::next(match), next.end(),
+				 [&](const auto &cue) { return cue.id == original.id; }) != next.end())
+			return false;
+		*match = replacement;
+	}
+	return commitEdit(std::move(next));
+}
+
 std::optional<TimelineEvent> TimelineModel::findEventById(const QString &id) const
 {
 	const int index = findEventIndexById(id);

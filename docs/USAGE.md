@@ -508,6 +508,27 @@ emit `TimelineEvent` and playback status events. Event notifications carry
 the phase, numeric type, source name and time. OBS WebSocket owns
 authentication and transport; Timeline has no separate network listener.
 
+## Repairing missing cue targets
+
+With playback and recording stopped, open Timeline settings → **Repair
+missing cue targets…**. The dialog scans the active timeline, including
+off-screen cues, and groups missing bindings by their stored target
+identity. Choose a compatible replacement for each group, or leave it
+unchanged. Apply repairs all selected groups as one undoable edit.
+
+The repair picker includes scene targets, exact scene items (including
+nested scenes and groups), source/filter UUIDs, controllable media, and
+parameter bindings. Parameter replacements must expose the same property
+key, domain and type and accommodate the original numeric values. Seek
+positions, ramp endpoints/curves, cue timing, durations, ending actions,
+mute state and labels are retained. Scene-switch and conditional-scene
+cues still use their existing name-based runtime format. Unsupported
+missing targets require individual editing.
+
+No cues are executed by the repair dialog. If a selected target disappears
+or a selected cue changes while the dialog is open, no selected repair is
+committed. Repair the selected timeline before moving to another bank.
+
 ## Saving and recovery
 
 Each OBS scene collection contains its own named Timeline bank. Open

@@ -1075,3 +1075,30 @@ Full filesystem caused one staging failure; removed only test-generated
 plugin copies from this turn's scratch, retaining evidence.
 Docs updated. No install/push. Next E-05 bulk target repair; collection
 duplicate UUID remapping and delete/rename edge-case qualification remain.
+
+### E-05 — bulk missing cue target repair
+
+Timeline settings > Repair missing cue targets scans the active timeline
+(including offscreen cues), groups by stored identity and action family,
+and offers explicit collection-wide compatible replacements. Supports
+scene switch/conditional scene destinations (existing name-based format),
+scene-item visibility, filters, media and same-key/domain/type parameter
+bindings, including numeric ramp endpoint range validation. No implicit
+name match; unsupported missing targets require individual editing.
+Retains timing, payload values, duration, easing, labels, mute and ending
+state. Checked model batch compares original cue snapshots, rejects
+duplicate/stale IDs and creates one undo step. Dialog fences collection/
+bank generation, playback and recording, and revalidates selected targets.
+RED missing repair action; GREEN three Qt/libobs tests covering dialog
+cancel/grouping/undo/redo, media seek and parameter point/ramp execution,
+exact scene-item execution and stale/duplicate batch refusal. Initial
+test harness incorrectly rejected accepted dialog and read async media
+seek synchronously; fixed both. Strict OBS32 CTest 6/6, 164 Qt/libobs
+passes, no skips. Native isolated OBS probe 15/15 over initial/restart:
+filter decoy unaffected, visibility and scene switches execute, one-step
+undo/redo, repaired identities persisted. Native fixture staged on
+mounted Windows volume, successful scratch removed. No install/push.
+Remaining: native conditional-scene/parameter/media repair and very large
+catalog performance not separately qualified; scene cues still name-based.
+Next E-07 interruptible morphs; inspect existing ownership guards and
+continuity before changing the engine.

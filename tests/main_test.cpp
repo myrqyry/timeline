@@ -38,6 +38,7 @@
 #include "media-target.h"
 #include "scene-item-target.h"
 #include "filter-target.h"
+#include "cue-target-repair.h"
 #include <obs.hpp>
 #include <stdexcept>
 #include "theme-helpers.h"
@@ -7388,6 +7389,179 @@ private slots:
 		view->horizontalScrollBar()->setValue(100);
 		QCoreApplication::processEvents();
 		QVERIFY(ruler->grab().toImage() != before);
+	}
+
+	void testBulkTargetRepairIsExplicitAndUndoable()
+	{
+		auto *replacement = obs_source_create("test_filter", "Repair destination", nullptr, nullptr);
+		QVERIFY(replacement && source_item);
+		obs_source_filter_add(source_item, replacement);
+		auto cleanup = qScopeGuard([&] {
+			obs_source_filter_remove(source_item, replacement);
+			obs_source_release(replacement);
+		});
+		const auto owner = QString::fromUtf8(obs_source_get_uuid(source_item));
+		const auto target = FilterTarget::encode(owner, QString::fromUtf8(obs_source_get_uuid(replacement)));
+		TimelineEvent a;
+		a.type = TimelineEventType::FilterEnable;
+		a.sourceName = "Missing source";
+		a.filterName = "Missing filter";
+		a.data = FilterTarget::encode(owner, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+		a.timeMs = 1000;
+		a.hasDuration = true;
+		a.durationMs = 500;
+		a.endAction = "disable";
+		a.label = "Keep this label";
+		TimelineEvent b = a;
+		b.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+		b.type = TimelineEventType::FilterDisable;
+		b.endAction = "enable";
+		b.timeMs = 2000;
+		TimelineEvent good = a;
+		good.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+		good.data = target;
+		good.timeMs = 3000;
+		QTemporaryDir dir;
+		TimelineModel seed;
+		seed.addEvents({a, b, good});
+		const auto path = dir.filePath("timeline.json");
+		QVERIFY(TimelineSerialization::saveToFile(path, QJsonObject{{"events", seed.toJson()}}));
+		TimelineDock dock(nullptr, path);
+		auto *model = dock.findChild<TimelineModel *>();
+		auto *repair = dock.findChild<QAction *>("timeline-repair-targets");
+		QVERIFY(model && repair);
+		const auto before = model->toJson();
+		bool grouped = false;
+		auto edit = [&](bool apply) {
+			QTimer::singleShot(0, &dock, [&] {
+				auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+				if (!dialog)
+					return;
+				auto close = qScopeGuard([&] { dialog->reject(); });
+				auto *choice = dialog->findChild<QComboBox *>("timeline-repair-target-0");
+				grouped = choice && choice->currentIndex() == 0 &&
+					  !dialog->findChild<QComboBox *>("timeline-repair-target-1");
+				if (!apply || !grouped)
+					return;
+				int index = choice->findData(target);
+				if (index < 1)
+					return;
+				choice->setCurrentIndex(index);
+				close.dismiss();
+				dialog->accept();
+			});
+			repair->trigger();
+		};
+		edit(false);
+		QVERIFY(grouped);
+		QCOMPARE(model->toJson(), before);
+		QVERIFY(!model->canUndo());
+		edit(true);
+		QVERIFY(grouped);
+		const auto after = model->getEvents();
+		QCOMPARE(after.at(0).data.toString(), target);
+		QCOMPARE(after.at(1).data.toString(), target);
+		QCOMPARE(after.at(0).durationMs, a.durationMs);
+		QCOMPARE(after.at(0).endAction, a.endAction);
+		QCOMPARE(after.at(1).endAction, b.endAction);
+		QCOMPARE(after.at(0).label, a.label);
+		QCOMPARE(after.at(2).data.toString(), target);
+		QVERIFY(!ObsExecutor::hasMissingTarget(after.at(0)));
+		QVERIFY(model->undo());
+		QCOMPARE(model->toJson(), before);
+		QVERIFY(!model->canUndo());
+		QVERIFY(model->redo());
+		QCOMPARE(model->getEvents().at(1).data.toString(), target);
+	}
+
+	void testBulkRepairPreservesParameterAndMediaPayloads()
+	{
+		OBSSourceAutoRelease parameter(
+			obs_source_create("timeline_parameter_probe", "Repair parameter", nullptr, nullptr));
+		OBSSourceAutoRelease media(obs_source_create("timeline_media_probe", "Repair media", nullptr, nullptr));
+		QVERIFY(parameter && media);
+		auto cleanup = qScopeGuard([&] {
+			obs_source_remove(parameter);
+			obs_source_remove(media);
+		});
+		const auto parameterId = QString::fromUtf8(obs_source_get_uuid(parameter));
+		const auto mediaId = QString::fromUtf8(obs_source_get_uuid(media));
+		const auto missing = QString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+		TimelineEvent point;
+		point.type = TimelineEventType::SetParameterValue;
+		MacroParameterBinding old{missing, {}, "gain", MacroParameterType::Float};
+		point.data = MacroParameter::encodeValue({old, .25});
+		TimelineEvent ramp = point;
+		ramp.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+		ramp.hasDuration = true;
+		ramp.durationMs = 800;
+		ramp.data = MacroParameter::encodeRamp({{old, .25}, .75, "ease-in-out"});
+		QCOMPARE(CueTargetRepair::groupKey(point), CueTargetRepair::groupKey(ramp));
+		const auto id = CueTargetRepair::tuple({parameterId, ""});
+		auto a = CueTargetRepair::rebind(point, id);
+		auto b = CueTargetRepair::rebind(ramp, id);
+		QVERIFY(a && b);
+		const auto value = MacroParameter::decodeValue(a->data.toString());
+		const auto shape = MacroParameter::decodeRamp(b->data.toString());
+		QVERIFY(value && shape);
+		QCOMPARE(value->binding.sourceUuid, parameterId);
+		QCOMPARE(value->value.toDouble(), .25);
+		QCOMPARE(shape->start.binding.sourceUuid, parameterId);
+		QCOMPARE(shape->end, .75);
+		QCOMPARE(shape->easing, QString("ease-in-out"));
+		QCOMPARE(b->durationMs, ramp.durationMs);
+		ramp.data = MacroParameter::encodeRamp({{old, .25}, 99999., "linear"});
+		QVERIFY(!CueTargetRepair::rebind(ramp, id));
+		QVERIFY(!CueTargetRepair::rebind(point, CueTargetRepair::tuple({mediaId, ""})));
+		TimelineEvent seek;
+		seek.type = TimelineEventType::MediaSeekTo;
+		seek.data = MediaTarget::encode(missing, 12345);
+		auto repaired = CueTargetRepair::rebind(seek, mediaId);
+		QVERIFY(repaired);
+		QCOMPARE(MediaTarget::decode(repaired->data.toString()).positionMs, qint64(12345));
+		QVERIFY(!CueTargetRepair::rebind(seek, parameterId));
+		ObsExecutor executor;
+		executor.executeEventStart(*a);
+		QTRY_VERIFY(MacroParameter::read(value->binding).has_value());
+		QCOMPARE(*MacroParameter::read(value->binding), .25);
+		executor.executeParameterProgress(*b, 1.0);
+		QTRY_VERIFY(std::abs(MacroParameter::read(value->binding).value_or(0) - .75) < .001);
+		executor.executeEventStart(*repaired);
+		QTRY_COMPARE(obs_source_media_get_time(media), int64_t(12345));
+	}
+
+	void testBulkRepairExactSceneItemAndStaleBatch()
+	{
+		auto *scene = obs_scene_from_source(scene1);
+		QVERIFY(scene && source_item);
+		auto *item = obs_scene_add(scene, source_item);
+		QVERIFY(item);
+		auto cleanup = qScopeGuard([&] { obs_sceneitem_remove(item); });
+		TimelineEvent a;
+		a.type = TimelineEventType::SourceHide;
+		a.data = "scene-item:v1:missing:1:missing";
+		TimelineEvent b = a;
+		b.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+		b.timeMs = 100;
+		const auto key = SceneItemTarget::key(scene, item);
+		const auto repairedA = CueTargetRepair::rebind(a, key);
+		const auto repairedB = CueTargetRepair::rebind(b, key);
+		QVERIFY(repairedA && repairedB);
+		TimelineModel model;
+		model.setHistoryEnabled(true);
+		model.addEvents({a, b});
+		auto changed = b;
+		changed.label = "Concurrent edit";
+		QVERIFY(model.replaceEventById(b.id, changed));
+		const auto before = model.toJson();
+		QVERIFY(!model.replaceEventsChecked({{a, *repairedA}, {b, *repairedB}}));
+		QCOMPARE(model.toJson(), before);
+		QVERIFY(!model.replaceEventsChecked({{a, *repairedA}, {a, *repairedA}}));
+		QCOMPARE(model.toJson(), before);
+		ObsExecutor executor;
+		obs_sceneitem_set_visible(item, true);
+		executor.executeEventStart(*repairedA);
+		QVERIFY(!obs_sceneitem_visible(item));
 	}
 
 	void testTimelineTargetHealthTracksExactFilterRemovalAndRecovery()
