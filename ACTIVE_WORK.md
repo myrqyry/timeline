@@ -843,3 +843,23 @@ tests passed, including detached edits/removal, silent bulk operations and
 reload. OBS32 Linux build, strict Xvfb CTest 5/5 (43.53 s), 158 Qt/libobs
 passes, zero failures/skips. E-22 steady-state objective implemented;
 native timing/profiling and E-21 remain open. No install or push.
+
+### E-21 — operation-scoped property schema reuse
+
+A provider's get_properties can depend on internal state; OBS video updates
+can be deferred and update_properties is explicitly signaled by providers.
+Do not use a cross-tick TTL or notification-only cache for arbitrary providers.
+Reuse a fresh schema per resolved source in synchronous linked-value mapping
+and morph lane preflight; same-source XY validates both axes against one
+fresh schema before its single settings patch. Separate writes still resolve
+and validate live properties. Morph preflight keeps a stable lane snapshot
+and checks the generation after provider calls.
+
+RED: real libobs probe measured two property enumerations for same-source
+linked mapping; GREEN: one enumeration for mapping, batch describe, and
+same-source XY, and silent property disappearance refused by the next
+preflight and by both individual and paired writes. Strict OBS32 Linux Xvfb
+CTest 5/5, 159 Qt/libobs passes, zero failures/skips (43.58 s); final morph
+generation guard compiled into the plugin. Native morph timing, provider
+specific cross-tick cache eligibility, and other platforms remain unverified.
+No normal profile changes, installation or push.

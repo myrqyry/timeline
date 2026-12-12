@@ -85,6 +85,8 @@ std::optional<int> toggleStateForValue(const Spec &spec, const ToggleValues &val
 QList<Target> targets();
 QList<Spec> properties(const MacroParameterBinding &binding);
 std::optional<Spec> describe(const MacroParameterBinding &binding);
+// Fresh, synchronous preflight; one property enumeration per source.
+QList<std::optional<Spec>> describeMany(const QList<MacroParameterBinding> &bindings);
 std::optional<double> read(const MacroParameterBinding &binding);
 bool write(const MacroParameterBinding &binding, double value, bool skipUnchanged = false);
 bool numericPair(const MacroParameterBinding &x, const MacroParameterBinding &y);

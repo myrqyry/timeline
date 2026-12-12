@@ -458,18 +458,28 @@ void ProductionMorph::tick()
 	}
 	// Preflight every lane before any write, and reject manual or external
 	// changes rather than fighting the operator. Exact schema must still match.
-	for (const auto &lane : lanes_) {
-		const auto spec = MacroParameter::describe(lane.ramp.start.binding);
+	// Copy before provider calls: synchronous callbacks may stop the morph.
+	const auto revision = generation_;
+	const auto snapshot = lanes_;
+	QList<MacroParameterBinding> bindings;
+	bindings.reserve(snapshot.size());
+	for (const auto &lane : snapshot)
+		bindings.append(lane.ramp.start.binding);
+	const auto specs = MacroParameter::describeMany(bindings);
+	if (generation_ != revision)
+		return;
+	for (qsizetype i = 0; i < snapshot.size(); ++i) {
+		const auto &lane = snapshot.at(i);
+		const auto &spec = specs.at(i);
 		const auto actual = MacroParameter::read(lane.ramp.start.binding);
+		if (generation_ != revision)
+			return;
 		if (!spec || !(*spec == lane.spec) || !actual || std::abs(*actual - lane.last) > 1e-6) {
 			stop("Target changed externally or disappeared");
 			return;
 		}
 	}
-	const auto revision = generation_;
 	const double progress = std::min(1.0, double(clock_.elapsed()) / duration_);
-	// Copy because synchronous provider callbacks may stop the morph.
-	const auto snapshot = lanes_;
 	applying_ = true;
 	for (const auto &lane : snapshot) {
 		if (generation_ != revision)

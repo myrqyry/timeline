@@ -4093,6 +4093,53 @@ private slots:
 		QCOMPARE(MacroParameter::read(second).value(), 6.0);
 	}
 
+	void testMacroPropertySchemaReuseAndFreshWrites()
+	{
+		auto *source = obs_source_create("timeline_parameter_probe", "Schema reuse", nullptr, nullptr);
+		QVERIFY(source);
+		auto cleanup = qScopeGuard([&] {
+			obs_source_remove(source);
+			obs_source_release(source);
+		});
+		auto *probe = static_cast<ParameterProbe *>(obs_obj_get_data(source));
+		QVERIFY(probe);
+		const MacroParameterBinding gain{QString::fromUtf8(obs_source_get_uuid(source)),
+						 {},
+						 "gain",
+						 MacroParameterType::Float};
+		const MacroParameterBinding count{gain.sourceUuid, {}, "count", MacroParameterType::Integer};
+		const QList<MacroParameter::LinkedMapping> links{{count, 0, 100, "linear"}};
+		probe->propertyReads = 0;
+		const auto values = MacroParameter::linkedValues(gain, 0, links);
+		QVERIFY(values);
+		QCOMPARE(values->size(), 2);
+		QCOMPARE(values->at(1).value.toDouble(), 6.0);
+		QCOMPARE(probe->propertyReads.load(), 1);
+		probe->propertyReads = 0;
+		const auto specs = MacroParameter::describeMany({gain, count});
+		QCOMPARE(specs.size(), 2);
+		QVERIFY(specs.at(0) && specs.at(1));
+		QCOMPARE(specs.at(0)->key, gain.key);
+		QCOMPARE(specs.at(1)->key, count.key);
+		QCOMPARE(probe->propertyReads.load(), 1);
+		probe->propertyReads = 0;
+		QVERIFY(MacroParameter::writePair(gain, 0.5, count, 8));
+		QCOMPARE(probe->propertyReads.load(), 1);
+		QCOMPARE(MacroParameter::read(gain).value(), 0.5);
+		QCOMPARE(MacroParameter::read(count).value(), 8.0);
+		QTRY_COMPARE(probe->count.load(), 8);
+		// A provider can change its schema without a settings/property signal.
+		probe->enabled = false;
+		const auto changed = MacroParameter::describeMany({gain, count});
+		QVERIFY(!changed.at(0) && changed.at(1));
+		QVERIFY(!MacroParameter::linkedValues(gain, 0, links));
+		QVERIFY(!MacroParameter::write(gain, -0.5));
+		QVERIFY(!MacroParameter::writePair(gain, -0.5, count, 2));
+		QCOMPARE(MacroParameter::read(count).value(), 8.0);
+		probe->enabled = true;
+		QVERIFY(MacroParameter::linkedValues(gain, 0, links));
+	}
+
 	void testMacroXYPadPairBindingsAndGeometry()
 	{
 		auto *source = obs_source_create("timeline_parameter_probe", "XY target", nullptr, nullptr);

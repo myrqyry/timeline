@@ -4,6 +4,7 @@
 #include <obs.h>
 #include <obs-audio-controls.h>
 #include <QSet>
+#include <QHash>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
@@ -11,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <vector>
 
 namespace {
 using Source = std::unique_ptr<obs_source_t, decltype(&obs_source_release)>;
@@ -210,16 +212,51 @@ QList<MacroParameter::Spec> propertiesFor(obs_source_t *source, bool includeMixe
 	return result;
 }
 
-std::optional<MacroParameter::Spec> describeFor(obs_source_t *source, const MacroParameterBinding &binding)
+std::optional<MacroParameter::Spec> findSpec(const QList<MacroParameter::Spec> &specs,
+					     const MacroParameterBinding &binding)
 {
-	const auto specs = binding.domain == "mixer" ? (binding.filterUuid.isEmpty() ? mixerProperties(source)
-										     : QList<MacroParameter::Spec>{})
-						     : propertiesFor(source, false);
 	for (const auto &spec : specs)
 		if (spec.key == binding.key && spec.type == binding.type && spec.domain == binding.domain)
 			return spec;
 	return std::nullopt;
 }
+
+std::optional<MacroParameter::Spec> describeFor(obs_source_t *source, const MacroParameterBinding &binding)
+{
+	const auto specs = binding.domain == "mixer" ? (binding.filterUuid.isEmpty() ? mixerProperties(source)
+										     : QList<MacroParameter::Spec>{})
+						     : propertiesFor(source, false);
+	return findSpec(specs, binding);
+}
+
+// One synchronous, read-only preflight. Keep the resolved sources alive so
+// pointer identity cannot be recycled within the pass. Never reuse across
+// writes, timer ticks, or provider changes.
+class SchemaPass {
+public:
+	std::optional<MacroParameter::Spec> describe(const MacroParameterBinding &binding)
+	{
+		if (binding.domain == "transform")
+			return SceneItemTarget::exists(binding.sourceUuid) ? transformSpec(binding) : std::nullopt;
+		auto source = resolve(binding);
+		if (!source)
+			return std::nullopt;
+		if (!binding.domain.isEmpty())
+			return describeFor(source.get(), binding);
+		auto *key = source.get();
+		auto it = schemas.constFind(key);
+		if (it == schemas.cend()) {
+			sources.push_back(std::move(source));
+			schemas.insert(key, propertiesFor(key, false));
+			it = schemas.constFind(key);
+		}
+		return findSpec(it.value(), binding);
+	}
+
+private:
+	std::vector<Source> sources;
+	QHash<obs_source_t *, QList<MacroParameter::Spec>> schemas;
+};
 } // namespace
 
 namespace MacroParameter {
@@ -494,6 +531,16 @@ std::optional<Spec> describe(const MacroParameterBinding &binding)
 	auto source = resolve(binding);
 	return describeFor(source.get(), binding);
 }
+QList<std::optional<Spec>> describeMany(const QList<MacroParameterBinding> &bindings)
+{
+	SchemaPass pass;
+	QList<std::optional<Spec>> result;
+	result.reserve(bindings.size());
+	for (const auto &binding : bindings)
+		result.append(pass.describe(binding));
+	return result;
+}
+
 std::optional<double> read(const MacroParameterBinding &binding)
 {
 	if (binding.domain == "transform")
@@ -636,7 +683,8 @@ std::optional<QList<DefinedValue>> linkedValues(const MacroParameterBinding &pri
 {
 	if (links.isEmpty() || !validLinks(primary, links) || !std::isfinite(value))
 		return std::nullopt;
-	const auto spec = describe(primary);
+	SchemaPass pass;
+	const auto spec = pass.describe(primary);
 	if (!spec || spec->steps() <= 0)
 		return std::nullopt;
 	const int index = std::clamp(spec->indexOf(value), 0, spec->steps());
@@ -644,7 +692,7 @@ std::optional<QList<DefinedValue>> linkedValues(const MacroParameterBinding &pri
 	const double position = double(index) / spec->steps();
 	QList<DefinedValue> writes{{primary, quantized}};
 	for (const auto &link : links) {
-		const auto target = describe(link.binding);
+		const auto target = pass.describe(link.binding);
 		if (!target || target->steps() <= 0)
 			return std::nullopt;
 		const double percent = rampValue({{link.binding, link.from}, link.to, link.curve}, position);
@@ -668,13 +716,19 @@ bool writePair(const MacroParameterBinding &x, double xValue, const MacroParamet
 	// Validate both axes before touching either target.
 	auto xSource = resolve(x);
 	auto ySource = resolve(y);
-	const auto xs = describeFor(xSource.get(), x);
-	const auto ys = describeFor(ySource.get(), y);
+	if (!xSource || !ySource)
+		return false;
+	const bool sameSettings = xSource.get() == ySource.get() && x.domain.isEmpty() && y.domain.isEmpty();
+	// A single snapshot is sufficient for the single settings patch.
+	// For separate destinations, keep independent validation before writes.
+	const auto sharedSpecs = sameSettings ? propertiesFor(xSource.get(), false) : QList<Spec>{};
+	const auto xs = sameSettings ? findSpec(sharedSpecs, x) : describeFor(xSource.get(), x);
+	const auto ys = sameSettings ? findSpec(sharedSpecs, y) : describeFor(ySource.get(), y);
 	if (!xs || !ys)
 		return false;
 	xValue = xs->valueAt(xs->indexOf(xValue));
 	yValue = ys->valueAt(ys->indexOf(yValue));
-	if (xSource.get() == ySource.get() && x.domain.isEmpty() && y.domain.isEmpty()) {
+	if (sameSettings) {
 		// One settings update for paired uniforms on the same source/filter.
 		Data patch(obs_data_create(), obs_data_release);
 		if (!patch)
