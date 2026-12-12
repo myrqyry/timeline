@@ -66,5 +66,38 @@ int main(int argc, char **argv)
 	check("invalid_wrapper", !migrateLegacyRule(with(v12, 12, {{"outcomeVersion", 13}})));
 	check("viewer_followup_refused", !migrateLegacyRule(with(v13, 13, {{"then", QJsonArray{visibility}}})));
 	check("v1_malformed_kind_refused", !migrateLegacyRule(with(base, 1, {{"kind", "timeline"}})));
+	RuleCollection collection;
+	auto extended = base;
+	extended["futureMetadata"] = QJsonObject{{"label", "keep"}};
+	const QJsonArray records{extended, v13, v4, v5, v6, v7};
+	check("collection_load", collection.replace(records));
+	check("legacy_metadata_retained", collection.records() == records);
+	check("typed_order", collection.rules().size() == records.size() &&
+				     collection.rules().at(2).trigger.kind == TriggerKind::Hotkey);
+	const auto chat = collection.matchSocial("twitch", "room", false, "123", "!go");
+	check("exact_chat", chat.action == 0 && chat.viewer == -1);
+	const auto points = collection.matchSocial("kick", "room", false, "7", "!go");
+	check("viewer_chat", points.action == -1 && points.viewer == 1);
+	check("wrong_actor", collection.matchSocial("twitch", "room", false, "wrong", "!go").action == -1);
+	check("wrong_channel", collection.matchSocial("twitch", "other", false, "123", "!go").action == -1);
+	check("wrong_command", collection.matchSocial("twitch", "room", false, "123", "!GO").action == -1);
+	check("reward", collection.matchSocial("twitch", "room", true, "7", "abc").action == 4);
+	check("duplicate_refused_transactionally",
+	      !collection.replace({base, base}) && collection.records() == records);
+	check("bad_version_refused_transactionally",
+	      !collection.replace({base, with(v13, 99, {})}) && collection.records() == records);
+	auto disabled = base;
+	disabled["enabled"] = false;
+	auto sameRoomViewer = v13;
+	sameRoomViewer["platform"] = "twitch";
+	check("coexisting_viewer_and_action",
+	      collection.replace({base, sameRoomViewer}) &&
+		      collection.matchSocial("twitch", "room", false, "123", "!go").action == 0 &&
+		      collection.matchSocial("twitch", "room", false, "123", "!go").viewer == 1);
+	check("disabled_not_matched",
+	      collection.replace({disabled}) &&
+		      collection.matchSocial("twitch", "room", false, "123", "!go").action == -1);
+	check("clear_replaces_both",
+	      collection.replace({}) && collection.records().isEmpty() && collection.rules().isEmpty());
 	return failures ? 1 : 0;
 }

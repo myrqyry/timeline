@@ -40,4 +40,26 @@ struct Rule {
 
 bool validFollowups(const QJsonValue &value);
 std::optional<Rule> migrateLegacyRule(const QJsonObject &rule);
+QString matchKey(const Trigger &trigger);
+
+struct SocialMatch {
+	int action = -1;
+	int viewer = -1;
+};
+
+// Keep the original records for the editor and persistence, and decode
+// atomically at the boundary. Runtime consumers only see validated rules.
+class RuleCollection {
+public:
+	static constexpr int capacity = 32;
+	bool replace(const QJsonArray &records);
+	const QJsonArray &records() const { return records_; }
+	const QList<Rule> &rules() const { return rules_; }
+	SocialMatch matchSocial(const QString &platform, const QString &channel, bool reward, const QString &actor,
+				const QString &commandOrReward) const;
+
+private:
+	QJsonArray records_;
+	QList<Rule> rules_;
+};
 } // namespace AutomationRule

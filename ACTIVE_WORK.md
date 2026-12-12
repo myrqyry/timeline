@@ -885,3 +885,19 @@ probe initial+restart 21/21 assertions; tail/recovery probe initial+restart
 admission, sequence completion, cancellation, failure recovery and saved
 rule restart. Other native trigger families and platforms not rerun yet.
 No install or push.
+
+### E-41 — typed rule collection and trigger matching
+
+RuleCollection now validates and decodes all records at the load/edit
+boundary, atomically replacing both typed rules and original legacy JSON.
+Runtime trigger matching (social, reward, hotkey, timer, lifecycle, media),
+viewer admission and dispatch use the typed rules without repeated legacy
+decoding. Duplicate identity rules and invalid replacements are refused;
+the legacy editor and persistence envelope and invalid raw recovery remain.
+RED missing collection API; GREEN 34 migration/collection assertions.
+OBS32 build and strict Xvfb CTest 6/6, 159 Qt/libobs passes, zero skips/fails.
+Isolated native OBS: chat/hotkey/legacy 70, viewer 8, reward 10, timer 10,
+lifecycle 16, media 12, branch 21, tail/recovery 30, Streamer.bot 9:
+186 assertions passed in total. Successful scratch directories removed.
+E-41 runtime migration complete; new persistence schema not required for
+this checkpoint. Next E-42 action vocabulary. No install or push.

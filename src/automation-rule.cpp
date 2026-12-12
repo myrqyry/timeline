@@ -281,4 +281,80 @@ std::optional<Rule> migrateLegacyRule(const QJsonObject &value)
 	rule.onFalseFailure = decodeActions(value["otherwiseFailure"]);
 	return rule;
 }
+
+QString matchKey(const Trigger &t)
+{
+	auto tuple = [](const QJsonArray &a) {
+		return QString::fromUtf8(QJsonDocument(a).toJson(QJsonDocument::Compact));
+	};
+	switch (t.kind) {
+	case TriggerKind::Hotkey:
+		return QString("hotkey:%1").arg(t.slot);
+	case TriggerKind::Timer:
+		return "timer:" + t.timerName;
+	case TriggerKind::Lifecycle:
+		return "lifecycle:" + t.event;
+	case TriggerKind::Media:
+		return "media:" + t.mediaSource + ":" + t.event;
+	case TriggerKind::ViewerChat:
+		return "viewer-chat:" + tuple({t.platform, t.channel, t.command});
+	case TriggerKind::Reward:
+		return "reward:" + tuple({t.platform, t.channel, t.rewardId});
+	case TriggerKind::Chat:
+		return tuple({t.platform, t.channel, t.user, t.command});
+	}
+	return {};
+}
+
+bool RuleCollection::replace(const QJsonArray &records)
+{
+	if (records.size() > capacity ||
+	    QJsonDocument(QJsonObject{{"version", 2}, {"rules", records}}).toJson(QJsonDocument::Compact).size() >
+		    65536)
+		return false;
+	QList<Rule> next;
+	QSet<QString> keys;
+	next.reserve(records.size());
+	for (const auto entry : records) {
+		if (!entry.isObject())
+			return false;
+		const auto decoded = migrateLegacyRule(entry.toObject());
+		if (!decoded)
+			return false;
+		const auto key = matchKey(decoded->trigger);
+		if (keys.contains(key))
+			return false;
+		keys.insert(key);
+		next.append(*decoded);
+	}
+	records_ = records;
+	rules_ = std::move(next);
+	return true;
+}
+
+SocialMatch RuleCollection::matchSocial(const QString &platform, const QString &channel, bool reward,
+					const QString &actor, const QString &commandOrReward) const
+{
+	SocialMatch result;
+	for (int i = 0; i < rules_.size(); ++i) {
+		const auto &rule = rules_.at(i);
+		const auto &t = rule.trigger;
+		if (!rule.enabled || t.platform != platform || t.channel != channel)
+			continue;
+		const bool viewer = rule.primary.kind == ActionKind::ViewerCounter;
+		const bool match = reward   ? t.kind == TriggerKind::Reward && t.rewardId == commandOrReward
+				   : viewer ? t.kind == TriggerKind::ViewerChat && t.command == commandOrReward
+					    : t.kind == TriggerKind::Chat && t.user == actor &&
+						      t.command == commandOrReward;
+		if (!match)
+			continue;
+		if (viewer) {
+			if (ViewerCounters::validIdentity(actor))
+				result.viewer = i;
+		} else {
+			result.action = i;
+		}
+	}
+	return result;
+}
 } // namespace AutomationRule

@@ -34,7 +34,7 @@ private:
 	void invalidate();
 	void receive(calldata_t *data);
 	void receiveEvent(const QJsonObject &event, bool external);
-	void dispatch(int index, const QJsonObject &rule);
+	void dispatch(int index, const AutomationRule::Rule &rule);
 	bool preflightChain(const QList<AutomationRule::Action> &chain) const;
 	void applyChain(const QList<AutomationRule::Action> &chain, const QString &scope, quint64 generation);
 	void suspendInputs();
@@ -66,14 +66,13 @@ private:
 	static void mediaSignal(void *ptr, calldata_t *);
 	void disconnectMedia();
 	void bindMedia();
-	bool mediaStateMatches(int index, const QJsonObject &rule) const;
+	bool mediaStateMatches(int index, const AutomationRule::Rule &rule) const;
 
 	// Odd = suspended; even = accepting. Every transition invalidates old callbacks.
 	std::atomic<quint64> hotkeyEpoch_{1};
 	static void signal(void *ptr, const char *name, calldata_t *data);
 	static void frontend(enum obs_frontend_event event, void *ptr);
 	static void save(obs_data_t *data, bool saving, void *ptr);
-	static bool validRule(const QJsonObject &rule);
 	Run run_;
 	StreamerbotInput streamerbot_;
 	QPointer<QAction> menu_, inspectorMenu_;
@@ -89,9 +88,9 @@ private:
 		QJsonValue amount;
 	};
 	QList<ViewerUpdate> viewerPending_;
-	void enqueueViewer(const QJsonObject &rule, const QJsonObject &actor);
+	void enqueueViewer(const AutomationRule::Rule &rule, const QJsonObject &actor);
 
-	QJsonArray rules_;
+	AutomationRule::RuleCollection rules_;
 	QByteArray invalidSaved_;
 	QElapsedTimer clock_;
 	QQueue<QString> seenOrder_;

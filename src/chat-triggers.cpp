@@ -250,7 +250,7 @@ private:
 constexpr auto variablesKey = "timeline_automation_variables_v1";
 constexpr auto viewerCountersKey = "timeline_viewer_counters_v1";
 constexpr auto storageKey = "timeline_chat_trigger_v1";
-constexpr int maxRules = 32;
+constexpr int maxRules = AutomationRule::RuleCollection::capacity;
 constexpr auto eventName = "chatterino7_chat_event_v1";
 struct LifecycleEvent {
 	obs_frontend_event event;
@@ -313,28 +313,6 @@ bool followupsAvailable(const QJsonObject &rule, const char *key)
 		if (!actionAvailable(step.toObject()))
 			return false;
 	return true;
-}
-QString matchKey(const QJsonObject &rule)
-{
-	if (rule["trigger"] == "hotkey")
-		return QString("hotkey:%1").arg(rule["slot"].toInt());
-	if (rule["trigger"] == "timer")
-		return "timer:" + rule["timerName"].toString();
-	if (rule["trigger"] == "lifecycle")
-		return "lifecycle:" + rule["event"].toString();
-	if (rule["trigger"] == "media")
-		return "media:" + rule["mediaSource"].toString() + ":" + rule["event"].toString();
-	if (rule["trigger"] == "viewer-chat")
-		return "viewer-chat:" +
-		       QString::fromUtf8(QJsonDocument(QJsonArray{rule["platform"], rule["channel"], rule["command"]})
-						 .toJson(QJsonDocument::Compact));
-	if (rule["trigger"] == "reward")
-		return "reward:" +
-		       QString::fromUtf8(QJsonDocument(QJsonArray{rule["platform"], rule["channel"], rule["rewardId"]})
-						 .toJson(QJsonDocument::Compact));
-	return QString::fromUtf8(
-		QJsonDocument(QJsonArray{rule["platform"], rule["channel"], rule["user"], rule["command"]})
-			.toJson(QJsonDocument::Compact));
 }
 QString collection()
 {
@@ -408,10 +386,6 @@ ChatTriggers::~ChatTriggers()
 	if (inspectorMenu_)
 		delete inspectorMenu_.data();
 }
-bool ChatTriggers::validRule(const QJsonObject &rule)
-{
-	return AutomationRule::migrateLegacyRule(rule).has_value();
-}
 void ChatTriggers::suspendInputs()
 {
 	streamerbot_.stop();
@@ -434,15 +408,14 @@ void ChatTriggers::resumeInputs()
 	intervalTimer_.stop();
 	timerDue_.clear();
 	const auto now = clock_.elapsed();
-	for (int i = 0; i < rules_.size(); ++i) {
-		const auto rule = rules_.at(i).toObject();
-		if (rule["enabled"].toBool() && rule["trigger"] == "timer")
-			timerDue_.insert(i, now + qint64(rule["seconds"].toInt()) * 1000);
+	for (int i = 0; i < rules_.rules().size(); ++i) {
+		const auto rule = rules_.rules().at(i);
+		if (rule.enabled && rule.trigger.kind == AutomationRule::TriggerKind::Timer)
+			timerDue_.insert(i, now + qint64(rule.trigger.seconds) * 1000);
 	}
 	armTimer();
-	for (const auto &entry : rules_) {
-		const auto rule = entry.toObject();
-		if (rule["enabled"].toBool() && streamerbot_.matches(rule["platform"].toString(), rule["channel"].toString())) {
+	for (const auto &rule : rules_.rules()) {
+		if (rule.enabled && streamerbot_.matches(rule.trigger.platform, rule.trigger.channel)) {
 			streamerbot_.start();
 			break;
 		}
@@ -464,15 +437,15 @@ void ChatTriggers::disconnectMedia()
 
 void ChatTriggers::bindMedia()
 {
-	for (int i = 0; i < rules_.size() && i < int(mediaSlots_.size()); ++i) {
-		const auto rule = rules_.at(i).toObject();
-		if (!rule["enabled"].toBool() || rule["trigger"] != "media")
+	for (int i = 0; i < rules_.rules().size() && i < int(mediaSlots_.size()); ++i) {
+		const auto rule = rules_.rules().at(i);
+		if (!rule.enabled || rule.trigger.kind != AutomationRule::TriggerKind::Media)
 			continue;
 		auto &slot = mediaSlots_[i];
-		OBSSourceAutoRelease source(obs_get_source_by_uuid(qPrintable(rule["mediaSource"].toString())));
+		OBSSourceAutoRelease source(obs_get_source_by_uuid(qPrintable(rule.trigger.mediaSource)));
 		if (!controllableMedia(source))
 			continue;
-		const auto *name = mediaSignalName(rule["event"].toString());
+		const auto *name = mediaSignalName(rule.trigger.event);
 		auto *handler = obs_source_get_signal_handler(source);
 		if (!handler || !name)
 			continue;
@@ -485,7 +458,7 @@ void ChatTriggers::bindMedia()
 	}
 }
 
-bool ChatTriggers::mediaStateMatches(int index, const QJsonObject &rule) const
+bool ChatTriggers::mediaStateMatches(int index, const AutomationRule::Rule &rule) const
 {
 	if (index < 0 || index >= int(mediaSlots_.size()))
 		return false;
@@ -493,11 +466,11 @@ bool ChatTriggers::mediaStateMatches(int index, const QJsonObject &rule) const
 	if (!slot.source)
 		return false;
 	OBSSourceAutoRelease source(obs_weak_source_get_source(slot.source));
-	if (!controllableMedia(source) || QString::fromUtf8(obs_source_get_uuid(source)) != rule["mediaSource"].toString())
+	if (!controllableMedia(source) || QString::fromUtf8(obs_source_get_uuid(source)) != rule.trigger.mediaSource)
 		return false;
 	const auto state = obs_source_media_get_state(source);
 	// A stop, error, or replacement must not be interpreted as completion.
-	return rule["event"] == "media-ended" ? state == OBS_MEDIA_STATE_ENDED
+	return rule.trigger.event == "media-ended" ? state == OBS_MEDIA_STATE_ENDED
 					     : state == OBS_MEDIA_STATE_PLAYING;
 }
 
@@ -517,10 +490,10 @@ void ChatTriggers::mediaSignal(void *ptr, calldata_t *)
 			auto expected = epoch;
 			if (!slot.pendingEpoch.compare_exchange_strong(expected, 0) ||
 			    self->hotkeyEpoch_.load() != epoch || !self->ready_ || self->dialog_ ||
-			    slot.index >= self->rules_.size())
+			    slot.index >= self->rules_.rules().size())
 				return;
-			const auto rule = self->rules_.at(slot.index).toObject();
-			if (rule["enabled"].toBool() && rule["trigger"] == "media" &&
+			const auto rule = self->rules_.rules().at(slot.index);
+			if (rule.enabled && rule.trigger.kind == AutomationRule::TriggerKind::Media &&
 			    self->mediaStateMatches(slot.index, rule))
 				self->dispatch(slot.index, rule);
 		},
@@ -545,12 +518,12 @@ void ChatTriggers::timerTick()
 	}
 	const auto now = clock_.elapsed();
 	// At most one delivery per due rule. Never replay missed intervals.
-	for (int i = 0; i < rules_.size(); ++i) {
+	for (int i = 0; i < rules_.rules().size(); ++i) {
 		auto due = timerDue_.find(i);
 		if (due == timerDue_.end() || due.value() > now)
 			continue;
-		const auto rule = rules_.at(i).toObject();
-		due.value() = now + qint64(rule["seconds"].toInt()) * 1000;
+		const auto rule = rules_.rules().at(i);
+		due.value() = now + qint64(rule.trigger.seconds) * 1000;
 		dispatch(i, rule);
 	}
 	armTimer();
@@ -571,10 +544,10 @@ void ChatTriggers::hotkey(void *ptr, obs_hotkey_id, obs_hotkey_t *, bool pressed
 			slot.pending.store(false);
 			if (self->hotkeyEpoch_.load() != epoch || !self->ready_ || self->dialog_)
 				return;
-			for (int i = 0; i < self->rules_.size(); ++i) {
-				const auto rule = self->rules_.at(i).toObject();
-				if (rule["enabled"].toBool() && rule["trigger"] == "hotkey" &&
-				    rule["slot"] == slot.slot) {
+			for (int i = 0; i < self->rules_.rules().size(); ++i) {
+				const auto rule = self->rules_.rules().at(i);
+				if (rule.enabled && rule.trigger.kind == AutomationRule::TriggerKind::Hotkey &&
+				    rule.trigger.slot == slot.slot) {
 					self->dispatch(i, rule);
 					break;
 				}
@@ -613,8 +586,8 @@ QString ChatTriggers::traceSnapshot() const
 	QStringList rows;
 	rows << QString("Automation: %1").arg(!ready_ ? "not ready" : dialog_ ? "editing (paused)" :
 		obs_frontend_preview_program_mode_active() ? "Studio Mode (paused)" : "ready");
-	rows << QString("Enabled rules: %1 / %2").arg(std::count_if(rules_.constBegin(), rules_.constEnd(),
-		[](const QJsonValue &value) { return value.toObject()["enabled"].toBool(); })).arg(rules_.size());
+	rows << QString("Enabled rules: %1 / %2").arg(std::count_if(rules_.rules().constBegin(), rules_.rules().constEnd(),
+		[](const AutomationRule::Rule &value) { return value.enabled; })).arg(rules_.rules().size());
 	static const char *labels[] = {"Social events received", "Input paused", "No rules configured",
 		"Malformed event", "Non-live event", "Unsupported or stale event", "No matching rule", "Duplicate event",
 		"Viewer updates queued", "Viewer updates applied", "Viewer updates refused", "Viewer updates cancelled",
@@ -693,7 +666,7 @@ void ChatTriggers::open()
 	auto *conditionForm = canvas->addNode("2  Condition", "automation-condition-node");
 	auto *actionForm = canvas->addNode("3  Action", "automation-action-node");
 	outer->addWidget(canvas, 1);
-	QJsonArray drafts = rules_;
+	QJsonArray drafts = rules_.records();
 	if (drafts.isEmpty())
 		drafts.append(QJsonObject{});
 	int current = 0;
@@ -1452,14 +1425,15 @@ void ChatTriggers::open()
 			    rule["path"].toString().isEmpty() && rule["name"].toString().isEmpty() &&
 			    !rule.contains("condition") && !rule.contains("then"))
 				continue;
-			const auto key = matchKey(rule);
+			const auto typed = AutomationRule::migrateLegacyRule(rule);
+			const auto key = typed ? AutomationRule::matchKey(typed->trigger) : QString();
 			const bool available =
 				!rule["enabled"].toBool() ||
 				(mediaAvailable(rule) && actionAvailable(rule) &&
 				 (!rule.contains("otherwise") || actionAvailable(rule["otherwise"].toObject())) &&
 				 followupsAvailable(rule, "then") && followupsAvailable(rule, "otherwiseThen") &&
 				 followupsAvailable(rule, "onFailure") && followupsAvailable(rule, "otherwiseFailure"));
-			if (!validRule(rule) || keys.contains(key) || !available) {
+			if (!typed || keys.contains(key) || !available) {
 				current = i;
 				refresh();
 				load();
@@ -1481,7 +1455,10 @@ void ChatTriggers::open()
 			dialog.reject();
 			return;
 		}
-		rules_ = next;
+		if (!rules_.replace(next)) {
+			QMessageBox::warning(&dialog, "Invalid trigger", "The rules could not be validated.");
+			return;
+		}
 		invalidSaved_.clear();
 		invalidate();
 		obs_frontend_save();
@@ -1507,7 +1484,7 @@ void ChatTriggers::receive(calldata_t *data)
 		trace("Input paused");
 		return;
 	}
-	if (rules_.isEmpty()) {
+	if (rules_.rules().isEmpty()) {
 		trace("No rules configured");
 		return;
 	}
@@ -1578,35 +1555,12 @@ void ChatTriggers::receiveEvent(const QJsonObject &event, bool external)
 		trace("Unsupported or stale event");
 		return;
 	}
-	int index = -1;
-	QJsonObject rule;
-	int viewerIndex = -1;
-	QJsonObject viewerRule;
 	const auto actor = type == "message" ? user : event["user"].toObject();
-	for (int i = 0; i < rules_.size(); ++i) {
-		const auto candidate = rules_.at(i).toObject();
-		if (!candidate["enabled"].toBool() || candidate["platform"] != platform ||
-		    candidate["channel"] != channel)
-			continue;
-		if (candidate["kind"] == "viewer-counter") {
-			const bool match = type == "message"
-						   ? candidate["trigger"] == "viewer-chat" && candidate["command"] == message["text"]
-						   : candidate["trigger"] == "reward" && candidate["rewardId"] == rewardId;
-			if (match && ViewerCounters::validIdentity(actor["id"].toString())) {
-				viewerIndex = i;
-				viewerRule = candidate;
-			}
-			continue;
-		}
-		const bool match = type == "message"
-					   ? !candidate.contains("trigger") && candidate["user"] == user["id"] &&
-						     candidate["command"] == message["text"]
-					   : candidate["trigger"] == "reward" && candidate["rewardId"] == rewardId;
-		if (match) {
-			index = i;
-			rule = candidate;
-		}
-	}
+	const auto matched = rules_.matchSocial(platform, channel, type == "reward-redemption",
+						actor["id"].toString(),
+						type == "message" ? message["text"].toString() : rewardId);
+	const int index = matched.action;
+	const int viewerIndex = matched.viewer;
 	if (index < 0 && viewerIndex < 0) {
 		trace("No matching rule");
 		return;
@@ -1622,12 +1576,12 @@ void ChatTriggers::receiveEvent(const QJsonObject &event, bool external)
 	seen_.insert(identity);
 	seenOrder_.enqueue(identity);
 	if (viewerIndex >= 0)
-		enqueueViewer(viewerRule, actor);
+		enqueueViewer(rules_.rules().at(viewerIndex), actor);
 	if (index >= 0)
-		dispatch(index, rule);
+		dispatch(index, rules_.rules().at(index));
 }
 
-void ChatTriggers::enqueueViewer(const QJsonObject &rule, const QJsonObject &actor)
+void ChatTriggers::enqueueViewer(const AutomationRule::Rule &rule, const QJsonObject &actor)
 {
 	if (viewerPending_.size() >= ViewerCounters::pendingCapacity) {
 		trace("Viewer updates refused");
@@ -1635,9 +1589,9 @@ void ChatTriggers::enqueueViewer(const QJsonObject &rule, const QJsonObject &act
 		return;
 	}
 	const bool schedule = viewerPending_.isEmpty();
-	viewerPending_.append({rule["platform"].toString(), rule["channel"].toString(), rule["name"].toString(),
-			       actor["id"].toString(), actor["username"].toString(), rule["operation"].toString(),
-			       rule["amount"]});
+	viewerPending_.append({rule.trigger.platform, rule.trigger.channel, rule.primary.name,
+			       actor["id"].toString(), actor["username"].toString(), rule.primary.operation,
+			       rule.primary.amount});
 	trace("Viewer updates queued");
 	if (!schedule)
 		return;
@@ -1715,7 +1669,7 @@ void ChatTriggers::applyChain(const QList<AutomationRule::Action> &chain, const 
 	     "[Timeline] Automation action chain: %d/%d steps applied", completed, int(chain.size()));
 }
 
-void ChatTriggers::dispatch(int index, const QJsonObject &rule)
+void ChatTriggers::dispatch(int index, const AutomationRule::Rule &rule)
 {
 	if (!ready_ || dialog_ || obs_frontend_preview_program_mode_active())
 		return;
@@ -1727,15 +1681,14 @@ void ChatTriggers::dispatch(int index, const QJsonObject &rule)
 	if (current.isEmpty())
 		return;
 	const auto generation = generation_;
-	const auto decoded = AutomationRule::migrateLegacyRule(rule);
-	if (!decoded || !decoded->enabled || decoded->primary.kind == AutomationRule::ActionKind::ViewerCounter)
+	if (!rule.enabled || rule.primary.kind == AutomationRule::ActionKind::ViewerCounter)
 		return;
 
 	pending_.insert(index);
 	trace("Rule queued");
 	QMetaObject::invokeMethod(
 		this,
-		[this, generation, current, index, rule, typed = *decoded] {
+		[this, generation, current, index, typed = rule] {
 			if (generation != generation_)
 				return;
 			pending_.remove(index);
@@ -1744,7 +1697,7 @@ void ChatTriggers::dispatch(int index, const QJsonObject &rule)
 				return;
 			}
 			if (current != collection() || (typed.trigger.kind == AutomationRule::TriggerKind::Media &&
-							!mediaStateMatches(index, rule))) {
+							!mediaStateMatches(index, typed))) {
 				trace("Rule cancelled");
 				return;
 			}
@@ -1837,7 +1790,7 @@ void ChatTriggers::save(obs_data_t *data, bool saving, void *ptr)
 	auto &self = *static_cast<ChatTriggers *>(ptr);
 	if (saving) {
 		const auto bytes = self.invalidSaved_.isEmpty()
-					   ? QJsonDocument(QJsonObject{{"version", 2}, {"rules", self.rules_}})
+					   ? QJsonDocument(QJsonObject{{"version", 2}, {"rules", self.rules_.records()}})
 						     .toJson(QJsonDocument::Compact)
 					   : self.invalidSaved_;
 		obs_data_set_string(data, storageKey, bytes.constData());
@@ -1846,7 +1799,7 @@ void ChatTriggers::save(obs_data_t *data, bool saving, void *ptr)
 		return;
 	}
 	self.invalidate();
-	self.rules_ = {};
+	self.rules_.replace({});
 	self.variables_.load(QByteArray(obs_data_get_string(data, variablesKey)));
 	self.viewerCounters_.load(QByteArray(obs_data_get_string(data, viewerCountersKey)));
 	self.invalidSaved_.clear();
@@ -1859,28 +1812,11 @@ void ChatTriggers::save(obs_data_t *data, bool saving, void *ptr)
 		const auto obj = doc.object();
 		if (doc.isObject() && obj.isEmpty())
 			return;
-		if (validRule(obj)) {
-			self.rules_.append(obj);
+		if (self.rules_.replace(QJsonArray{obj}))
 			return;
-		}
-		if (obj["version"] == 2 && obj["rules"].isArray()) {
-			const auto rules = obj["rules"].toArray();
-			bool valid = rules.size() <= maxRules;
-			QSet<QString> keys;
-			for (const QJsonValue entry : rules) {
-				const auto rule = entry.toObject();
-				const auto key = matchKey(rule);
-				if (!validRule(rule) || keys.contains(key)) {
-					valid = false;
-					break;
-				}
-				keys.insert(key);
-			}
-			if (valid) {
-				self.rules_ = rules;
-				return;
-			}
-		}
+		if (obj["version"] == 2 && obj["rules"].isArray() &&
+		    self.rules_.replace(obj["rules"].toArray()))
+			return;
 	}
 	self.invalidSaved_ = bytes;
 }
@@ -1894,10 +1830,10 @@ void ChatTriggers::frontend(enum obs_frontend_event event, void *ptr)
 		for (const auto &entry : lifecycleEvents) {
 			if (entry.event != event)
 				continue;
-			for (int i = 0; i < self.rules_.size(); ++i) {
-				const auto rule = self.rules_.at(i).toObject();
-				if (rule["enabled"].toBool() && rule["trigger"] == "lifecycle" &&
-				    rule["event"] == entry.id) {
+			for (int i = 0; i < self.rules_.rules().size(); ++i) {
+				const auto rule = self.rules_.rules().at(i);
+				if (rule.enabled && rule.trigger.kind == AutomationRule::TriggerKind::Lifecycle &&
+				    rule.trigger.event == entry.id) {
 					self.dispatch(i, rule);
 					break;
 				}
