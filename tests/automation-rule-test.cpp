@@ -1,5 +1,6 @@
 #include "automation-rule.h"
 #include <QCoreApplication>
+#include <QJsonDocument>
 #include <cstdio>
 
 using namespace AutomationRule;
@@ -217,5 +218,105 @@ int main(int argc, char **argv)
 			invalid[it.key()] = it.value();
 		check("invalid_morph", !migrateLegacyRule(with(base, 3, invalid)));
 	}
+	// Every historical rule must migrate into the flat envelope and reload
+	// with the same trigger, condition and action semantics and identity.
+	for (int i = 0; i < fixtures.size(); ++i) {
+		RuleCollection migrated, loaded;
+		const auto bytes = QJsonDocument(fixtures.at(i)).toJson(QJsonDocument::Compact);
+		const bool ok = migrated.load(bytes);
+		const auto flat = QJsonDocument::fromJson(migrated.serialize()).object();
+		const auto row = flat["rules"].toArray().at(0).toObject();
+		const bool roundtrip =
+			ok && flat["version"] == 3 && row["schema"] == 2 && !row["id"].toString().isEmpty() &&
+			row["trigger"].isObject() && row["actions"].isObject() && !row.contains("previousVersion") &&
+			loaded.load(migrated.serialize()) && loaded.serialize() == migrated.serialize() &&
+			loaded.rules().first().id == migrated.rules().first().id &&
+			matchKey(loaded.rules().first().trigger) == matchKey(migrated.rules().first().trigger);
+		check(qPrintable(QString("flat_roundtrip_%1").arg(i + 1)), roundtrip);
+	}
+	RuleCollection flat;
+	check("legacy_envelope_migrates",
+	      flat.load(QJsonDocument(QJsonObject{{"version", 2}, {"rules", records}}).toJson()));
+	const auto canonical = flat.serialize();
+	auto root = QJsonDocument::fromJson(canonical).object();
+	auto rows = root["rules"].toArray();
+	auto first = rows.first().toObject();
+	const auto stable = first["id"].toString();
+	auto invalid = first;
+	invalid["schema"] = 99;
+	rows.replace(0, invalid);
+	root["rules"] = rows;
+	check("unknown_flat_schema_atomic", !flat.load(QJsonDocument(root).toJson()) && flat.serialize() == canonical);
+	invalid = first;
+	invalid["unexpected"] = true;
+	rows.replace(0, invalid);
+	root["rules"] = rows;
+	check("unknown_flat_field_atomic", !flat.load(QJsonDocument(root).toJson()) && flat.serialize() == canonical);
+	rows = QJsonDocument::fromJson(canonical).object()["rules"].toArray();
+	auto duplicate = rows.at(1).toObject();
+	duplicate["id"] = stable;
+	rows.replace(1, duplicate);
+	root["rules"] = rows;
+	check("duplicate_flat_id_atomic", !flat.load(QJsonDocument(root).toJson()) && flat.serialize() == canonical);
+	auto edited = base;
+	edited["command"] = "!changed";
+	check("stable_id_on_edit", flat.replace({edited}, {stable}) && flat.rules().first().id == stable);
+	check("unknown_payload_refused", !flat.load("{not JSON") && flat.rules().first().id == stable);
+	check("oversize_refused", !flat.load(QByteArray(65537, 'x')) && flat.rules().first().id == stable);
+	check("metadata_survives_edit",
+	      flat.rules().first().legacyMetadata["futureMetadata"] == extended["futureMetadata"]);
+	RuleCollection reloaded;
+	check("metadata_survives_flat_reload",
+	      reloaded.load(flat.serialize()) &&
+		      reloaded.rules().first().legacyMetadata["futureMetadata"] == extended["futureMetadata"]);
+	check("legacy_load_does_not_inherit_metadata",
+	      reloaded.load(QJsonDocument(base).toJson()) && reloaded.rules().first().legacyMetadata.isEmpty());
+	// Legacy data at the byte limit remains operable if the new envelope
+	// would grow beyond it. Ordinary edits must fit the new format.
+	auto large = base;
+	large["opaque"] = QString(65200, 'x');
+	auto oldBytes = QJsonDocument(large).toJson(QJsonDocument::Compact);
+	large["opaque"] = QString(65200 + (65536 - oldBytes.size()), 'x');
+	oldBytes = QJsonDocument(large).toJson(QJsonDocument::Compact);
+	RuleCollection nearLimit;
+	check("near_limit_legacy_kept",
+	      oldBytes.size() == 65536 && nearLimit.load(oldBytes) && nearLimit.serialize() == oldBytes &&
+		      nearLimit.matchSocial("twitch", "room", false, "123", "!go").action == 0);
+	check("new_oversize_replacement_refused", !nearLimit.replace({large}) && nearLimit.serialize() == oldBytes);
+	check("near_limit_explicit_smaller_replacement",
+	      nearLimit.replace({base}) && QJsonDocument::fromJson(nearLimit.serialize()).object()["version"] == 3);
+	auto roundTrip = [&](const QJsonObject &legacy, const QJsonObject &expectedAction) {
+		RuleCollection a, b, c;
+		if (!a.load(QJsonDocument(legacy).toJson()))
+			return false;
+		const auto saved = a.serialize();
+		const auto row = QJsonDocument::fromJson(saved).object()["rules"].toArray().at(0).toObject();
+		return row["actions"].toObject()["primary"] == expectedAction && b.load(saved) &&
+		       c.replace(b.records(), {b.rules().first().id}) && c.serialize() == saved;
+	};
+	check("flat_filter_projection", roundTrip(filterRule, filter));
+	check("flat_parameter_projection", roundTrip(with(base, 3, paramAction), paramAction));
+	check("flat_scene_projection", roundTrip(with(base, 3, scene), scene));
+	check("flat_media_projection", roundTrip(with(base, 3, media), media));
+	check("flat_morph_projection", roundTrip(with(base, 3, morph), morph));
+	const auto mediaTrigger = with(v7, 7,
+				       {{"trigger", "media"},
+					{"event", "media-ended"},
+					{"mediaSource", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"}});
+	check("flat_media_trigger_projection", roundTrip(mediaTrigger, counter));
+	auto rewardViewer = v13;
+	rewardViewer.remove("command");
+	rewardViewer["trigger"] = "reward";
+	rewardViewer["rewardId"] = "reward-id";
+	check("flat_viewer_reward_projection", roundTrip(rewardViewer, QJsonObject{{"kind", "viewer-counter"},
+										   {"name", "points"},
+										   {"operation", "add"},
+										   {"amount", 2}}));
+	// A later schema in a legacy envelope must not be interpreted as a
+	// historical rule just because it also happens to contain valid fields.
+	auto tagged = base;
+	tagged["schema"] = 99;
+	check("legacy_unknown_schema_refused",
+	      !nearLimit.load(QJsonDocument(QJsonObject{{"version", 2}, {"rules", QJsonArray{tagged}}}).toJson()));
 	return failures ? 1 : 0;
 }

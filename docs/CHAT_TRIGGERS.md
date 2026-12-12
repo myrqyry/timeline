@@ -23,13 +23,55 @@ without requiring Streamer.bot, a separate bot process, or a network listener. A
    No chat reply is sent.
 
 Rules are stored in the active OBS scene collection, not global settings.
-The previous single-rule v1 document is loaded as a one-element rule list;
-subsequent saves use a v2 envelope at the same storage key. Older builds
-will not execute the new envelope.
+The historical singleton rule (versions 1–13) and version 2 rule-list
+envelope are loaded automatically. New saves use a version 3 envelope
+with independent schema-2 rules at the unchanged storage key
+`timeline_chat_trigger_v1`. Each rule has a stable UUID, typed trigger,
+condition group, primary/alternate actions, optional ordered success and
+failure chains, and the existing 1000 ms cooldown. Older builds will not
+execute this new envelope. They preserve unreadable rule payloads unless
+the operator explicitly replaces them. Unknown legacy metadata is retained
+as inert metadata; unknown schema-2 fields are refused. Legacy documents
+near the 64 KiB ceiling whose migrated representation would exceed it
+remain active in their original storage format until a smaller replacement
+is saved. At most 32 rules and 64 KiB of serialized data are admitted.
 Renames do not change the scene-item UUID binding; a missing placement is
 refused rather than replaced by another source of the same name. The editor
-allows disabling a missing target. A malformed or oversized saved document disables the whole rule set and
-is retained until explicitly replaced.
+allows disabling a missing target. A malformed, unknown-schema or oversized saved document disables the whole rule set and
+is retained byte-for-byte until explicitly replaced. The editor requests confirmation
+before overwriting an unreadable document.
+
+### Saved-rule structure
+
+The new collection document stores a single flat rule schema rather than
+nested historical version wrappers. For example:
+
+```json
+{
+  "version": 3,
+  "rules": [
+    {
+      "schema": 2,
+      "id": "8bd5a415-953e-4edc-88a3-f5bcbaeb695e",
+      "enabled": true,
+      "cooldownMs": 1000,
+      "trigger": {"kind": "hotkey", "slot": 1},
+      "condition": null,
+      "actions": {
+        "primary": {"kind": "counter", "name": "points", "operation": "add", "amount": 1}
+      }
+    }
+  ]
+}
+```
+
+A condition group has `mode` (all/any) and one to four `terms`.
+The actions object may also contain `alternate`, `onTrueThen`,
+`onFalseThen`, `onTrueFailure`, and `onFalseFailure` when supported
+by that branch. Empty optional chains are omitted. UUIDs survive
+edits to trigger identity or actions; duplicate UUIDs and duplicate
+trigger match identities both refuse the whole document. Cooldown
+remains fixed at one second in this schema revision.
 
 ## Optional Streamer.bot input (local host)
 
@@ -90,7 +132,7 @@ remaining outside it. The UI inherits OBS/Qt theme styling.
 The visual flow represents the existing fixed execution model, not arbitrary
 graph wiring: one trigger, an optional condition group, a primary action and
 an optional false-branch action per rule, each with optional ordered immediate follow-ups. A saved sequence can contain
-multiple timed cues. Existing rules require no migration; selecting, adding,
+multiple timed cues. Existing rules migrate automatically; selecting, adding,
 removing, saving and canceling rules retain their existing behavior.
 
 Run `tests/native/run-workflow-editor.sh build_x86_64/timeline.so` for actual
@@ -117,13 +159,11 @@ request the usual OBS save while the original scope remains valid.
 This is preflight and fail-stop execution, not a transactional rollback.
 
 An immediate chain cannot include saved timeline playback as a later step.
-Version 10 rules retain the previous rule version in previousVersion and
-add then and/or otherwiseThen lists. Older builds reject the new format;
-existing rules require no migration.
+Historical version 10 rule wrappers migrate to typed success chains in the
+flat schema. Migration is automatic.
 
 For a saved timeline as the first action, **After playback finishes**
-allows up to three immediate follow-ups on either branch. These use
-version 11 rules. The shared FIFO owns the continuation: it preflights
+allows up to three immediate follow-ups on either branch. Historical version 11 rules migrate automatically. The shared FIFO owns the continuation: it preflights
 the follow-ups at actual sequence start and rechecks their targets and
 variable writes at natural playback completion. The active slot stays
 reserved through the continuation, so follow-ups complete before the
@@ -138,8 +178,7 @@ control-state writes for all unmuted cues, including required duration
 endings and ramp endpoint samples. A refused write, missing target,
 readback mismatch or incomplete (including superseded) ramp suppresses
 the continuation; intentionally muted cues do not count as failures.
-This strengthens the behavior of existing version 11 rules without
-changing their storage format. Other cues may still run after a failure;
+These completion semantics also apply to migrated historical version 11 rules. Other cues may still run after a failure;
 already applied writes are not rolled back. Control-state readback is
 not a guarantee of rendered frames, audible output, or future state.
 **If playback is incomplete** optionally defines up to three immediate
@@ -152,9 +191,8 @@ success follow-up is also not a sequence failure. The chosen recovery
 chain is preflighted at execution and uses the existing generation and
 collection fences; the queue slot stays reserved until it returns.
 Recovery is not rollback, and successful earlier cues may remain applied.
-Version 12 rules wrap the previous format with outcomeVersion and
-onFailure and/or otherwiseFailure lists. Existing rules without recovery
-are unchanged; older builds refuse the new format.
+Historical version 12 recovery wrappers migrate to independent failure
+chains. Existing rules without recovery retain their behavior.
 
 No arbitrary asynchronous action chains are provided. Run
 `tests/native/run-tail-trigger.sh build_x86_64/timeline.so` for the
@@ -312,8 +350,7 @@ only accepts press notifications, bounds pending callbacks to one per
 slot, and queues onto the GUI thread before reading rule data. A generation
 fence drops notifications spanning editor/collection/Studio Mode changes.
 Existing per-rule cooldowns also apply. No Chatterino12 session is needed
-for hotkey rules. The hotkey rule format is version 4; older plugin builds
-may refuse rule documents containing these rules.
+for hotkey rules. Historical version 4 hotkey rules migrate automatically.
 
 ## Interval timers
 
@@ -330,8 +367,7 @@ There is no catch-up burst or persisted wall-clock deadline. Editing,
 collection changes, Studio Mode and shutdown suspend timers and invalidate
 pending work; resuming starts a fresh interval. Timer configurations are
 stored in the scene collection, not active deadlines. Disabled rules do
-not arm a timer. Version 5 rules distinguish this trigger from older
-formats; older plugin builds may refuse a document containing them.
+not arm a timer. Historical version 5 timer rules migrate automatically.
 
 Run `tests/native/run-timer-trigger.sh build_x86_64/timeline.so` on Linux
 OBS32 to verify repeated actual visibility changes, suppression while
@@ -358,8 +394,7 @@ rejected. The existing one-second per-rule cooldown, bounded deduplication
 cache and queue limits apply; redemption bursts may be dropped and no
 exactly-once or guaranteed redemption fulfillment is promised.
 
-The version 6 rule format is collection-local; older plugin versions may
-refuse documents containing reward rules. Run
+Reward rules are collection-local; historical version 6 rules migrate automatically. Run
 `tests/native/run-reward-trigger.sh build_x86_64/timeline.so` for isolated
 OBS integration coverage of synthetic Twitch and Kick reward envelopes,
 exact-ID matching, duplicate/stale/malformed/canceled refusal, automatic
@@ -380,8 +415,7 @@ There is no initial state replay when a rule is enabled, loaded or resumed.
 Notifications during editing, collection invalidation, before frontend readiness,
 after exit invalidation or in Studio Mode are suppressed, not caught up later. Existing per-rule cooldowns apply.
 The supported actions do not start or stop outputs, which avoids direct
-output lifecycle feedback loops in this initial implementation. Version 7
-rules may cause older plugin versions to refuse the containing rule document.
+output lifecycle feedback loops. Historical version 7 rules migrate automatically.
 
 Run `tests/native/run-lifecycle-trigger.sh build_x86_64/timeline.so` for
 isolated OBS tests using actual local recordings and scene-item mutations,
@@ -413,9 +447,8 @@ available and valid before either branch may run: a missing value makes the
 whole group indeterminate, even if another comparison is already true or
 false. Groups are flat (no nested or mixed operators). A queued sequence
 rechecks the entire condition group under the same policy as a single
-comparison. Compound conditions use version 9 rules with a validated
-baseVersion; older builds refuse these rules rather than ignoring terms.
-Single comparisons and existing version 8 branch rules remain compatible.
+comparison. Historical compound and alternate-branch rules (versions 8–9)
+migrate into the same flat condition structure.
 
 For a configured comparison, the **If false** section offers Skip (the
 default) or scene switching, scene-item visibility, filter enabled state, defined parameter value, saved
@@ -428,10 +461,8 @@ refuses the queued request rather than switching to the other action.
 Existing rules without an alternate retain their prior gate-at-start
 sequence behavior. Failed actions do not fall through to the other branch.
 
-Alternate actions use version 8 rules with the original rule version stored
-as baseVersion. They are structurally validated and both enabled branches'
-targets/files must be available when saving. Older builds fail closed on
-these rules. The editor also rejects saved rule documents exceeding the
+Alternate actions are structurally validated and both enabled branches'
+targets/files must be available when saving. The editor also rejects saved rule documents exceeding the
 existing 64 KiB loader limit instead of saving a document it cannot reload.
 
 Run `tests/native/run-branch-trigger.sh build_x86_64/timeline.so` for
@@ -446,8 +477,7 @@ and excess new names are refused without modifying the existing store.
 Successful writes request OBS scene-collection saving; this is normal OBS
 persistence, not a separately durable transactional database. Invalid
 stored variable documents are preserved and variable operations fail
-closed. New gated and variable rules use version 3; older versions of
-the plugin may refuse the entire rule document containing these rules.
+closed. Historical version 3 gated and variable rules migrate automatically.
 Existing ungated rule documents remain compatible with this build. No chat-supplied text is used as a variable name or value.
 
 ## Execution boundary

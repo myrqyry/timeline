@@ -31,6 +31,9 @@ struct Condition {
 	QJsonObject toJson() const;
 };
 struct Rule {
+	QString id;
+	QJsonObject legacyMetadata;
+	int cooldownMs = 1000;
 	bool enabled = false;
 	Trigger trigger;
 	Action primary;
@@ -48,19 +51,23 @@ struct SocialMatch {
 	int viewer = -1;
 };
 
-// Keep the original records for the editor and persistence, and decode
-// atomically at the boundary. Runtime consumers only see validated rules.
+// Legacy editor projections are a temporary UI boundary. Persistence and
+// runtime use validated typed rules, with atomic replacements.
 class RuleCollection {
 public:
 	static constexpr int capacity = 32;
-	bool replace(const QJsonArray &records);
+	bool replace(const QJsonArray &records, const QList<QString> &ids = {});
+	bool load(const QByteArray &bytes);
+	QByteArray serialize() const;
 	const QJsonArray &records() const { return records_; }
 	const QList<Rule> &rules() const { return rules_; }
 	SocialMatch matchSocial(const QString &platform, const QString &channel, bool reward, const QString &actor,
 				const QString &commandOrReward) const;
 
 private:
+	bool replaceLegacy(const QJsonArray &records, const QList<QString> &ids, const QByteArray &original);
 	QJsonArray records_;
+	QByteArray preservedLegacy_;
 	QList<Rule> rules_;
 };
 } // namespace AutomationRule

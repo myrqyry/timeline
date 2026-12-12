@@ -997,3 +997,29 @@ Successful scratch removed; failed evidence retained. Dedicated morph
 recovery and companion/browser regressions not rerun. No install or push.
 E-42 five requested action families implemented. Next E-41 flat persistence
 schema migration, then remaining audit priorities.
+
+### E-41 — flat rule persistence and stable IDs
+
+Version 3 envelope / schema 2 rules now serialize typed trigger, optional
+condition, primary/alternate and success/failure chains, stable UUID and
+fixed 1000 ms cooldown at unchanged timeline_chat_trigger_v1 key.
+Legacy singleton v1–v13 and v2 envelope migrate; unknown root/row/schema
+and duplicate identities fail closed. Unknown legacy metadata remains
+inert and survives edits. Oversize migration retains the original valid
+legacy document and active rules; new saves must fit 64 KiB / 32 rules.
+Unreadable documents retained verbatim; replacing them requires explicit
+editor confirmation. UUIDs persist across trigger edits. Editor drafts
+still use a compatibility projection; full typed widget binding remains
+a separate refactor. No new configurable cooldown semantics.
+RED missing persistence API and later unknown-schema regression;
+GREEN 113 rule assertions, all 13 historical versions, all new actions,
+metadata, atomic rejection, near-limit and stable identity cases.
+Final OBS32 build and strict Xvfb CTest 6/6, 159 Qt/libobs passed.
+Final native chat/hotkey/legacy/edit/unknown 75, tail recovery 30,
+viewer 8, reward 10, timer 10, lifecycle 16, media event 12, Streamer.bot 9,
+filter 8, scene 10 = 188 passed. Earlier migration build branch 21,
+morph 20, media control 13, parameter 9 = 63 more. Native editor preserves
+UUID after command change; mixed-schema valid JSON retained byte-for-byte,
+no actions executed. Successful scratch removed by runners.
+Docs updated. No install/push. Next: typed editor boundary or E-02
+collection-bound timeline bank, per audit priorities.

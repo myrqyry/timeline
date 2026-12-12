@@ -119,6 +119,28 @@ bool validFollowups(const QJsonValue &value)
 	return true;
 }
 namespace {
+bool legacyField(const QString &key)
+{
+	static const QSet<QString> fields{"version",       "enabled",
+					  "trigger",       "platform",
+					  "channel",       "user",
+					  "command",       "rewardId",
+					  "timerName",     "event",
+					  "mediaSource",   "slot",
+					  "seconds",       "kind",
+					  "target",        "visible",
+					  "name",          "operation",
+					  "amount",        "path",
+					  "busy",          "parameter",
+					  "positionMs",    "look",
+					  "easing",        "durationMs",
+					  "condition",     "otherwise",
+					  "then",          "otherwiseThen",
+					  "onFailure",     "otherwiseFailure",
+					  "baseVersion",   "previousVersion",
+					  "outcomeVersion"};
+	return fields.contains(key);
+}
 bool validRule(const QJsonObject &rule)
 {
 	static const QRegularExpression channel("^[a-z0-9_-]{1,100}$");
@@ -302,6 +324,29 @@ Action decodeAction(const QJsonObject &value)
 	a.fifo = value["busy"] == "fifo";
 	return a;
 }
+Trigger decodeTrigger(const QJsonObject &value)
+{
+	Trigger t;
+	const auto kind = value["trigger"].toString();
+	t.kind = kind == "hotkey"        ? TriggerKind::Hotkey
+		 : kind == "timer"       ? TriggerKind::Timer
+		 : kind == "reward"      ? TriggerKind::Reward
+		 : kind == "lifecycle"   ? TriggerKind::Lifecycle
+		 : kind == "media"       ? TriggerKind::Media
+		 : kind == "viewer-chat" ? TriggerKind::ViewerChat
+					 : TriggerKind::Chat;
+	t.platform = value["platform"].toString();
+	t.channel = value["channel"].toString();
+	t.user = value["user"].toString();
+	t.command = value["command"].toString();
+	t.rewardId = value["rewardId"].toString();
+	t.timerName = value["timerName"].toString();
+	t.event = value["event"].toString();
+	t.mediaSource = value["mediaSource"].toString();
+	t.slot = value["slot"].toInt();
+	t.seconds = value["seconds"].toInt();
+	return t;
+}
 QList<Action> decodeActions(const QJsonValue &value)
 {
 	QList<Action> result;
@@ -323,29 +368,14 @@ QJsonObject Condition::toJson() const
 
 std::optional<Rule> migrateLegacyRule(const QJsonObject &value)
 {
-	if (!validRule(value))
+	if (value.contains("schema") || !validRule(value))
 		return std::nullopt;
 	Rule rule;
 	rule.enabled = value["enabled"].toBool();
-	auto &t = rule.trigger;
-	const auto kind = value["trigger"].toString();
-	t.kind = kind == "hotkey"        ? TriggerKind::Hotkey
-		 : kind == "timer"       ? TriggerKind::Timer
-		 : kind == "reward"      ? TriggerKind::Reward
-		 : kind == "lifecycle"   ? TriggerKind::Lifecycle
-		 : kind == "media"       ? TriggerKind::Media
-		 : kind == "viewer-chat" ? TriggerKind::ViewerChat
-					 : TriggerKind::Chat;
-	t.platform = value["platform"].toString();
-	t.channel = value["channel"].toString();
-	t.user = value["user"].toString();
-	t.command = value["command"].toString();
-	t.rewardId = value["rewardId"].toString();
-	t.timerName = value["timerName"].toString();
-	t.event = value["event"].toString();
-	t.mediaSource = value["mediaSource"].toString();
-	t.slot = value["slot"].toInt();
-	t.seconds = value["seconds"].toInt();
+	for (auto it = value.begin(); it != value.end(); ++it)
+		if (!legacyField(it.key()))
+			rule.legacyMetadata.insert(it.key(), it.value());
+	rule.trigger = decodeTrigger(value);
 	rule.primary = decodeAction(value);
 	if (value.contains("otherwise"))
 		rule.alternate = decodeAction(value["otherwise"].toObject());
@@ -391,30 +421,354 @@ QString matchKey(const Trigger &t)
 	return {};
 }
 
-bool RuleCollection::replace(const QJsonArray &records)
+namespace {
+QJsonObject encodeTrigger(const Trigger &t)
 {
-	if (records.size() > capacity ||
-	    QJsonDocument(QJsonObject{{"version", 2}, {"rules", records}}).toJson(QJsonDocument::Compact).size() >
-		    65536)
+	switch (t.kind) {
+	case TriggerKind::Chat:
+		return {{"kind", "chat"},
+			{"platform", t.platform},
+			{"channel", t.channel},
+			{"user", t.user},
+			{"command", t.command}};
+	case TriggerKind::ViewerChat:
+		return {{"kind", "viewer-chat"},
+			{"platform", t.platform},
+			{"channel", t.channel},
+			{"command", t.command}};
+	case TriggerKind::Reward:
+		return {{"kind", "reward"}, {"platform", t.platform}, {"channel", t.channel}, {"rewardId", t.rewardId}};
+	case TriggerKind::Hotkey:
+		return {{"kind", "hotkey"}, {"slot", t.slot}};
+	case TriggerKind::Timer:
+		return {{"kind", "timer"}, {"timerName", t.timerName}, {"seconds", t.seconds}};
+	case TriggerKind::Lifecycle:
+		return {{"kind", "lifecycle"}, {"event", t.event}};
+	case TriggerKind::Media:
+		return {{"kind", "media"}, {"event", t.event}, {"mediaSource", t.mediaSource}};
+	}
+	return {};
+}
+QJsonObject encodeAction(const Action &a)
+{
+	switch (a.kind) {
+	case ActionKind::Visibility:
+	case ActionKind::Filter:
+		return {{"kind", a.kind == ActionKind::Filter ? "filter" : "visibility"},
+			{"target", a.target},
+			{"visible", a.visible}};
+	case ActionKind::Counter:
+	case ActionKind::ViewerCounter:
+		return {{"kind", a.kind == ActionKind::Counter ? "counter" : "viewer-counter"},
+			{"name", a.name},
+			{"operation", a.operation},
+			{"amount", a.amount}};
+	case ActionKind::Timeline:
+		return {{"kind", "timeline"}, {"path", a.path}, {"busy", a.fifo ? "fifo" : "drop"}};
+	case ActionKind::Parameter:
+		return {{"kind", "parameter"}, {"parameter", a.parameter}};
+	case ActionKind::Scene:
+		return {{"kind", "scene"}, {"target", a.target}};
+	case ActionKind::Media: {
+		QJsonObject result{{"kind", "media"}, {"target", a.target}, {"operation", a.operation}};
+		if (a.operation == "seek")
+			result["positionMs"] = a.positionMs;
+		return result;
+	}
+	case ActionKind::Morph:
+		return {{"kind", "morph"},
+			{"target", a.target},
+			{"look", a.look},
+			{"durationMs", a.durationMs},
+			{"easing", a.easing}};
+	}
+	return {};
+}
+QJsonArray encodeActions(const QList<Action> &actions)
+{
+	QJsonArray result;
+	for (const auto &a : actions)
+		result.append(encodeAction(a));
+	return result;
+}
+QJsonObject encodeFlat(const Rule &r)
+{
+	QJsonObject actions{{"primary", encodeAction(r.primary)}};
+	if (r.alternate)
+		actions["alternate"] = encodeAction(*r.alternate);
+	if (!r.onTrueThen.isEmpty())
+		actions["onTrueThen"] = encodeActions(r.onTrueThen);
+	if (!r.onFalseThen.isEmpty())
+		actions["onFalseThen"] = encodeActions(r.onFalseThen);
+	if (!r.onTrueFailure.isEmpty())
+		actions["onTrueFailure"] = encodeActions(r.onTrueFailure);
+	if (!r.onFalseFailure.isEmpty())
+		actions["onFalseFailure"] = encodeActions(r.onFalseFailure);
+	QJsonValue condition(QJsonValue::Null);
+	if (r.condition) {
+		QJsonArray terms;
+		for (const auto &c : r.condition->terms)
+			terms.append(QJsonObject{{"name", c.name}, {"op", c.op}, {"value", c.value}});
+		condition = QJsonObject{{"mode", r.condition->mode == ConditionMode::Any ? "any" : "all"},
+					{"terms", terms}};
+	}
+	QJsonObject row{{"schema", 2},
+			{"id", r.id},
+			{"enabled", r.enabled},
+			{"cooldownMs", r.cooldownMs},
+			{"trigger", encodeTrigger(r.trigger)},
+			{"condition", condition},
+			{"actions", actions}};
+	if (!r.legacyMetadata.isEmpty())
+		row["legacyMetadata"] = r.legacyMetadata;
+	return row;
+}
+QByteArray encodeEnvelope(const QList<Rule> &rules)
+{
+	QJsonArray rows;
+	for (const auto &rule : rules)
+		rows.append(encodeFlat(rule));
+	return QJsonDocument(QJsonObject{{"version", 3}, {"rules", rows}}).toJson(QJsonDocument::Compact);
+}
+bool validFlatTrigger(const Trigger &t)
+{
+	static const QRegularExpression channel("^[a-z0-9_-]{1,100}$"), user("^[A-Za-z0-9_-]{1,128}$"),
+		command("^![A-Za-z0-9_-]{1,63}$");
+	const bool social = (t.platform == "twitch" || t.platform == "kick") && channel.match(t.channel).hasMatch();
+	switch (t.kind) {
+	case TriggerKind::Chat:
+		return social && user.match(t.user).hasMatch() && command.match(t.command).hasMatch();
+	case TriggerKind::ViewerChat:
+		return social && command.match(t.command).hasMatch();
+	case TriggerKind::Reward:
+		return social && user.match(t.rewardId).hasMatch();
+	case TriggerKind::Hotkey:
+		return t.slot >= 1 && t.slot <= 8;
+	case TriggerKind::Timer:
+		return AutomationVariables::validName(t.timerName) && t.seconds >= 2 && t.seconds <= 86400;
+	case TriggerKind::Lifecycle:
+		return validLifecycle(t.event);
+	case TriggerKind::Media:
+		return validMediaUuid(t.mediaSource) && mediaSignalName(t.event);
+	}
+	return false;
+}
+std::optional<Rule> decodeFlat(const QJsonObject &row)
+{
+	if (row["schema"] != 2 || !row["enabled"].isBool() || row["cooldownMs"] != 1000 ||
+	    !validMediaUuid(row["id"].toString()) || !row["trigger"].isObject() || !row["actions"].isObject())
+		return {};
+	Rule r;
+	r.id = row["id"].toString();
+	r.enabled = row["enabled"].toBool();
+	const auto trigger = row["trigger"].toObject();
+	auto legacyTrigger = trigger;
+	legacyTrigger["trigger"] = legacyTrigger.take("kind");
+	r.trigger = decodeTrigger(legacyTrigger);
+	if (!validFlatTrigger(r.trigger) || encodeTrigger(r.trigger) != trigger)
+		return {};
+	const auto actions = row["actions"].toObject();
+	const auto primary = actions["primary"].toObject();
+	const bool viewer = primary["kind"] == "viewer-counter";
+	if (viewer) {
+		auto counter = primary;
+		counter["kind"] = "counter";
+		if (!validAlternateAction(counter) ||
+		    (r.trigger.kind != TriggerKind::ViewerChat && r.trigger.kind != TriggerKind::Reward) ||
+		    actions.size() != 1 || !row["condition"].isNull())
+			return {};
+	} else if (!validAlternateAction(primary) || r.trigger.kind == TriggerKind::ViewerChat) {
+		return {};
+	}
+	r.primary = decodeAction(primary);
+	if (!row["condition"].isNull()) {
+		const auto c = row["condition"].toObject();
+		const auto terms = c["terms"].toArray();
+		if (c.size() != 2 || (c["mode"] != "all" && c["mode"] != "any") || terms.isEmpty() ||
+		    terms.size() > AutomationVariables::maxTerms || (terms.size() == 1 && c["mode"] != "all"))
+			return {};
+		Condition condition;
+		condition.mode = c["mode"] == "any" ? ConditionMode::Any : ConditionMode::All;
+		for (const auto term : terms) {
+			const auto t = term.toObject();
+			if (!AutomationVariables::validComparison(t))
+				return {};
+			condition.terms.append({t["name"].toString(), t["op"].toString(), t["value"].toInt()});
+		}
+		r.condition = condition;
+	}
+	if (actions.contains("alternate")) {
+		const auto alt = actions["alternate"].toObject();
+		if (!r.condition || !validAlternateAction(alt))
+			return {};
+		r.alternate = decodeAction(alt);
+	}
+	auto list = [&](const char *key, QList<Action> &out, bool allowed) {
+		if (!actions.contains(key))
+			return true;
+		if (!allowed || !validFollowups(actions[key]))
+			return false;
+		out = decodeActions(actions[key]);
+		return true;
+	};
+	if (!list("onTrueThen", r.onTrueThen, true) || !list("onFalseThen", r.onFalseThen, r.alternate.has_value()) ||
+	    !list("onTrueFailure", r.onTrueFailure, r.primary.kind == ActionKind::Timeline) ||
+	    !list("onFalseFailure", r.onFalseFailure, r.alternate && r.alternate->kind == ActionKind::Timeline))
+		return {};
+	if (row.contains("legacyMetadata")) {
+		r.legacyMetadata = row["legacyMetadata"].toObject();
+		for (auto it = r.legacyMetadata.begin(); it != r.legacyMetadata.end(); ++it)
+			if (legacyField(it.key()))
+				return {};
+	}
+	// Refuse unknown keys, types, missing fields and noncanonical payloads.
+	return encodeFlat(r) == row ? std::optional<Rule>(r) : std::nullopt;
+}
+// The existing widget editor still uses a flat-in-memory legacy field layout.
+// Project the typed record for that UI only; no wrappers are written to disk.
+QJsonObject editorRecord(const Rule &r)
+{
+	auto result = encodeAction(r.primary);
+	const auto trigger = encodeTrigger(r.trigger);
+	for (auto it = trigger.begin(); it != trigger.end(); ++it)
+		if (it.key() != "kind")
+			result[it.key()] = it.value();
+	if (r.trigger.kind != TriggerKind::Chat)
+		result["trigger"] = trigger["kind"];
+	result["enabled"] = r.enabled;
+	int version = r.trigger.kind == TriggerKind::Hotkey                                                ? 4
+		      : r.trigger.kind == TriggerKind::Timer                                               ? 5
+		      : r.trigger.kind == TriggerKind::Reward                                              ? 6
+		      : (r.trigger.kind == TriggerKind::Lifecycle || r.trigger.kind == TriggerKind::Media) ? 7
+													   : 3;
+	if (r.primary.kind == ActionKind::ViewerCounter)
+		version = 13;
+	if (r.condition)
+		result["condition"] = r.condition->toJson();
+	if (r.alternate)
+		result["otherwise"] = encodeAction(*r.alternate);
+	if (r.alternate || (r.condition && r.condition->terms.size() > 1)) {
+		result["baseVersion"] = version;
+		version = r.condition->terms.size() > 1 ? 9 : 8;
+	}
+	if (!r.onTrueThen.isEmpty() || !r.onFalseThen.isEmpty()) {
+		result["previousVersion"] = version;
+		if (!r.onTrueThen.isEmpty())
+			result["then"] = encodeActions(r.onTrueThen);
+		if (!r.onFalseThen.isEmpty())
+			result["otherwiseThen"] = encodeActions(r.onFalseThen);
+		version = ((!r.onTrueThen.isEmpty() && r.primary.kind == ActionKind::Timeline) ||
+			   (!r.onFalseThen.isEmpty() && r.alternate && r.alternate->kind == ActionKind::Timeline))
+				  ? 11
+				  : 10;
+	}
+	if (!r.onTrueFailure.isEmpty() || !r.onFalseFailure.isEmpty()) {
+		result["outcomeVersion"] = version;
+		if (!r.onTrueFailure.isEmpty())
+			result["onFailure"] = encodeActions(r.onTrueFailure);
+		if (!r.onFalseFailure.isEmpty())
+			result["otherwiseFailure"] = encodeActions(r.onFalseFailure);
+		version = 12;
+	}
+	result["version"] = version;
+	return result;
+}
+QString migratedId(const Trigger &t)
+{
+	static const QUuid ns("{ec0ab08c-bc70-5fd3-b20b-7412602ec3b6}");
+	return QUuid::createUuidV5(ns, matchKey(t).toUtf8()).toString(QUuid::WithoutBraces);
+}
+} // namespace
+
+bool RuleCollection::replace(const QJsonArray &records, const QList<QString> &ids)
+{
+	return replaceLegacy(records, ids, {});
+}
+bool RuleCollection::replaceLegacy(const QJsonArray &records, const QList<QString> &ids, const QByteArray &original)
+{
+	if (records.size() > capacity || (!ids.isEmpty() && ids.size() != records.size()))
 		return false;
 	QList<Rule> next;
-	QSet<QString> keys;
-	next.reserve(records.size());
-	for (const auto entry : records) {
-		if (!entry.isObject())
-			return false;
-		const auto decoded = migrateLegacyRule(entry.toObject());
+	QSet<QString> keys, usedIds;
+	for (qsizetype i = 0; i < records.size(); ++i) {
+		auto decoded = migrateLegacyRule(records.at(i).toObject());
 		if (!decoded)
 			return false;
 		const auto key = matchKey(decoded->trigger);
-		if (keys.contains(key))
+		const auto id = ids.isEmpty() || ids.at(i).isEmpty() ? migratedId(decoded->trigger) : ids.at(i);
+		if (keys.contains(key) || usedIds.contains(id) || !validMediaUuid(id))
+			return false;
+		decoded->id = id;
+		for (const auto &old : rules_)
+			if (!ids.isEmpty() && old.id == id)
+				for (auto it = old.legacyMetadata.begin(); it != old.legacyMetadata.end(); ++it)
+					if (!decoded->legacyMetadata.contains(it.key()))
+						decoded->legacyMetadata[it.key()] = it.value();
+		// Validate the canonical representation before admitting it.
+		if (!decodeFlat(encodeFlat(*decoded)))
 			return false;
 		keys.insert(key);
+		usedIds.insert(id);
 		next.append(*decoded);
 	}
+	const auto encoded = encodeEnvelope(next);
+	// A previously valid near-limit legacy payload must remain active even
+	// if migration overhead exceeds the ceiling. Preserve its original bytes
+	// until the operator saves a smaller configuration.
+	if (encoded.size() > 65536 && original.isEmpty())
+		return false;
+	preservedLegacy_ = encoded.size() > 65536 ? original : QByteArray{};
 	records_ = records;
 	rules_ = std::move(next);
 	return true;
+}
+bool RuleCollection::load(const QByteArray &bytes)
+{
+	if (bytes.isEmpty())
+		return replace({});
+	if (bytes.size() > 65536)
+		return false;
+	const auto doc = QJsonDocument::fromJson(bytes);
+	if (!doc.isObject())
+		return false;
+	const auto root = doc.object();
+	if (root.isEmpty())
+		return replace({});
+	if (root.contains("rules")) {
+		if (root.size() != 2 || !root["rules"].isArray())
+			return false;
+		const auto rows = root["rules"].toArray();
+		if (root["version"] == 2)
+			return replaceLegacy(rows, {}, bytes);
+		if (root["version"] != 3 || rows.size() > capacity)
+			return false;
+		QList<Rule> next;
+		QJsonArray records;
+		QSet<QString> keys, ids;
+		for (const auto row : rows) {
+			const auto decoded = decodeFlat(row.toObject());
+			if (!decoded)
+				return false;
+			const auto key = matchKey(decoded->trigger);
+			if (keys.contains(key) || ids.contains(decoded->id))
+				return false;
+			keys.insert(key);
+			ids.insert(decoded->id);
+			records.append(editorRecord(*decoded));
+			next.append(*decoded);
+		}
+		preservedLegacy_.clear();
+		records_ = std::move(records);
+		rules_ = std::move(next);
+		return true;
+	}
+	if (root.contains("schema"))
+		return false;
+	return replaceLegacy({root}, {}, bytes);
+}
+QByteArray RuleCollection::serialize() const
+{
+	return preservedLegacy_.isEmpty() ? encodeEnvelope(rules_) : preservedLegacy_;
 }
 
 SocialMatch RuleCollection::matchSocial(const QString &platform, const QString &channel, bool reward,

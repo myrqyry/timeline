@@ -48,9 +48,15 @@ for path in paths:
         matches.append((path,doc,json.loads(raw)))
 assert len(matches)==1
 path,doc,stored=matches[0]
-assert stored["version"]==2 and len(stored["rules"])==8
-rule=next(r for r in stored["rules"] if r.get("command")=="!hide")
-assert rule["version"]==1
+assert stored["version"]==3 and len(stored["rules"])==8
+assert len({r["id"] for r in stored["rules"]})==8
+assert all(r["schema"]==2 for r in stored["rules"])
+row=next(r for r in stored["rules"] if r["trigger"].get("command")=="!hide")
+rule=dict(row["trigger"])
+assert rule.pop("kind")=="chat"
+rule.update(row["actions"]["primary"])
+assert rule.pop("kind")=="visibility"
+rule.update(version=1,enabled=row["enabled"])
 doc["modules"]["timeline_chat_trigger_v1"]=json.dumps(rule)
 path.write_text(json.dumps(doc))
 PY2
@@ -68,7 +74,61 @@ python3 - "$cfg/basic/scenes" <<'PY2'
 import json,pathlib,sys
 docs=[json.loads(p.read_text()) for p in pathlib.Path(sys.argv[1]).glob("*.json")]
 stored=[json.loads(d["modules"]["timeline_chat_trigger_v1"]) for d in docs if d.get("modules",{}).get("timeline_chat_trigger_v1")]
-assert len(stored)==1 and stored[0]["version"]==2 and len(stored[0]["rules"])==1
-assert stored[0]["rules"][0]["command"]=="!hide"
-print("Legacy migration saved with the v2 envelope")
+assert len(stored)==1 and stored[0]["version"]==3 and len(stored[0]["rules"])==1
+assert stored[0]["rules"][0]["trigger"]["command"]=="!hide"
+print("Legacy migration saved with the v3 envelope")
+PY2
+
+# Round-trip the migrated rule through the actual editor and ensure its ID
+# survives a change to the trigger identity.
+python3 - "$cfg/basic/scenes" "$root/rule-id.txt" <<'PY2'
+import json,pathlib,sys
+docs=[json.loads(p.read_text()) for p in pathlib.Path(sys.argv[1]).glob("*.json")]
+stored=[json.loads(d["modules"]["timeline_chat_trigger_v1"]) for d in docs if d.get("modules",{}).get("timeline_chat_trigger_v1")]
+assert len(stored)==1 and len(stored[0]["rules"])==1
+pathlib.Path(sys.argv[2]).write_text(stored[0]["rules"][0]["id"])
+PY2
+run_format_probe() {
+  local phase="$1" flag="$2" expected="$3" rc
+  set +e
+  timeout 24s xvfb-run -a -s '-screen 0 1600x1000x24' env HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_CACHE_HOME="$home/.cache" XDG_DATA_HOME="$home/.local/share" LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 CHAT_TRIGGER_RESTART=1 "$flag=1" "${automation_launcher[@]}" obs --multi --disable-shutdown-check --no-updater >"$root/$phase.log" 2>&1
+  rc=$?
+  set -e
+  automation_runtime_verify "$root/$phase.log"
+  echo "$phase EXIT=$rc"
+  grep CHATTRIG "$root/$phase.log" || true
+  [[ "$rc" == 0 ]]
+  [[ $(grep -c 'CHATTRIG .*=[1]$' "$root/$phase.log") == "$expected" ]]
+  ! grep -q 'CHATTRIG .*=[0]$' "$root/$phase.log" || exit 1
+}
+run_format_probe edited CHAT_TRIGGER_EDIT_ID 3
+python3 - "$cfg/basic/scenes" "$root/rule-id.txt" "$root/unknown.txt" <<'PY2'
+import json,pathlib,sys,uuid,copy
+matches=[]
+for p in pathlib.Path(sys.argv[1]).glob("*.json"):
+    d=json.loads(p.read_text())
+    if d.get("modules",{}).get("timeline_chat_trigger_v1"):
+        matches.append((p,d,json.loads(d["modules"]["timeline_chat_trigger_v1"])))
+assert len(matches)==1
+p,d,stored=matches[0]
+row=stored["rules"][0]
+assert row["id"]==pathlib.Path(sys.argv[2]).read_text() and row["trigger"]["command"]=="!changed"
+bad=copy.deepcopy(row)
+bad["schema"]=99
+bad["id"]=str(uuid.uuid4())
+bad["trigger"]["command"]="!unknown"
+stored["rules"].append(bad)
+raw=json.dumps(stored,indent=2)+chr(10)
+pathlib.Path(sys.argv[3]).write_text(raw)
+d["modules"]["timeline_chat_trigger_v1"]=raw
+p.write_text(json.dumps(d))
+print("Rule ID survived actual editor change")
+PY2
+run_format_probe unknown CHAT_TRIGGER_UNKNOWN_SCHEMA 2
+python3 - "$cfg/basic/scenes" "$root/unknown.txt" <<'PY2'
+import json,pathlib,sys
+docs=[json.loads(p.read_text()) for p in pathlib.Path(sys.argv[1]).glob("*.json")]
+stored=[d["modules"]["timeline_chat_trigger_v1"] for d in docs if d.get("modules",{}).get("timeline_chat_trigger_v1")]
+assert stored==[pathlib.Path(sys.argv[2]).read_text()]
+print("Unknown mixed-schema payload preserved byte-for-byte")
 PY2

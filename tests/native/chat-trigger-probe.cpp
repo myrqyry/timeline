@@ -1542,6 +1542,46 @@ static void probe()
 		if (item && other) {
 			obs_sceneitem_set_visible(item, true);
 			obs_sceneitem_set_visible(other, true);
+			if (qEnvironmentVariableIsSet("CHAT_TRIGGER_UNKNOWN_SCHEMA")) {
+				emitChat("unknown-format", "room", "123", "live", "!changed");
+				QCoreApplication::processEvents();
+				check("unknown_schema_no_action",
+				      obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+				obs_frontend_save();
+				obs_source_release(sceneSource);
+				main->close();
+				return;
+			}
+			if (qEnvironmentVariableIsSet("CHAT_TRIGGER_EDIT_ID")) {
+				auto *menu = main->findChild<QAction *>("timeline-chat-triggers");
+				bool loaded = false;
+				QObject context;
+				QTimer::singleShot(100, &context, [&] {
+					auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+					auto *command = dialog ? dialog->findChild<QLineEdit *>("chat-trigger-command")
+							       : nullptr;
+					loaded = command && command->text() == "!hide";
+					if (!loaded) {
+						if (dialog)
+							dialog->reject();
+						return;
+					}
+					command->setText("!changed");
+					QTimer::singleShot(1500, dialog, [dialog] { dialog->reject(); });
+					dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+				});
+				if (menu)
+					menu->trigger();
+				check("flat_editor_loaded", loaded);
+				emitChat("flat-edited", "room", "123", "live", "!changed");
+				QCoreApplication::processEvents();
+				check("flat_editor_rule_changed",
+				      !obs_sceneitem_visible(item) && obs_sceneitem_visible(other));
+				obs_frontend_save();
+				obs_source_release(sceneSource);
+				main->close();
+				return;
+			}
 			emitChat("restart");
 			QCoreApplication::processEvents();
 			check("restart_saved_rule", !obs_sceneitem_visible(item) && obs_sceneitem_visible(other));

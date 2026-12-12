@@ -1007,8 +1007,15 @@ void ChatTriggers::open()
 	auto *actionForm = canvas->addNode("3  Action", "automation-action-node");
 	outer->addWidget(canvas, 1);
 	QJsonArray drafts = rules_.records();
-	if (drafts.isEmpty())
+	QList<QString> draftIds;
+	for (const auto &rule : rules_.rules())
+		draftIds.append(rule.id);
+	auto appendDraft = [&] {
 		drafts.append(QJsonObject{});
+		draftIds.append(QUuid::createUuid().toString(QUuid::WithoutBraces));
+	};
+	if (drafts.isEmpty())
+		appendDraft();
 	int current = 0;
 	auto *selector = new QComboBox;
 	selector->setObjectName("chat-trigger-rules");
@@ -1828,15 +1835,16 @@ void ChatTriggers::open()
 		if (drafts.size() >= maxRules)
 			return;
 		drafts.replace(current, capture());
-		drafts.append(QJsonObject{});
+		appendDraft();
 		current = drafts.size() - 1;
 		refresh();
 		load();
 	});
 	connect(remove, &QPushButton::clicked, &dialog, [&] {
 		drafts.removeAt(current);
+		draftIds.removeAt(current);
 		if (drafts.isEmpty())
-			drafts.append(QJsonObject{});
+			appendDraft();
 		current = qMin(current, int(drafts.size()) - 1);
 		refresh();
 		load();
@@ -1859,6 +1867,7 @@ void ChatTriggers::open()
 	connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
 		drafts.replace(current, capture());
 		QJsonArray next;
+		QList<QString> nextIds;
 		QSet<QString> keys;
 		for (int i = 0; i < drafts.size(); ++i) {
 			const auto rule = drafts.at(i).toObject();
@@ -1891,19 +1900,26 @@ void ChatTriggers::open()
 			}
 			keys.insert(key);
 			next.append(rule);
-		}
-		if (QJsonDocument(QJsonObject{{"version", 2}, {"rules", next}}).toJson(QJsonDocument::Compact).size() >
-		    65536) {
-			QMessageBox::warning(&dialog, "Too many rule bytes",
-					     "The saved rules exceed 64 KiB. Shorten the configuration before saving.");
-			return;
+			nextIds.append(draftIds.at(i));
 		}
 		if (!ready_ || generation != generation_) {
 			dialog.reject();
 			return;
 		}
-		if (!rules_.replace(next)) {
-			QMessageBox::warning(&dialog, "Invalid trigger", "The rules could not be validated.");
+		if (!invalidSaved_.isEmpty() &&
+		    QMessageBox::question(&dialog, "Replace unreadable rules?",
+					  "The existing rule document is from an unknown version or is damaged. "
+					  "Saving will replace it. Cancel to preserve the original.",
+					  QMessageBox::Save | QMessageBox::Cancel,
+					  QMessageBox::Cancel) != QMessageBox::Save)
+			return;
+		if (!ready_ || generation != generation_) {
+			dialog.reject();
+			return;
+		}
+		if (!rules_.replace(next, nextIds)) {
+			QMessageBox::warning(&dialog, "Invalid trigger",
+					     "The rules could not be validated or exceed the 64 KiB saved-rule limit.");
 			return;
 		}
 		invalidSaved_.clear();
@@ -2128,7 +2144,8 @@ void ChatTriggers::dispatch(int index, const AutomationRule::Rule &rule)
 {
 	if (!ready_ || dialog_ || obs_frontend_preview_program_mode_active())
 		return;
-	if (pending_.contains(index) || clock_.elapsed() - lastDispatch_.value(index, -1000) < 1000) {
+	if (pending_.contains(index) ||
+	    clock_.elapsed() - lastDispatch_.value(index, -rule.cooldownMs) < rule.cooldownMs) {
 		trace("Rule cooldown");
 		return;
 	}
@@ -2248,10 +2265,7 @@ void ChatTriggers::save(obs_data_t *data, bool saving, void *ptr)
 {
 	auto &self = *static_cast<ChatTriggers *>(ptr);
 	if (saving) {
-		const auto bytes = self.invalidSaved_.isEmpty()
-					   ? QJsonDocument(QJsonObject{{"version", 2}, {"rules", self.rules_.records()}})
-						     .toJson(QJsonDocument::Compact)
-					   : self.invalidSaved_;
+		const auto bytes = self.invalidSaved_.isEmpty() ? self.rules_.serialize() : self.invalidSaved_;
 		obs_data_set_string(data, storageKey, bytes.constData());
 		obs_data_set_string(data, variablesKey, self.variables_.serialize().constData());
 		obs_data_set_string(data, viewerCountersKey, self.viewerCounters_.serialize().constData());
@@ -2266,18 +2280,8 @@ void ChatTriggers::save(obs_data_t *data, bool saving, void *ptr)
 	if (!raw || !*raw)
 		return;
 	const QByteArray bytes(raw);
-	if (bytes.size() <= 65536) {
-		const auto doc = QJsonDocument::fromJson(bytes);
-		const auto obj = doc.object();
-		if (doc.isObject() && obj.isEmpty())
-			return;
-		if (self.rules_.replace(QJsonArray{obj}))
-			return;
-		if (obj["version"] == 2 && obj["rules"].isArray() &&
-		    self.rules_.replace(obj["rules"].toArray()))
-			return;
-	}
-	self.invalidSaved_ = bytes;
+	if (!self.rules_.load(bytes))
+		self.invalidSaved_ = bytes;
 }
 void ChatTriggers::frontend(enum obs_frontend_event event, void *ptr)
 {
