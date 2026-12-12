@@ -10,6 +10,8 @@
 #include "macro-parameter.h"
 #include "scene-item-target.h"
 #include "scene-target.h"
+#include "media-action-target.h"
+#include <QDoubleSpinBox>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
@@ -96,8 +98,10 @@ void updateActionTarget(QComboBox *target, QComboBox *value, const QString &kind
 {
 	const bool filter = kind == "filter";
 	const bool scene = kind == "scene";
-	auto allowed = [filter, scene](const QString &id) {
-		return id.isEmpty() || (scene    ? SceneTarget::valid(id)
+	const bool media = kind == "media";
+	auto allowed = [filter, scene, media](const QString &id) {
+		return id.isEmpty() || (media    ? MediaActionSpec::validTarget(id)
+					: scene  ? SceneTarget::valid(id)
 					: filter ? FilterTarget::isExplicit(id)
 						 : SceneItemTarget::isExplicit(id));
 	};
@@ -112,7 +116,10 @@ void updateActionTarget(QComboBox *target, QComboBox *value, const QString &kind
 	}
 	if (!allowed(target->currentData().toString()))
 		target->setCurrentIndex(0);
-	target->setItemText(0, scene ? "Select a scene" : filter ? "Select a filter" : "Select a scene item");
+	target->setItemText(0, media    ? "Select media source"
+			       : scene  ? "Select a scene"
+			       : filter ? "Select a filter"
+					: "Select a scene item");
 	value->setItemText(0, filter ? "Disable" : "Hide");
 	value->setItemText(1, filter ? "Enable" : "Show");
 }
@@ -215,8 +222,60 @@ private:
 	QLabel *summary;
 };
 
+class MediaActionEditor final : public QWidget {
+public:
+	explicit MediaActionEditor(const QByteArray &name)
+	{
+		auto *layout = new QVBoxLayout(this);
+		layout->setContentsMargins(0, 0, 0, 0);
+		operation = new QComboBox;
+		operation->setObjectName(name + "-operation");
+		for (const auto &entry : QList<QPair<QString, QString>>{{"Restart playback", "restart"},
+									{"Pause", "pause"},
+									{"Resume", "resume"},
+									{"Stop", "stop"},
+									{"Seek to position", "seek"}})
+			operation->addItem(entry.first, entry.second);
+		position = new QDoubleSpinBox;
+		position->setObjectName(name + "-position");
+		position->setRange(0, MediaActionSpec::MaxPositionMs / 1000.0);
+		position->setDecimals(3);
+		position->setSuffix(" sec");
+		layout->addWidget(operation);
+		layout->addWidget(position);
+		connect(operation, &QComboBox::currentIndexChanged, this, [this] { updatePosition(); });
+		updatePosition();
+	}
+	void updatePosition() { position->setVisible(operation->currentData() == "seek"); }
+	void capture(QJsonObject &action) const
+	{
+		action["operation"] = operation->currentData().toString();
+		if (action["operation"] == "seek")
+			action["positionMs"] = qRound(position->value() * 1000);
+	}
+	void load(const QJsonObject &action)
+	{
+		operation->setCurrentIndex(qMax(0, operation->findData(action["operation"].toString())));
+		position->setValue(action["positionMs"].toInt() / 1000.0);
+		updatePosition();
+	}
+
+private:
+	QComboBox *operation;
+	QDoubleSpinBox *position;
+};
+QJsonObject mediaAction(const AutomationRule::Action &action)
+{
+	QJsonObject result{{"target", action.target}, {"operation", action.operation}};
+	if (action.operation == "seek")
+		result["positionMs"] = action.positionMs;
+	return result;
+}
+
 bool nativeActionAvailable(const AutomationRule::Action &action)
 {
+	if (action.kind == AutomationRule::ActionKind::Media)
+		return MediaActionTarget::available(mediaAction(action), true);
 	if (action.kind == AutomationRule::ActionKind::Parameter)
 		return parameterAvailable(action.parameter);
 	if (action.kind == AutomationRule::ActionKind::Scene) {
@@ -233,6 +292,12 @@ bool nativeActionAvailable(const AutomationRule::Action &action)
 }
 QJsonObject nativeActionRequest(const AutomationRule::Action &action, const QString &collection)
 {
+	if (action.kind == AutomationRule::ActionKind::Media) {
+		auto request = mediaAction(action);
+		request["action"] = "media.control";
+		request["collection"] = collection;
+		return request;
+	}
 	if (action.kind == AutomationRule::ActionKind::Parameter)
 		return parameterRequest(action.parameter, collection);
 	if (action.kind == AutomationRule::ActionKind::Scene)
@@ -265,6 +330,7 @@ public:
 			r.kind->addItem("Filter enabled", "filter");
 			r.kind->addItem("Set parameter value", "parameter");
 			r.kind->addItem("Switch scene", "scene");
+			r.kind->addItem("Control media", "media");
 			row->addRow("Action type", r.kind);
 			r.target = new QComboBox;
 			r.target->setObjectName(key + "target");
@@ -278,6 +344,8 @@ public:
 			r.visible->addItem("Hide", false);
 			r.visible->addItem("Show", true);
 			row->addRow("Action", r.visible);
+			r.media = new MediaActionEditor(key + "media");
+			row->addRow(r.media);
 			r.parameter = new ParameterActionEditor(key + "parameter");
 			row->addRow(r.parameter);
 			r.name = new QLineEdit;
@@ -298,8 +366,10 @@ public:
 				updateActionTarget(r.target, r.visible, r.kind->currentData().toString());
 				const bool parameter = r.kind->currentData() == "parameter";
 				row->setRowVisible(r.target, !counter && !parameter);
-				row->setRowVisible(r.visible,
-						   !counter && !parameter && r.kind->currentData() != "scene");
+				row->setRowVisible(r.visible, !counter && !parameter &&
+								      r.kind->currentData() != "scene" &&
+								      r.kind->currentData() != "media");
+				row->setRowVisible(r.media, r.kind->currentData() == "media");
 				row->setRowVisible(r.parameter, parameter);
 				row->setRowVisible(r.name, counter);
 				row->setRowVisible(r.op, counter);
@@ -326,7 +396,11 @@ public:
 							  {"name", r.name->text().trimmed()},
 							  {"operation", r.op->currentData().toString()},
 							  {"amount", r.value->value()}});
-			else if (r.kind->currentData() == "scene")
+			else if (r.kind->currentData() == "media") {
+				QJsonObject action{{"kind", "media"}, {"target", r.target->currentData().toString()}};
+				r.media->capture(action);
+				result.append(action);
+			} else if (r.kind->currentData() == "scene")
 				result.append(
 					QJsonObject{{"kind", "scene"}, {"target", r.target->currentData().toString()}});
 			else if (r.kind->currentData() == "parameter")
@@ -355,6 +429,7 @@ public:
 			r.op->setCurrentIndex(a["operation"] == "add" ? 1 : 0);
 			r.value->setValue(a["amount"].toInt());
 			r.parameter->load(a["parameter"].toObject());
+			r.media->load(a);
 		}
 	}
 	QSpinBox *count;
@@ -366,6 +441,7 @@ private:
 		QLineEdit *name;
 		QSpinBox *value;
 		ParameterActionEditor *parameter;
+		MediaActionEditor *media;
 	};
 	std::array<Row, maxFollowups> rows{};
 };
@@ -477,6 +553,8 @@ bool actionAvailable(const QJsonObject &action)
 		QJsonDocument doc;
 		return HeadlessTimeline::readAutomationFile(action["path"].toString(), doc);
 	}
+	if (action["kind"] == "media")
+		return MediaActionTarget::available(action, false);
 	if (action["kind"] == "parameter")
 		return parameterAvailable(action["parameter"].toObject());
 	if (action["kind"] == "scene") {
@@ -997,6 +1075,7 @@ void ChatTriggers::open()
 	kind->addItem("Filter enabled", "filter");
 	kind->addItem("Set parameter value", "parameter");
 	kind->addItem("Switch scene", "scene");
+	kind->addItem("Control media", "media");
 	actionForm->addRow("Action type", kind);
 	auto *path = new QLineEdit;
 	path->setObjectName("chat-trigger-sequence");
@@ -1038,12 +1117,16 @@ void ChatTriggers::open()
 		target->addItem(QString::fromUtf8(obs_source_get_name(scene)), SceneTarget::encode(scene));
 	}
 	obs_frontend_source_list_free(&sceneList);
+	for (int i = 1; i < mediaSource->count(); ++i)
+		target->addItem(mediaSource->itemText(i), "media:v1:" + mediaSource->itemData(i).toString());
 	actionForm->addRow("Target", target);
 	auto *visible = new QComboBox;
 	visible->addItem("Hide", false);
 	visible->addItem("Show", true);
 
 	actionForm->addRow("Action", visible);
+	auto *mediaActionEditor = new MediaActionEditor("automation-media-action");
+	actionForm->addRow(mediaActionEditor);
 	auto *parameter = new ParameterActionEditor("automation-parameter");
 	actionForm->addRow(parameter);
 	auto *varName = line("chat-trigger-variable", 64);
@@ -1089,6 +1172,8 @@ void ChatTriggers::open()
 	elseVisible->addItem("Hide", false);
 	elseVisible->addItem("Show", true);
 	elseForm->addRow("Action", elseVisible);
+	auto *elseMediaAction = new MediaActionEditor("automation-else-media-action");
+	elseForm->addRow(elseMediaAction);
 	auto *elseParameter = new ParameterActionEditor("automation-else-parameter");
 	elseForm->addRow(elseParameter);
 	auto *elsePath = line("automation-else-path", 1024);
@@ -1126,7 +1211,8 @@ void ChatTriggers::open()
 		const auto selected = elseKind->currentData().toString();
 		const bool boolean = selected == "visibility" || selected == "filter";
 		updateActionTarget(elseTarget, elseVisible, selected);
-		elseForm->setRowVisible(elseTarget, boolean || selected == "scene");
+		elseForm->setRowVisible(elseTarget, boolean || selected == "scene" || selected == "media");
+		elseForm->setRowVisible(elseMediaAction, selected == "media");
 		elseForm->setRowVisible(elseVisible, boolean);
 		elseForm->setRowVisible(elseParameter, selected == "parameter");
 		elseForm->setRowVisible(elseFileRow, selected == "timeline");
@@ -1283,16 +1369,19 @@ void ChatTriggers::open()
 		updateActionTarget(target, visible, kind->currentData().toString());
 		const bool isParameter = kind->currentData() == "parameter";
 		target->setEnabled(!timeline && !counter && !isParameter);
-		visible->setEnabled(!timeline && !counter && !isParameter && kind->currentData() != "scene");
+		visible->setEnabled(!timeline && !counter && !isParameter && kind->currentData() != "scene" &&
+				    kind->currentData() != "media");
 		varName->setEnabled(counter);
 		varOp->setEnabled(counter);
 		amount->setEnabled(counter);
 		actionForm->setRowVisible(fileRow, timeline);
 		actionForm->setRowVisible(queue, timeline);
 		actionForm->setRowVisible(target, !timeline && !counter && !isParameter);
-		actionForm->setRowVisible(visible,
-					  !timeline && !counter && !isParameter && kind->currentData() != "scene");
+		actionForm->setRowVisible(visible, !timeline && !counter && !isParameter &&
+							   kind->currentData() != "scene" &&
+							   kind->currentData() != "media");
 		actionForm->setRowVisible(parameter, isParameter);
+		actionForm->setRowVisible(mediaActionEditor, kind->currentData() == "media");
 		actionForm->setRowVisible(varName, counter);
 		actionForm->setRowVisible(varOp, counter);
 		actionForm->setRowVisible(amount, counter);
@@ -1338,6 +1427,12 @@ void ChatTriggers::open()
 				   {"command", command->text()},
 				   {"target", target->currentData().toString()},
 				   {"visible", visible->currentData().toBool()}};
+		if (kind->currentData() == "media") {
+			result["version"] = 3;
+			result["kind"] = "media";
+			result.remove("visible");
+			mediaActionEditor->capture(result);
+		}
 		if (kind->currentData() == "scene") {
 			result["version"] = 3;
 			result["kind"] = "scene";
@@ -1425,6 +1520,9 @@ void ChatTriggers::open()
 			if (other["kind"] == "visibility" || other["kind"] == "filter") {
 				other["target"] = elseTarget->currentData().toString();
 				other["visible"] = elseVisible->currentData().toBool();
+			} else if (other["kind"] == "media") {
+				other["target"] = elseTarget->currentData().toString();
+				elseMediaAction->capture(other);
 			} else if (other["kind"] == "scene") {
 				other["target"] = elseTarget->currentData().toString();
 			} else if (other["kind"] == "parameter") {
@@ -1513,6 +1611,7 @@ void ChatTriggers::open()
 		varOp->setCurrentIndex(qMax(0, varOp->findData(rule["operation"].toString())));
 		amount->setValue(rule["amount"].toInt());
 		parameter->load(rule["parameter"].toObject());
+		mediaActionEditor->load(rule);
 		const auto storedCondition = rule["condition"].toObject();
 		const auto terms = storedCondition["terms"].toArray();
 		const auto condition = terms.isEmpty() ? storedCondition : terms.first().toObject();
@@ -1541,6 +1640,7 @@ void ChatTriggers::open()
 		elseOp->setCurrentIndex(other["operation"] == "add" ? 1 : 0);
 		elseAmount->setValue(other["amount"].toInt());
 		elseParameter->load(other["parameter"].toObject());
+		elseMediaAction->load(other);
 		thenEditor->load(rule["then"].toArray());
 		elseThenEditor->load(rule["otherwiseThen"].toArray());
 		failureEditor->load(rule["onFailure"].toArray());
@@ -1579,6 +1679,8 @@ void ChatTriggers::open()
 				title += " · Variable";
 			else if (rule["kind"] == "viewer-counter")
 				title += " · Viewer counter";
+			else if (rule["kind"] == "media")
+				title += " · Media " + rule["operation"].toString();
 			else if (rule["kind"] == "scene")
 				title += " · Switch scene";
 			else if (rule["kind"] == "parameter")
@@ -1885,6 +1987,7 @@ void ChatTriggers::applyChain(const QList<AutomationRule::Action> &chain, const 
 	}
 	bool changed = false;
 	int completed = 0;
+	bool submittedMedia = false;
 	for (const auto &step : chain) {
 		if (!sameScope())
 			break;
@@ -1895,18 +1998,21 @@ void ChatTriggers::applyChain(const QList<AutomationRule::Action> &chain, const 
 		} else if (step.kind == AutomationRule::ActionKind::Visibility ||
 			   step.kind == AutomationRule::ActionKind::Filter ||
 			   step.kind == AutomationRule::ActionKind::Parameter ||
-			   step.kind == AutomationRule::ActionKind::Scene) {
+			   step.kind == AutomationRule::ActionKind::Scene ||
+			   step.kind == AutomationRule::ActionKind::Media) {
 			ok = run_(nativeActionRequest(step, scope));
 		}
 		if (!ok)
 			break;
+		submittedMedia |= step.kind == AutomationRule::ActionKind::Media;
 		++completed;
 	}
 	if (changed && sameScope())
 		obs_frontend_save();
-	trace(completed == chain.size() ? "Chain applied" : "Chain refused or incomplete");
-	blog(completed == chain.size() ? LOG_INFO : LOG_WARNING,
-	     "[Timeline] Automation action chain: %d/%d steps applied", completed, int(chain.size()));
+	trace(completed == chain.size() ? (submittedMedia ? "Chain commands submitted" : "Chain applied")
+					: "Chain refused or incomplete");
+	blog(completed == chain.size() ? LOG_INFO : LOG_WARNING, "[Timeline] Automation action chain: %d/%d steps %s",
+	     completed, int(chain.size()), submittedMedia ? "submitted/applied" : "applied");
 }
 
 void ChatTriggers::dispatch(int index, const AutomationRule::Rule &rule)
@@ -2012,15 +2118,17 @@ void ChatTriggers::dispatch(int index, const AutomationRule::Rule &rule)
 			} else if (action.kind == AutomationRule::ActionKind::Visibility ||
 				   action.kind == AutomationRule::ActionKind::Filter ||
 				   action.kind == AutomationRule::ActionKind::Parameter ||
-				   action.kind == AutomationRule::ActionKind::Scene) {
+				   action.kind == AutomationRule::ActionKind::Scene ||
+				   action.kind == AutomationRule::ActionKind::Media) {
 				const auto request = nativeActionRequest(action, current);
 				const bool conditionOk = condition();
 				const bool ok = conditionOk && run_(request);
+				const bool media = action.kind == AutomationRule::ActionKind::Media;
 				trace(!conditionOk ? "Condition unavailable or changed"
-				      : ok         ? "Action applied"
+				      : ok         ? (media ? "Media command submitted" : "Action applied")
 						   : "Action refused");
 				blog(ok ? LOG_INFO : LOG_WARNING, "[Timeline] Automation trigger %s",
-				     ok ? "applied" : "refused");
+				     ok ? (media ? "submitted" : "applied") : "refused");
 			}
 		},
 		Qt::QueuedConnection);

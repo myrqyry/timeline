@@ -2695,6 +2695,135 @@ static void sceneActionProbe()
 	main->close();
 }
 
+static void mediaActionProbe()
+{
+	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	const bool restart = qEnvironmentVariableIsSet("MEDIA_ACTION_RESTART");
+	auto *sceneSource = restart ? obs_get_source_by_name("Automation media scene") : nullptr;
+	auto *scene = restart ? (sceneSource ? obs_scene_from_source(sceneSource) : nullptr)
+			      : obs_scene_create("Automation media scene");
+	auto *settings = obs_data_create();
+	obs_data_set_bool(settings, "is_local_file", true);
+	obs_data_set_string(settings, "local_file", qPrintable(QDir::home().filePath("clip.mkv")));
+	obs_data_set_bool(settings, "looping", false);
+	obs_data_set_bool(settings, "restart_on_activate", false);
+	obs_data_set_bool(settings, "close_when_inactive", false);
+	auto *media = restart ? obs_get_source_by_name("Automation media renamed")
+			      : obs_source_create("ffmpeg_source", "Automation media original", settings, nullptr);
+	obs_data_release(settings);
+	auto *menu = main->findChild<QAction *>("timeline-chat-triggers");
+	check("media_action_fixture", scene && media && menu);
+	if (!scene || !media || !menu) {
+		main->close();
+		return;
+	}
+	if (!restart)
+		obs_scene_add(scene, media);
+	obs_frontend_set_current_scene(obs_scene_get_source(scene));
+	obs_source_media_stop(media);
+	auto wait = [](int ms, const std::function<bool()> &predicate) {
+		QElapsedTimer clock;
+		clock.start();
+		while (clock.elapsed() < ms) {
+			QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+			if (predicate())
+				return true;
+			QThread::msleep(20);
+		}
+		return predicate();
+	};
+	auto state = [media](obs_media_state expected) {
+		return obs_source_media_get_state(media) == expected;
+	};
+	const auto key = QString("media:v1:") + QString::fromUtf8(obs_source_get_uuid(media));
+	if (!restart) {
+		QTimer::singleShot(100, main, [=] {
+			auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+			auto *kind = dialog ? dialog->findChild<QComboBox *>("chat-trigger-kind") : nullptr;
+			auto *target = dialog ? dialog->findChild<QComboBox *>("chat-trigger-target") : nullptr;
+			auto *operation = dialog ? dialog->findChild<QComboBox *>("automation-media-action-operation")
+						 : nullptr;
+			auto *thenKind = dialog ? dialog->findChild<QComboBox *>("automation-then-1-kind") : nullptr;
+			const bool found = kind && target && operation && thenKind && kind->findData("media") >= 0 &&
+					   target->findData(key) >= 0 && thenKind->findData("media") >= 0;
+			check("media_action_editor", found);
+			if (!found) {
+				if (dialog)
+					dialog->reject();
+				return;
+			}
+			auto configure = [&](const char *cmd, const char *op) {
+				dialog->findChild<QCheckBox *>("chat-trigger-enabled")->setChecked(true);
+				dialog->findChild<QLineEdit *>("chat-trigger-channel")->setText("room");
+				dialog->findChild<QLineEdit *>("chat-trigger-user")->setText("123");
+				dialog->findChild<QLineEdit *>("chat-trigger-command")->setText(cmd);
+				kind->setCurrentIndex(kind->findData("media"));
+				target->setCurrentIndex(target->findData(key));
+				operation->setCurrentIndex(operation->findData(op));
+			};
+			auto *add = dialog->findChild<QPushButton *>("chat-trigger-add");
+			configure("!restart", "restart");
+			add->click();
+			configure("!pause", "pause");
+			dialog->findChild<QSpinBox *>("automation-then-count")->setValue(1);
+			thenKind->setCurrentIndex(thenKind->findData("counter"));
+			dialog->findChild<QLineEdit *>("automation-then-1-name")->setText("points");
+			dialog->findChild<QSpinBox *>("automation-then-1-value")->setValue(1);
+			add->click();
+			configure("!resume", "resume");
+			add->click();
+			configure("!seek", "stop");
+			auto *op = dialog->findChild<QComboBox *>("chat-trigger-condition-op");
+			op->setCurrentIndex(op->findData(">="));
+			dialog->findChild<QLineEdit *>("chat-trigger-condition-name")->setText("points");
+			dialog->findChild<QSpinBox *>("chat-trigger-condition-value")->setValue(2);
+			auto *otherwise = dialog->findChild<QComboBox *>("automation-else-kind");
+			otherwise->setCurrentIndex(otherwise->findData("media"));
+			auto *otherTarget = dialog->findChild<QComboBox *>("automation-else-target");
+			otherTarget->setCurrentIndex(otherTarget->findData(key));
+			auto *otherOp = dialog->findChild<QComboBox *>("automation-else-media-action-operation");
+			otherOp->setCurrentIndex(otherOp->findData("seek"));
+			dialog->findChild<QDoubleSpinBox *>("automation-else-media-action-position")->setValue(6.0);
+			add->click();
+			configure("!stop", "stop");
+			QTimer::singleShot(1500, dialog, [dialog] { dialog->reject(); });
+			dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+		});
+		menu->trigger();
+		obs_source_set_name(media, "Automation media renamed");
+	}
+	wait(400, [] { return false; }); // Let the initial asynchronous stop settle.
+	auto fire = [](const char *id, const char *command) {
+		emitChat(id, "room", "123", "live", command);
+	};
+	fire("media-action-restart", "!restart");
+	check("media_action_playing", wait(3000, [&] {
+		      return state(OBS_MEDIA_STATE_PLAYING) && obs_source_media_get_time(media) > 500 &&
+			     obs_source_media_get_time(media) < 3000;
+	      }));
+	fire("media-action-pause", "!pause");
+	const bool paused = wait(2000, [&] { return state(OBS_MEDIA_STATE_PAUSED); });
+	blog(LOG_INFO, "Media pause probe observed state %d", int(obs_source_media_get_state(media)));
+	check("media_action_paused", paused);
+	fire("media-action-resume", "!resume");
+	check("media_action_resumed", wait(2000, [&] { return state(OBS_MEDIA_STATE_PLAYING); }));
+	fire("media-action-seek", "!seek");
+	const bool sought =
+		wait(3000, [&] { return state(OBS_MEDIA_STATE_PLAYING) && obs_source_media_get_time(media) >= 5800; });
+	blog(LOG_INFO, "Media seek probe observed position %lld ms, duration %lld ms",
+	     (long long)obs_source_media_get_time(media), (long long)obs_source_media_get_duration(media));
+	check("media_action_seek_alternate", sought);
+	fire("media-action-stop", "!stop");
+	check("media_action_stopped", wait(2000, [&] { return state(OBS_MEDIA_STATE_STOPPED); }));
+	obs_frontend_save();
+	obs_source_release(media);
+	if (restart)
+		obs_source_release(sceneSource);
+	else
+		obs_scene_release(scene);
+	main->close();
+}
+
 static void rhythmPersistenceProbe()
 {
 	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
@@ -2729,7 +2858,8 @@ static void frontend(enum obs_frontend_event e, void *)
 		frontendExited = true;
 	if (e == OBS_FRONTEND_EVENT_FINISHED_LOADING)
 		QTimer::singleShot(1800, qApp,
-				   qEnvironmentVariableIsSet("SCENE_ACTION_PROBE")         ? sceneActionProbe
+				   qEnvironmentVariableIsSet("MEDIA_ACTION_PROBE")         ? mediaActionProbe
+				   : qEnvironmentVariableIsSet("SCENE_ACTION_PROBE")       ? sceneActionProbe
 				   : qEnvironmentVariableIsSet("PARAMETER_ACTION_PROBE")   ? parameterActionProbe
 				   : qEnvironmentVariableIsSet("FILTER_ACTION_PROBE")      ? filterActionProbe
 				   : qEnvironmentVariableIsSet("STREAMERBOT_PROBE")        ? streamerbotProbe

@@ -1,7 +1,7 @@
 # Native automation triggers
 
 Timeline can consume Chatterino12's versioned native chat event signal inside OBS
-without requiring Streamer.bot, a separate bot process, or a network listener. An optional local Streamer.bot input can replace the native signal for one configured room. Supports up to 32 configurable rules per scene collection, using chat commands, native hotkeys, interval timers, channel reward redemptions or OBS lifecycle events. Actions include direct scene switching, explicit show/hide, filter enable/disable, defined parameter values, saved Timeline sequences and integer variable updates. New rules are disabled by default.
+without requiring Streamer.bot, a separate bot process, or a network listener. An optional local Streamer.bot input can replace the native signal for one configured room. Supports up to 32 configurable rules per scene collection, using chat commands, native hotkeys, interval timers, channel reward redemptions or OBS lifecycle events. Actions include direct media controls, direct scene switching, explicit show/hide, filter enable/disable, defined parameter values, saved Timeline sequences and integer variable updates. New rules are disabled by default.
 
 ## Setup
 
@@ -212,6 +212,26 @@ automation; this action does not promise visual transition completion.
 
 Run `tests/native/run-scene-action.sh build_x86_64/timeline.so` for the
 editor, primary, alternate, follow-up, rename, restart and stale scene probes.
+
+## Direct media controls
+
+Choose **Control media**, an exact controllable media source and Restart
+playback, Pause, Resume, Stop or Seek to position. These commands can be
+primary or alternate actions and ordered follow-ups, including sequence
+completion/recovery. Seek accepts a locally configured position in seconds
+(up to 24 hours, millisecond precision) and is refused at dispatch if the
+source duration is unknown or the position exceeds it.
+
+Media commands use the OBS media callbacks, which can queue decoder work
+and do not report completion. A successful action means submission, not
+verified playback or exact seek readback. Follow-ups proceed after command
+submission, not after playback settles or ends; use the separate media
+event trigger when waiting for playback start/end. Avoid self-triggering
+restart/resume loops. Removed sources never fall back to a name match.
+
+Run `tests/native/run-media-action.sh build_x86_64/timeline.so` for the
+isolated FFmpeg media-source editor, playback, pause/resume, seek, stop,
+conditional alternate, chain and restart checks.
 
 ## Reusable saved sequences
 

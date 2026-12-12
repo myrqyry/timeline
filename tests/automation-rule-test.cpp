@@ -158,5 +158,38 @@ int main(int argc, char **argv)
 	check("scene_null_uuid_refused",
 	      !migrateLegacyRule(
 		      with(base, 3, {{"kind", "scene"}, {"target", "scene:v1:00000000-0000-0000-0000-000000000000"}})));
+	const QJsonObject media{{"kind", "media"},
+				{"target", "media:v1:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"},
+				{"operation", "seek"},
+				{"positionMs", 1250}};
+	const auto mediaRule = migrateLegacyRule(with(base, 3, media));
+	check("media_direct", mediaRule && mediaRule->primary.kind == ActionKind::Media &&
+				      mediaRule->primary.operation == "seek" && mediaRule->primary.positionMs == 1250);
+	const auto mediaBranch = migrateLegacyRule(with(v8, 8, {{"otherwise", media}}));
+	check("media_alternate",
+	      mediaBranch && mediaBranch->alternate && mediaBranch->alternate->kind == ActionKind::Media);
+	const auto mediaChain = migrateLegacyRule(with(v10, 10, {{"then", QJsonArray{media}}}));
+	check("media_followup", mediaChain && mediaChain->onTrueThen.first().kind == ActionKind::Media);
+	const auto mediaRecovery = migrateLegacyRule(with(v12, 12, {{"onFailure", QJsonArray{media}}}));
+	check("media_recovery", mediaRecovery && mediaRecovery->onTrueFailure.first().kind == ActionKind::Media);
+	auto invalidMedia = media;
+	invalidMedia["positionMs"] = -1;
+	check("media_negative_refused", !migrateLegacyRule(with(base, 3, invalidMedia)));
+	invalidMedia["positionMs"] = 1.5;
+	check("media_fractional_refused", !migrateLegacyRule(with(base, 3, invalidMedia)));
+	invalidMedia["positionMs"] = 86400001;
+	check("media_oversize_refused", !migrateLegacyRule(with(base, 3, invalidMedia)));
+	invalidMedia = media;
+	invalidMedia["operation"] = "arbitrary";
+	check("media_unknown_operation_refused", !migrateLegacyRule(with(base, 3, invalidMedia)));
+	invalidMedia = media;
+	invalidMedia["target"] = "Media source";
+	check("media_name_refused", !migrateLegacyRule(with(base, 3, invalidMedia)));
+	for (const auto *op : {"restart", "pause", "resume", "stop"}) {
+		auto action = media;
+		action["operation"] = op;
+		action.remove("positionMs");
+		check(op, migrateLegacyRule(with(base, 3, action)).has_value());
+	}
 	return failures ? 1 : 0;
 }

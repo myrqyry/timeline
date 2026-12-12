@@ -3,6 +3,7 @@
 #include "filter-target.h"
 #include "scene-item-target.h"
 #include "scene-target.h"
+#include "media-action-target.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <cmath>
@@ -165,12 +166,36 @@ QJsonObject dispatch(const QJsonObject &request, const QString &collection)
 			 QJsonArray{"scene-item.visibility.get", "scene-item.visibility.set", "transform.get",
 				    "transform.set", "filter.enabled.get", "filter.enabled.set", "property.describe",
 				    "property.get", "property.set", "property.list", "mixer.get", "mixer.set",
-				    "scene.switch"}}};
+				    "scene.switch", "media.control"}}};
 	if (collection.isEmpty() || !request["collection"].isString() || request["collection"].toString() != collection)
 		return error("collection-mismatch");
 	const auto target = request["target"].toString();
 	if (target.isEmpty() || target.size() > 256 || target.contains(QChar::Null))
 		return error("invalid-target");
+	if (action == "media.control") {
+		if (!MediaActionSpec::valid(request))
+			return error("invalid-media-command");
+		OBSSourceAutoRelease source(MediaActionTarget::resolve(target));
+		if (!source)
+			return error("target-unavailable");
+		const auto op = request["operation"].toString();
+		if (op == "seek") {
+			const auto duration = obs_source_media_get_duration(source);
+			const auto ms = request["positionMs"].toInt();
+			if (duration <= 0 || ms > duration)
+				return error("seek-unavailable");
+			obs_source_media_set_time(source, ms);
+		} else if (op == "restart") {
+			obs_source_media_restart(source);
+		} else if (op == "stop") {
+			obs_source_media_stop(source);
+		} else {
+			obs_source_media_play_pause(source, op == "pause");
+		}
+		// OBS media callbacks return void and may queue decoder work.
+		// Admission is not completion or playback-state readback.
+		return {{"ok", true}, {"value", "submitted"}};
+	}
 	if (action == "scene.switch") {
 		if (obs_frontend_preview_program_mode_active())
 			return error("studio-mode");

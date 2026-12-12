@@ -33,7 +33,7 @@ using NativeActionV1 = bool (*)(const char *request, size_t requestSize,
   when authoring, revalidate at invocation, and invalidate queued work across
   collection switches. This API is not a permission check for external input;
   consumers must independently authorize any event-triggered action.
-- Success for setters means the requested/quantized value was read back
+- Except for media.control, success for setters means the requested/quantized value was read back
   synchronously. It does not prove later rendering, persistence, or that a
   third-party plugin won't subsequently change it. Failure after a setter
   attempt does not guarantee that no mutation occurred. Do not automatically
@@ -58,6 +58,7 @@ Request: `{"action":"describe"}`. Response: `{"ok":true,"version":1,"actions":[.
 | mixer.get | source:v1:source-uuid | key: mute or volume |
 | mixer.set | same | key: mute or volume; value |
 | scene.switch | scene:v1:scene-uuid | none |
+| media.control | media:v1:source-uuid | operation: restart, pause, resume, stop, seek; positionMs (seek only) |
 
 
 Exact scene-item identities distinguish duplicate placements of the same
@@ -70,6 +71,13 @@ invalid-value, unsupported-parameter, target-unavailable, readback-mismatch).
 Scene switches accept only frontend-listed scenes in the current collection,
 use the current OBS transition, and refuse Studio Mode. Successful readback
 confirms the current scene identity, not completion of the visual transition.
+
+Media control resolves only exact controllable source UUIDs. Seek requires
+a known positive duration and an integral positionMs from zero through the
+duration (maximum 86400000). Other operations reject a positionMs field.
+Success returns `{"ok":true,"value":"submitted"}`: OBS media callbacks
+return void and may enqueue decoder work. There is no synchronous playback
+or seek completion guarantee.
 
 Transform keys and their ranges are owned by MacroParameter:
 position-x / position-y (±16384 px, 0.5 px step), rotation (±3600°, 0.1°

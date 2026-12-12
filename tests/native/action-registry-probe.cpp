@@ -202,6 +202,24 @@ static void probe()
 	}
 	auto *media = obs_source_create("ffmpeg_source", "Registry media", nullptr, nullptr);
 	check("media_fixture", media && (obs_source_get_output_flags(media) & OBS_SOURCE_AUDIO));
+	check("media_control_catalog", actions.contains("media.control"));
+	if (media) {
+		const auto key = QString("media:v1:") + QString::fromUtf8(obs_source_get_uuid(media));
+		check("media_control_invalid_op",
+		      !ok({{"action", "media.control"}, {"target", key}, {"operation", "invalid"}}));
+		check("media_control_unknown_duration", invoke({{"action", "media.control"},
+								{"target", key},
+								{"operation", "seek"},
+								{"positionMs", 1000}})["error"] == "seek-unavailable");
+		check("media_control_fractional_seek",
+		      !ok({{"action", "media.control"}, {"target", key}, {"operation", "seek"}, {"positionMs", 1.5}}));
+		check("media_control_name_refused",
+		      !ok({{"action", "media.control"}, {"target", "Registry media"}, {"operation", "stop"}}));
+		check("media_control_submitted",
+		      invoke({{"action", "media.control"}, {"target", key}, {"operation", "stop"}})["value"] ==
+			      "submitted");
+	}
+
 	if (media) {
 		const auto target = QString("source:v1:%1").arg(QString::fromUtf8(obs_source_get_uuid(media)));
 		check("mute_set", ok({{"action", "mixer.set"}, {"target", target}, {"key", "mute"}, {"value", true}}) &&
@@ -221,6 +239,10 @@ static void probe()
 		      qAbs(invoke({{"action", "mixer.get"}, {"target", target}, {"key", "volume"}})["value"].toDouble() -
 			   70) < 0.01);
 		obs_source_remove(media);
+		check("media_control_removed",
+		      !ok({{"action", "media.control"},
+			   {"target", QString("media:v1:") + QString::fromUtf8(obs_source_get_uuid(media))},
+			   {"operation", "restart"}}));
 		check("removed_source_refused",
 		      !ok({{"action", "mixer.set"}, {"target", target}, {"key", "mute"}, {"value", false}}));
 		obs_source_release(media);

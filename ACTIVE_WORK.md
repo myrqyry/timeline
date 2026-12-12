@@ -957,3 +957,23 @@ Dedicated scene recovery and transition-completion tests not performed.
 Native API and automation docs updated; successful scratch removed.
 Next E-42 media controls and morph recalls; E-41 flat storage remains.
 No install or push.
+
+### E-42 — direct media controls
+
+Added Control media with exact source UUID and restart, pause, resume,
+stop or seek (0–86400000 integral ms). All primary/alternate/follow-up/
+recovery slots supported. Shared spec validates editor and native registry.
+Seek requires positive known duration and position within it at dispatch.
+OBS media callbacks return void, so successful media.control explicitly
+returns submitted; automation traces distinguish submission from applied
+synchronous state. No playback completion guarantee or blocking wait.
+RED missing media action enum; GREEN 69 rule assertions (13 added).
+OBS32 Linux build, strict Xvfb CTest 6/6 and 159 Qt/libobs passes.
+Real FFmpeg fixture playback, pause/resume, seek, stop, chain, conditional
+alternate and restart 13/13; native action registry 60/60; existing native
+media event regression 12/12. Early test attempts exposed sparse keyframes
+and asynchronous stop/restart settling; fixed fixture/readiness, not
+weakened seek assertion. Failed test scratch evidence retained.
+Direct media-as-follow-up/recovery and companion streaming source not
+separately runtime-qualified. Docs updated. Next E-42 morph recalls,
+then E-41 flat persistence schema and remaining audit work. No install/push.
