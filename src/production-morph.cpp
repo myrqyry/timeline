@@ -247,10 +247,7 @@ void ProductionMorph::open()
 		    target->currentIndex() < 0)
 			return {};
 		const auto chosen = available.at(target->currentIndex());
-		const auto fresh = choices(dock_);
-		if (std::none_of(fresh.begin(), fresh.end(), [&](const auto &entry) {
-			    return entry.id == chosen.id && entry.record == chosen.record;
-		    }))
+		if (dock_->linkedControlRecord(chosen.id) != chosen.record)
 			return {};
 		const auto macro = decode(chosen.record);
 		return macro ? ProductionSnapshot::captureShape(*macro) : std::nullopt;
@@ -365,9 +362,7 @@ void ProductionMorph::start(const Choice &chosen, const QString &scope, const QS
 	    (easing != "linear" && easing != "ease-in" && easing != "ease-out" && easing != "ease-in-out"))
 		return;
 	target_ = chosen.id;
-	const auto fresh = choices(dock_);
-	if (std::none_of(fresh.begin(), fresh.end(),
-			 [&](const auto &entry) { return entry.id == chosen.id && entry.record == chosen.record; })) {
+	if (dock_->linkedControlRecord(chosen.id) != chosen.record) {
 		stop("Linked control changed");
 		return;
 	}
@@ -457,9 +452,7 @@ void ProductionMorph::tick()
 		stop("Playback, collection or control ownership changed");
 		return;
 	}
-	const auto available = choices(dock_);
-	if (std::none_of(available.begin(), available.end(),
-			 [&](const auto &entry) { return entry.id == target_ && entry.record == record_; })) {
+	if (dock_->linkedControlRecord(target_) != record_) {
 		stop("Linked control changed");
 		return;
 	}

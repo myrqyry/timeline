@@ -814,3 +814,17 @@ Isolated native layout probe 44/44 plus 9/9 restart checks. Optional CEF
 fixture and other OS acceptance not rerun for this checkpoint. No normal
 profile changes, installation or push. The broader roadmap (custom ranges,
 opt-in hotkeys, search, scheduled group cues) remains separate.
+## 2026-12-11 — Linked-control hot-path optimization (new audit E-22, partial)
+
+Production Morph and Crowd Conductor now check a single linked control against
+its canonical serialized record, scanning live active-strip and saved inactive/
+individual definitions rather than serializing the entire workspace. Missing
+and duplicate linked IDs still fail closed. No change to live property schema
+validation or persisted format. Single-record JSON encoding and linear lookup
+remain; a zero-serialization revision registry is not yet implemented.
+
+OBS32 Linux build passed. New lookup regression initially failed to compile
+because the API was absent, then passed; strict Xvfb CTest 5/5 (43.33 s),
+157 Qt/libobs passes, zero failures/skips. Native morph/crowd timing and
+performance measurements not run. No installation or push. E-21 remains
+open: dynamic property mutation must remain fail-closed.

@@ -34,6 +34,8 @@ public:
 
 	// Persistence entry points used by the module-level save/load callbacks
 	QJsonObject toJson() const;
+	// Exact linked control across the workspace; empty if missing or ambiguous.
+	QJsonObject linkedControlRecord(const QString &id) const;
 	QString toJsonText() const
 	{
 		QJsonDocument doc(toJson());

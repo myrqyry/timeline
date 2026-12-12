@@ -196,9 +196,7 @@ void CrowdConductor::open()
 	    target->currentIndex() < 0)
 		return;
 	const auto chosen = available.at(target->currentIndex());
-	const auto fresh = choices(dock_);
-	if (std::none_of(fresh.begin(), fresh.end(),
-			 [&](const auto &entry) { return entry.id == chosen.id && entry.record == chosen.record; })) {
+	if (dock_->linkedControlRecord(chosen.id) != chosen.record) {
 		stop("Control changed during editing");
 		return;
 	}
@@ -268,9 +266,7 @@ void CrowdConductor::tick()
 		stop("Collection or studio mode changed");
 		return;
 	}
-	const auto available = choices(dock_);
-	if (std::none_of(available.begin(), available.end(),
-			 [&](const auto &entry) { return entry.id == target_ && entry.record == record_; })) {
+	if (dock_->linkedControlRecord(target_) != record_) {
 		stop("Control changed or disappeared");
 		return;
 	}

@@ -6124,6 +6124,47 @@ private slots:
 		QVERIFY(!cellTimedOut && ownMenu);
 	}
 
+	// The fast lookup must agree with canonical workspace serialization, including
+	// inactive banks and individual docks, and refuse ambiguous linked IDs.
+	void testLinkedControlRecordLookup()
+	{
+		QTemporaryDir dir;
+		MacroStripDock dock(nullptr, dir.filePath("macro.json"));
+		MacroButton linked;
+		linked.id = "linked";
+		linked.label = "Linked";
+		linked.kind = MacroControlKind::Knob;
+		linked.binding = {"primary", {}, "gain", MacroParameterType::Float};
+		linked.links.append({{"secondary", {}, "gain", MacroParameterType::Float}, 0, 100, "linear"});
+		MacroButtonModel model;
+		model.setButtons({linked});
+		const auto record = MacroSerialization::toJsonObject(model)["buttons"].toArray().first().toObject();
+		MacroStripDefinition first, second, detached;
+		first.name = "Main";
+		second.name = "Inactive";
+		detached.name = "Detached";
+		second.buttons = {linked};
+		auto other = linked;
+		other.id = "detached";
+		detached.buttons = {other};
+		QVERIFY(dock.fromJson(MacroSerialization::encodeStrips({first, second}, 0, {detached})));
+		QCOMPARE(dock.linkedControlRecord("linked"), record);
+		QVERIFY(!dock.linkedControlRecord("detached").isEmpty());
+		QVERIFY(dock.linkedControlRecord("missing").isEmpty());
+		dock.buttonModel()->addButton(linked);
+		QVERIFY(dock.linkedControlRecord("linked").isEmpty());
+		dock.buttonModel()->removeButton("linked");
+		QCOMPARE(dock.linkedControlRecord("linked"), record);
+		auto *tabs = dock.findChild<QTabBar *>("macro-strip-tabs");
+		QVERIFY(tabs);
+		tabs->setCurrentIndex(1);
+		linked.links[0].to = 50;
+		QVERIFY(dock.buttonModel()->replaceButtonById("linked", linked));
+		QVERIFY(dock.linkedControlRecord("linked") != record);
+		QCOMPARE(dock.linkedControlRecord("linked")["links"].toArray().first().toObject()["to"].toDouble(),
+			 50.0);
+	}
+
 	void testMacroStripMorphWidget()
 	{
 		QTemporaryDir dir;

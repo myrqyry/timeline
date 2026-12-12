@@ -1995,6 +1995,40 @@ void MacroStripDock::removeButton(const QString &id)
 	m_model.removeButton(id);
 }
 
+QJsonObject MacroStripDock::linkedControlRecord(const QString &id) const
+{
+	if (id.isEmpty())
+		return {};
+	if (m_workspaceOwner)
+		return m_workspaceOwner->linkedControlRecord(id);
+
+	// Use the same authoritative definitions as toJson(), but encode only
+	// the requested control. Never let duplicate linked IDs pick a winner.
+	std::optional<MacroButton> match;
+	auto scan = [&](const QList<MacroButton> &buttons) {
+		for (const auto &button : buttons) {
+			if (button.id != id || button.links.isEmpty() ||
+			    (button.kind != MacroControlKind::Knob && button.kind != MacroControlKind::Slider))
+				continue;
+			if (match)
+				return false;
+			match = button;
+		}
+		return true;
+	};
+	for (qsizetype i = 0; i < m_strips.size(); ++i)
+		if (!scan(i == m_activeStrip ? m_model.buttons() : m_strips.at(i).buttons))
+			return {};
+	for (const auto &strip : m_individualStrips)
+		if (!scan(strip.buttons))
+			return {};
+	if (!match)
+		return {};
+	MacroButtonModel single;
+	single.setButtons({*match});
+	return MacroSerialization::toJsonObject(single)["buttons"].toArray().first().toObject();
+}
+
 QJsonObject MacroStripDock::toJson() const
 {
 	auto strips = m_strips;
