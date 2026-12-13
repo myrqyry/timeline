@@ -273,6 +273,11 @@ static void run()
 		}
 		arm->click();
 		check("baseline_no_action", until([] { return state() == "matched"; }) && obs_sceneitem_visible(item));
+		if(qEnvironmentVariableIsSet("VIS_FLOW"))
+			check("flow_estimate_no_action",until([]{
+				const auto rows=report().value("watchers").toArray();
+				return rows.size()==1&&rows.first().toObject().value("tracking").toBool();
+			})&&obs_sceneitem_visible(item)&&report().value("events").toArray().isEmpty());
 		dock->hide();
 		color(source, 0xffff0000);
 		check("real_visual_native_action",

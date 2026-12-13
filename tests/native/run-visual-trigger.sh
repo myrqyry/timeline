@@ -26,6 +26,7 @@ for phase in initial restart; do
   if [[ "${VIS_FEATURE:-}" == 1 ]]; then args+=(VIS_FEATURE=1); expected=15; fi
   if [[ "$phase" == restart ]]; then args+=(VIS_RESTART=1); expected=13; fi
   if [[ "${VIS_EDIT:-}" == 1 ]]; then args+=(VIS_EDIT=1); expected=$((expected+1)); fi
+  if [[ "${VIS_FLOW:-}" == 1 ]]; then args+=(VIS_FLOW=1); expected=$((expected+1)); fi
   set +e
   timeout 45s xvfb-run -a -s '-screen 0 1600x1000x24' env HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_CACHE_HOME="$home/.cache" XDG_DATA_HOME="$home/.local/share" LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 "${args[@]}" "${automation_launcher[@]}" obs --multi --disable-shutdown-check --no-updater >"$root/$phase.log" 2>&1
   rc=$?

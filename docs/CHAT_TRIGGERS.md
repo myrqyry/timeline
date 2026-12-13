@@ -627,3 +627,6 @@ color watcher path. The event contract is unchanged.
 
 Use `VIS_FEATURE=1 VIS_EDIT=1` to qualify learned-feature pattern
 events across a real OBS restart. No consumer contract change.
+
+Optional optical flow estimates update the location only; no new event
+is emitted from an estimate. Qualify with `VIS_FEATURE=1 VIS_EDIT=1 VIS_FLOW=1`.

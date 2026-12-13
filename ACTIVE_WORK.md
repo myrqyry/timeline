@@ -1177,3 +1177,7 @@ rectangle-filtered Soma color watcher, rename, restart and actual action.
 
 VIS_FEATURE=1 VIS_EDIT=1 passed 30/30 native checks for learned ORB
 watcher, actual visibility action, rename, Studio Mode and restart.
+
+VIS_FEATURE=1 VIS_EDIT=1 VIS_FLOW=1 passed 32/32 native checks: optical
+flow estimate present without an action, actual verified lost edge executes,
+rename and restart preserve the rule. Test-only change.
