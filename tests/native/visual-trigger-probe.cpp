@@ -182,8 +182,26 @@ static void run()
 			});
 			menu->trigger();
 			check("timeline_editor", editor);
-		} else
+			if (qEnvironmentVariableIsSet("VIS_EDIT")) {
+				auto *edit = dock->findChild<QPushButton *>("soma-watcher-edit");
+				bool renamed = false;
+				QTimer::singleShot(150, main, [&] {
+					auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+					auto *field = dialog ? dialog->findChild<QLineEdit *>("soma-edit-watcher-name") : nullptr;
+					if (!field) { if (dialog) dialog->reject(); return; }
+					field->setText("Renamed signal");
+					dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+					renamed = true;
+				});
+				if (edit && edit->isEnabled()) edit->click();
+				const auto row = report().value("watchers").toArray().first().toObject();
+				check("watcher_edited_same_uuid", renamed && row.value("id") == id && row.value("name") == "Renamed signal");
+			}
+		} else {
 			check("restored_disarmed", state() == "disarmed");
+			if (qEnvironmentVariableIsSet("VIS_EDIT"))
+				check("restored_edited_name", report().value("watchers").toArray().first().toObject().value("name") == "Renamed signal");
+		}
 		arm->click();
 		check("baseline_no_action", until([] { return state() == "matched"; }) && obs_sceneitem_visible(item));
 		dock->hide();

@@ -612,3 +612,8 @@ templates end to end, run the native visual trigger probe with
 With an OpenCV-enabled Soma module, use `VIS_SEARCH=1` on the same
 native probe to qualify the search-watcher path. It shares the existing
 pattern edge contract; optional bounding boxes do not change dispatch.
+
+Soma's Edit watcher dialog preserves the UUID and existing Timeline
+binding when changing the name, thresholds, confirmation count or
+nominal search dimensions. Re-arm explicitly after edits. Add
+`VIS_EDIT=1` to the native probe to test a rename after binding.

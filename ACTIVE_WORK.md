@@ -1161,3 +1161,8 @@ probe authors a real template-search rule through Soma, then uses the
 existing Timeline visibility action and event consumer. All 28
 initial/restart checks passed, including no replay and Studio Mode
 suspension. No dispatcher changes; test-only integration checkpoint.
+
+VIS_EDIT=1 native visual trigger qualification renames a saved Soma
+watcher after Timeline binds its UUID, then verifies that the existing
+visibility action still executes on fresh edges, including after OBS
+restart. VIS_SEARCH=1 VIS_EDIT=1 passed 30/30. Test-only change.
