@@ -130,8 +130,22 @@ static void run()
 			QTest::mouseMove(canvas, canvas->rect().center() + QPoint(12, 8));
 			QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier,
 					    canvas->rect().center() + QPoint(12, 8));
-			name->setText("Red signal");
-			save->click();
+			if (qEnvironmentVariableIsSet("VIS_TEMPLATE")) {
+				auto *refName = dock->findChild<QLineEdit *>("soma-reference-name");
+				auto *crop = dock->findChild<QPushButton *>("soma-reference-crop");
+				auto *use = dock->findChild<QPushButton *>("soma-reference-watcher");
+				const bool controls = refName && crop && use;
+				check("template_controls", controls);
+				if (controls) {
+					refName->setText("Signal template");
+					crop->click();
+					name->setText("Red signal");
+					use->click();
+				}
+			} else {
+				name->setText("Red signal");
+				save->click();
+			}
 			check("watcher_created", state() == "disarmed");
 			const auto id = report().value("watchers").toArray().first().toObject().value("id").toString();
 			const auto target = QString("scene-item:v1:%1:%2:%3")

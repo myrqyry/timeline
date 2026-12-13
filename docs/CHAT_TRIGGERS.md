@@ -603,3 +603,8 @@ or its probe. The Linux qualification guard now rejects any late save
 removal or more than one late event removal, retaining that known host
 warning in the log. This is a host-version-specific warning budget, not
 a general proof of callback ownership or memory safety.
+
+Soma's reusable reference-template watchers (including optional binary
+masks) retain the same pattern event contract. To qualify crop-based
+templates end to end, run the native visual trigger probe with
+`VIS_TEMPLATE=1` and the current Soma module/data arguments.

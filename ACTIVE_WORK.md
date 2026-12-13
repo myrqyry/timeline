@@ -1147,3 +1147,11 @@ editor and Studio Mode pause, fresh edge after resumption. Initial
 No install or push. Further visual trigger work: dedicated native
 scene/parameter/morph/chain coverage, producer loss and collection
 switch consumer probe, measured polling cost.
+
+Soma reference-template follow-up: optional VIS_TEMPLATE=1 mode for the
+native visual trigger probe creates a crop-based template watcher through
+Soma's real UI, then exercises the unchanged Timeline event consumer.
+28/28 initial/restart checks passed with the current Soma build, actual
+visibility action, no replay and Studio Mode suspension. Test-only
+Timeline change; no new dispatcher or provider contract. Windows-backed
+scratch cleaned. No install or push.
