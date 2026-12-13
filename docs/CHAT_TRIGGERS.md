@@ -624,3 +624,6 @@ qualifies its native trigger and identity preservation on rename/restart.
 
 Use `VIS_HSV=1 VIS_SHAPE=1 VIS_EDIT=1` to qualify the contour-filtered
 color watcher path. The event contract is unchanged.
+
+Use `VIS_FEATURE=1 VIS_EDIT=1` to qualify learned-feature pattern
+events across a real OBS restart. No consumer contract change.

@@ -1174,3 +1174,6 @@ Test-only integration; no dispatcher changes.
 
 VIS_HSV=1 VIS_SHAPE=1 VIS_EDIT=1 passed 30/30 native checks for a
 rectangle-filtered Soma color watcher, rename, restart and actual action.
+
+VIS_FEATURE=1 VIS_EDIT=1 passed 30/30 native checks for learned ORB
+watcher, actual visibility action, rename, Studio Mode and restart.

@@ -16,6 +16,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
+#include <QImage>
+#include <QDir>
 
 OBS_DECLARE_MODULE()
 static bool exited = false;
@@ -47,10 +49,31 @@ static QString state()
 	auto rows = report().value("watchers").toArray();
 	return rows.size() == 1 ? rows.first().toObject().value("state").toString() : QString();
 }
+static QString featurePath(bool present)
+{
+	return QDir::home().filePath(present ? "visual-feature.png" : "visual-empty.png");
+}
+static bool featureImages()
+{
+	QImage frame(128,72,QImage::Format_RGBA8888);
+	frame.fill(Qt::black);
+	if(!frame.save(featurePath(false)))return false;
+	uint32_t seed=12345;
+	auto random=[&](unsigned max){seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;return seed%max;};
+	for(int i=0;i<120;++i){
+		const int cx=18+random(54),cy=11+random(42),radius=1+random(4),v=80+random(176);
+		for(int y=std::max(8,cy-radius);y<std::min(56,cy+radius+1);++y)
+			for(int x=std::max(15,cx-radius);x<std::min(75,cx+radius+1);++x)
+				if((x-cx)*(x-cx)+(y-cy)*(y-cy)<=radius*radius)frame.setPixelColor(x,y,QColor(v,v,v,255));
+	}
+	return frame.save(featurePath(true));
+}
 static void color(obs_source_t *s, long long value)
 {
 	auto *d = obs_data_create();
-	obs_data_set_int(d, "color", value);
+	if(qEnvironmentVariableIsSet("VIS_FEATURE"))
+		obs_data_set_string(d,"file",qPrintable(featurePath(value==0xff0000ff)));
+	else obs_data_set_int(d, "color", value);
 	obs_source_update(s, d);
 	obs_data_release(d);
 }
@@ -102,7 +125,13 @@ static void run()
 		obs_data_set_int(settings, "color", 0xff0000ff);
 		obs_data_set_int(settings, "width", 128);
 		obs_data_set_int(settings, "height", 72);
-		source = obs_source_create("color_source_v3", "Visual signal", settings, nullptr);
+		if(qEnvironmentVariableIsSet("VIS_FEATURE")){
+			const bool images=featureImages();
+			if(images){
+				obs_data_set_string(settings,"file",qPrintable(featurePath(true)));
+				source=obs_source_create("image_source","Visual signal",settings,nullptr);
+			}
+		}else source = obs_source_create("color_source_v3", "Visual signal", settings, nullptr);
 		marker = obs_source_create("color_source_v3", "Visual marker", settings, nullptr);
 		obs_data_release(settings);
 		if (scene && source && marker) {
@@ -130,7 +159,26 @@ static void run()
 			QTest::mouseMove(canvas, canvas->rect().center() + QPoint(12, 8));
 			QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier,
 					    canvas->rect().center() + QPoint(12, 8));
-			if (qEnvironmentVariableIsSet("VIS_HSV")) {
+			if(qEnvironmentVariableIsSet("VIS_FEATURE")){
+				auto *learn=dock->findChild<QPushButton *>("soma-feature-learn");
+				auto *saveFeature=dock->findChild<QPushButton *>("soma-feature-save");
+				auto at=[&](int x,int y){
+					QSizeF fit(128,72);fit.scale(canvas->size(),Qt::KeepAspectRatio);
+					return QPoint(qRound((canvas->width()-fit.width())/2+fit.width()*(x+.5)/128),
+						qRound((canvas->height()-fit.height())/2+fit.height()*(y+.5)/72));
+				};
+				auto select=[&](int x,int y,int right,int bottom){
+					QTest::mousePress(canvas,Qt::LeftButton,Qt::NoModifier,at(x,y));
+					QTest::mouseMove(canvas,at(right,bottom));
+					QTest::mouseRelease(canvas,Qt::LeftButton,Qt::NoModifier,at(right,bottom));
+				};
+				select(15,8,74,55);
+				if(learn&&learn->isEnabled())learn->click();
+				select(9,5,110,60);name->setText("Red signal");
+				const bool authored=saveFeature&&saveFeature->isEnabled();
+				if(authored)saveFeature->click();
+				check("feature_authored",authored&&report().value("watchers").toArray().size()==1);
+			}else if (qEnvironmentVariableIsSet("VIS_HSV")) {
 				auto *hsv = dock->findChild<QPushButton *>("soma-watcher-hsv");
 				name->setText("Red signal");
 				bool authored = false;
