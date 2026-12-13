@@ -130,15 +130,21 @@ static void run()
 			QTest::mouseMove(canvas, canvas->rect().center() + QPoint(12, 8));
 			QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier,
 					    canvas->rect().center() + QPoint(12, 8));
-			if (qEnvironmentVariableIsSet("VIS_TEMPLATE")) {
+			if (qEnvironmentVariableIsSet("VIS_TEMPLATE") || qEnvironmentVariableIsSet("VIS_SEARCH")) {
 				auto *refName = dock->findChild<QLineEdit *>("soma-reference-name");
 				auto *crop = dock->findChild<QPushButton *>("soma-reference-crop");
-				auto *use = dock->findChild<QPushButton *>("soma-reference-watcher");
+				auto *use = dock->findChild<QPushButton *>(qEnvironmentVariableIsSet("VIS_SEARCH") ?
+					"soma-reference-search" : "soma-reference-watcher");
 				const bool controls = refName && crop && use;
 				check("template_controls", controls);
 				if (controls) {
 					refName->setText("Signal template");
 					crop->click();
+					if (qEnvironmentVariableIsSet("VIS_SEARCH")) {
+						QTest::mousePress(canvas, Qt::LeftButton, Qt::NoModifier, canvas->rect().center()-QPoint(40,24));
+						QTest::mouseMove(canvas, canvas->rect().center()+QPoint(40,24));
+						QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, canvas->rect().center()+QPoint(40,24));
+					}
 					name->setText("Red signal");
 					use->click();
 				}

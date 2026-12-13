@@ -608,3 +608,7 @@ Soma's reusable reference-template watchers (including optional binary
 masks) retain the same pattern event contract. To qualify crop-based
 templates end to end, run the native visual trigger probe with
 `VIS_TEMPLATE=1` and the current Soma module/data arguments.
+
+With an OpenCV-enabled Soma module, use `VIS_SEARCH=1` on the same
+native probe to qualify the search-watcher path. It shares the existing
+pattern edge contract; optional bounding boxes do not change dispatch.

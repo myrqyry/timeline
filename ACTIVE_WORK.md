@@ -1155,3 +1155,9 @@ Soma's real UI, then exercises the unchanged Timeline event consumer.
 visibility action, no replay and Studio Mode suspension. Test-only
 Timeline change; no new dispatcher or provider contract. Windows-backed
 scratch cleaned. No install or push.
+
+OpenCV Soma search integration: VIS_SEARCH=1 native visual-trigger
+probe authors a real template-search rule through Soma, then uses the
+existing Timeline visibility action and event consumer. All 28
+initial/restart checks passed, including no replay and Studio Mode
+suspension. No dispatcher changes; test-only integration checkpoint.

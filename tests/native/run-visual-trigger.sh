@@ -20,6 +20,7 @@ automation_modules+=(live-latent-lab-soma)
 for phase in initial restart; do
   args=(); expected=14
   if [[ "${VIS_TEMPLATE:-}" == 1 ]]; then args+=(VIS_TEMPLATE=1); expected=15; fi
+  if [[ "${VIS_SEARCH:-}" == 1 ]]; then args+=(VIS_SEARCH=1); expected=15; fi
   if [[ "$phase" == restart ]]; then args+=(VIS_RESTART=1); expected=13; fi
   set +e
   timeout 45s xvfb-run -a -s '-screen 0 1600x1000x24' env HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_CACHE_HOME="$home/.cache" XDG_DATA_HOME="$home/.local/share" LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 "${args[@]}" "${automation_launcher[@]}" obs --multi --disable-shutdown-check --no-updater >"$root/$phase.log" 2>&1
