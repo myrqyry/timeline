@@ -333,6 +333,7 @@ Trigger decodeTrigger(const QJsonObject &value)
 		 : kind == "reward"      ? TriggerKind::Reward
 		 : kind == "lifecycle"   ? TriggerKind::Lifecycle
 		 : kind == "media"       ? TriggerKind::Media
+		 : kind == "visual"      ? TriggerKind::Visual
 		 : kind == "viewer-chat" ? TriggerKind::ViewerChat
 					 : TriggerKind::Chat;
 	t.platform = value["platform"].toString();
@@ -343,6 +344,7 @@ Trigger decodeTrigger(const QJsonObject &value)
 	t.timerName = value["timerName"].toString();
 	t.event = value["event"].toString();
 	t.mediaSource = value["mediaSource"].toString();
+	t.watcherId = value["watcherId"].toString();
 	t.slot = value["slot"].toInt();
 	t.seconds = value["seconds"].toInt();
 	return t;
@@ -411,6 +413,8 @@ QString matchKey(const Trigger &t)
 		return "lifecycle:" + t.event;
 	case TriggerKind::Media:
 		return "media:" + t.mediaSource + ":" + t.event;
+	case TriggerKind::Visual:
+		return "visual:" + t.watcherId + ":" + t.event;
 	case TriggerKind::ViewerChat:
 		return "viewer-chat:" + tuple({t.platform, t.channel, t.command});
 	case TriggerKind::Reward:
@@ -446,6 +450,8 @@ QJsonObject encodeTrigger(const Trigger &t)
 		return {{"kind", "lifecycle"}, {"event", t.event}};
 	case TriggerKind::Media:
 		return {{"kind", "media"}, {"event", t.event}, {"mediaSource", t.mediaSource}};
+	case TriggerKind::Visual:
+		return {{"kind", "visual"}, {"watcherId", t.watcherId}, {"event", t.event}};
 	}
 	return {};
 }
@@ -550,6 +556,8 @@ bool validFlatTrigger(const Trigger &t)
 		return validLifecycle(t.event);
 	case TriggerKind::Media:
 		return validMediaUuid(t.mediaSource) && mediaSignalName(t.event);
+	case TriggerKind::Visual:
+		return validMediaUuid(t.watcherId) && (t.event == "matched" || t.event == "lost");
 	}
 	return false;
 }

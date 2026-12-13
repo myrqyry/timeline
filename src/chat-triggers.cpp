@@ -606,6 +606,31 @@ bool mediaAvailable(const AutomationRule::Trigger &trigger)
 	OBSSourceAutoRelease source(obs_get_source_by_uuid(qPrintable(trigger.mediaSource)));
 	return controllableMedia(source);
 }
+std::optional<VisualEventInput::Snapshot> visualSnapshot()
+{
+	calldata_t data;
+	calldata_init(&data);
+	QByteArray bytes;
+	if (proc_handler_call(obs_get_proc_handler(), "soma_visual_watchers_v1", &data)) {
+		const auto *raw = calldata_string(&data, "json");
+		if (raw) {
+			size_t len = 0;
+			while (len <= 16384 && raw[len])
+				++len;
+			if (len <= 16384)
+				bytes = QByteArray(raw, int(len));
+		}
+	}
+	calldata_free(&data);
+	return VisualEventInput::parse(QJsonDocument::fromJson(bytes).object());
+}
+bool visualAvailable(const AutomationRule::Trigger &trigger)
+{
+	if (trigger.kind != AutomationRule::TriggerKind::Visual)
+		return true;
+	auto snapshot = visualSnapshot();
+	return snapshot && snapshot->watchers.contains(trigger.watcherId);
+}
 bool actionAvailable(const AutomationRule::Action &action, ProductionMorph *morph, const QString &scope)
 {
 	using K = AutomationRule::ActionKind;
@@ -647,6 +672,8 @@ ChatTriggers::ChatTriggers(Run run, std::function<ProductionMorph *()> morph)
 	  })
 {
 	clock_.start();
+	visualTimer_.setInterval(100);
+	connect(&visualTimer_, &QTimer::timeout, this, &ChatTriggers::visualTick);
 	static_assert(maxMediaRules == maxRules);
 	for (size_t i = 0; i < mediaSlots_.size(); ++i) {
 		mediaSlots_[i].owner = this;
@@ -702,6 +729,8 @@ ChatTriggers::~ChatTriggers()
 void ChatTriggers::suspendInputs()
 {
 	streamerbot_.stop();
+	visualTimer_.stop();
+	visualCursor_.reset();
 	hotkeyEpoch_.store((hotkeyEpoch_.load() + 1) | quint64(1));
 	disconnectMedia();
 	intervalTimer_.stop();
@@ -718,6 +747,15 @@ void ChatTriggers::resumeInputs()
 	disconnectMedia();
 	hotkeyEpoch_.store((hotkeyEpoch_.load() + 1) & ~quint64(1));
 	bindMedia();
+	visualTimer_.stop();
+	visualCursor_.reset();
+	for (const auto &rule : rules_.rules()) {
+		if (rule.enabled && rule.trigger.kind == AutomationRule::TriggerKind::Visual) {
+			visualCursor_.consume(visualSnapshot());
+			visualTimer_.start();
+			break;
+		}
+	}
 	intervalTimer_.stop();
 	timerDue_.clear();
 	const auto now = clock_.elapsed();
@@ -731,6 +769,32 @@ void ChatTriggers::resumeInputs()
 		if (rule.enabled && streamerbot_.matches(rule.trigger.platform, rule.trigger.channel)) {
 			streamerbot_.start();
 			break;
+		}
+	}
+}
+void ChatTriggers::visualTick()
+{
+	if (!ready_ || dialog_ || obs_frontend_preview_program_mode_active()) {
+		visualCursor_.reset();
+		return;
+	}
+	const auto scope = collection();
+	const auto generation = generation_;
+	const auto snapshot = visualSnapshot();
+	if (scope.isEmpty() || scope != collection() || generation != generation_) {
+		visualCursor_.reset();
+		return;
+	}
+	for (const auto &edge : visualCursor_.consume(snapshot)) {
+		if (!VisualEventInput::stillCurrent(*snapshot, edge))
+			continue;
+		for (int i = 0; i < rules_.rules().size(); ++i) {
+			const auto rule = rules_.rules().at(i);
+			if (rule.enabled && rule.trigger.kind == AutomationRule::TriggerKind::Visual &&
+			    rule.trigger.watcherId == edge.id && rule.trigger.event == edge.edge) {
+				dispatch(i, rule, edge);
+				break;
+			}
 		}
 	}
 }
@@ -1018,6 +1082,7 @@ void ChatTriggers::open()
 	trigger->addItem("Channel reward redemption", "reward");
 	trigger->addItem("OBS lifecycle event", "lifecycle");
 	trigger->addItem("Media playback event", "media");
+	trigger->addItem("Soma visual watcher", "visual");
 	triggerForm->addRow("Trigger", trigger);
 	auto *lifecycle = new QComboBox;
 	lifecycle->setObjectName("chat-trigger-lifecycle-event");
@@ -1043,6 +1108,21 @@ void ChatTriggers::open()
 	mediaEvent->addItem("Playback started", "media-started");
 	mediaEvent->addItem("Playback ended", "media-ended");
 	triggerForm->addRow("Media event", mediaEvent);
+	auto *watcher = new QComboBox;
+	watcher->setObjectName("automation-visual-watcher");
+	watcher->addItem("Select Soma watcher", QString());
+	if (auto snapshot = visualSnapshot()) {
+		auto ids = snapshot->watchers.keys();
+		ids.sort();
+		for (const auto &id : ids)
+			watcher->addItem(snapshot->watchers.value(id).name, id);
+	}
+	triggerForm->addRow("Visual watcher", watcher);
+	auto *visualEdge = new QComboBox;
+	visualEdge->setObjectName("automation-visual-edge");
+	visualEdge->addItem("Pattern or color matched", "matched");
+	visualEdge->addItem("Match lost", "lost");
+	triggerForm->addRow("Visual event", visualEdge);
 	auto *hotkeySlot = new QComboBox;
 	hotkeySlot->setObjectName("chat-trigger-hotkey-slot");
 	for (int i = 1; i <= int(hotkeys_.size()); ++i)
@@ -1088,16 +1168,21 @@ void ChatTriggers::open()
 		const bool reward = trigger->currentData() == "reward";
 		const bool native = trigger->currentData() == "lifecycle";
 		const bool media = trigger->currentData() == "media";
+		const bool visual = trigger->currentData() == "visual";
+		triggerForm->setRowVisible(watcher, visual);
+		triggerForm->setRowVisible(visualEdge, visual);
+		watcher->setEnabled(visual);
+		visualEdge->setEnabled(visual);
 		lifecycle->setEnabled(native);
 		mediaSource->setEnabled(media);
 		mediaEvent->setEnabled(media);
 		hotkeySlot->setEnabled(hotkey);
 		timerName->setEnabled(timer);
 		seconds->setEnabled(timer);
-		platform->setEnabled(!hotkey && !timer && !native && !media);
-		channel->setEnabled(!hotkey && !timer && !native && !media);
-		user->setEnabled(!hotkey && !timer && !reward && !native && !media && !viewerAction);
-		command->setEnabled(!hotkey && !timer && !reward && !native && !media);
+		platform->setEnabled(!hotkey && !timer && !native && !media && !visual);
+		channel->setEnabled(!hotkey && !timer && !native && !media && !visual);
+		user->setEnabled(!hotkey && !timer && !reward && !native && !media && !visual && !viewerAction);
+		command->setEnabled(!hotkey && !timer && !reward && !native && !media && !visual);
 		rewardId->setEnabled(reward);
 		triggerForm->setRowVisible(lifecycle, native);
 		triggerForm->setRowVisible(mediaSource, media);
@@ -1105,10 +1190,11 @@ void ChatTriggers::open()
 		triggerForm->setRowVisible(hotkeySlot, hotkey);
 		triggerForm->setRowVisible(timerName, timer);
 		triggerForm->setRowVisible(seconds, timer);
-		triggerForm->setRowVisible(platform, !hotkey && !timer && !native && !media);
-		triggerForm->setRowVisible(channel, !hotkey && !timer && !native && !media);
-		triggerForm->setRowVisible(user, !hotkey && !timer && !reward && !native && !media && !viewerAction);
-		triggerForm->setRowVisible(command, !hotkey && !timer && !reward && !native && !media);
+		triggerForm->setRowVisible(platform, !hotkey && !timer && !native && !media && !visual);
+		triggerForm->setRowVisible(channel, !hotkey && !timer && !native && !media && !visual);
+		triggerForm->setRowVisible(user, !hotkey && !timer && !reward && !native && !media && !visual &&
+							 !viewerAction);
+		triggerForm->setRowVisible(command, !hotkey && !timer && !reward && !native && !media && !visual);
 		triggerForm->setRowVisible(rewardId, reward);
 		triggerHint->setText(
 			hotkey  ? "Assign this slot in OBS Settings → Hotkeys."
@@ -1116,7 +1202,8 @@ void ChatTriggers::open()
 			: reward
 				? "Any viewer redeeming this exact reward can trigger the action. Enable native event sharing in Chatterino12."
 			: native ? "Completed OBS output event, not a start or stop request."
-			: media ? "Native playback signal for this source. Manual stop and errors are not completion."
+			: media  ? "Native playback signal for this source. Manual stop and errors are not completion."
+			: visual ? "Arm the exact saved watcher in Soma. Only new confirmed edges trigger actions."
 			: viewerAction ? "Any viewer using this exact command updates only their own counter."
 				       : "Enable native event sharing for this channel in Chatterino12.");
 	};
@@ -1484,8 +1571,10 @@ void ChatTriggers::open()
 		t.seconds = seconds->value();
 		t.slot = hotkeySlot->currentData().toInt();
 		t.mediaSource = mediaSource->currentData().toString();
-		t.event = t.kind == TriggerKind::Media ? mediaEvent->currentData().toString()
-						       : lifecycle->currentData().toString();
+		t.watcherId = watcher->currentData().toString();
+		t.event = t.kind == TriggerKind::Media    ? mediaEvent->currentData().toString()
+			  : t.kind == TriggerKind::Visual ? visualEdge->currentData().toString()
+							  : lifecycle->currentData().toString();
 		auto &action = result.primary;
 		action.kind = actionKindFromName(kind->currentData().toString());
 		if (action.kind == ActionKind::ViewerCounter && t.kind == TriggerKind::Chat)
@@ -1553,6 +1642,10 @@ void ChatTriggers::open()
 			mediaSource->addItem("Unavailable saved media source", savedMedia);
 		mediaSource->setCurrentIndex(qMax(0, mediaSource->findData(savedMedia)));
 		mediaEvent->setCurrentIndex(qMax(0, mediaEvent->findData(t.event)));
+		if (!t.watcherId.isEmpty() && watcher->findData(t.watcherId) < 0)
+			watcher->addItem("Unavailable saved watcher", t.watcherId);
+		watcher->setCurrentIndex(qMax(0, watcher->findData(t.watcherId)));
+		visualEdge->setCurrentIndex(qMax(0, visualEdge->findData(t.event)));
 		rewardId->setText(t.rewardId);
 		seconds->setValue(t.seconds ? t.seconds : 60);
 		hotkeySlot->setCurrentIndex(qMax(0, hotkeySlot->findData(t.slot)));
@@ -1615,7 +1708,7 @@ void ChatTriggers::open()
 		updateCondition();
 		updateKind();
 	};
-	auto ruleLabel = [](const Rule &rule, int i) {
+	auto ruleLabel = [watcher](const Rule &rule, int i) {
 		const auto &t = rule.trigger;
 		const auto &action = rule.primary;
 		QString title;
@@ -1634,6 +1727,10 @@ void ChatTriggers::open()
 					.arg(controllableMedia(source) ? QString::fromUtf8(obs_source_get_name(source))
 								       : QStringLiteral("Unavailable"))
 					.arg(t.event == "media-ended" ? "Ended" : "Started");
+		} else if (type == "visual") {
+			const int at = watcher->findData(t.watcherId);
+			title = "Visual: " + (at > 0 ? watcher->itemText(at) : QString("Unavailable")) + " · " +
+				t.event;
 		} else
 			title = t.command;
 		if (title.isEmpty())
@@ -1713,7 +1810,8 @@ void ChatTriggers::open()
 	});
 	refresh();
 	load();
-	for (auto *box : {trigger, lifecycle, mediaSource, mediaEvent, hotkeySlot, platform, kind, visible, conditionOp, elseKind})
+	for (auto *box : {trigger, lifecycle, mediaSource, mediaEvent, watcher, visualEdge, hotkeySlot, platform, kind,
+			  visible, conditionOp, elseKind})
 		connect(box, &QComboBox::currentIndexChanged, &dialog, [&](int) { updateLabel(); });
 	for (auto *edit : {channel, command, rewardId, timerName})
 		connect(edit, &QLineEdit::textChanged, &dialog, [&](const QString &) { updateLabel(); });
@@ -1742,21 +1840,22 @@ void ChatTriggers::open()
 			const auto key = typed ? matchKey(t) : QString();
 			auto *morph = morph_ ? morph_() : nullptr;
 			const auto scope = collection();
-			const bool available = typed &&
-					       (!rule.enabled ||
-						(mediaAvailable(t) && actionAvailable(a, morph, scope) &&
-						 (!rule.alternate || actionAvailable(*rule.alternate, morph, scope)) &&
-						 followupsAvailable(rule.onTrueThen, morph, scope) &&
-						 followupsAvailable(rule.onFalseThen, morph, scope) &&
-						 followupsAvailable(rule.onTrueFailure, morph, scope) &&
-						 followupsAvailable(rule.onFalseFailure, morph, scope)));
+			const bool available =
+				typed &&
+				(!rule.enabled ||
+				 (mediaAvailable(t) && visualAvailable(t) && actionAvailable(a, morph, scope) &&
+				  (!rule.alternate || actionAvailable(*rule.alternate, morph, scope)) &&
+				  followupsAvailable(rule.onTrueThen, morph, scope) &&
+				  followupsAvailable(rule.onFalseThen, morph, scope) &&
+				  followupsAvailable(rule.onTrueFailure, morph, scope) &&
+				  followupsAvailable(rule.onFalseFailure, morph, scope)));
 			if (!typed || keys.contains(key) || !available) {
 				current = i;
 				refresh();
 				load();
 				QMessageBox::warning(
 					&dialog, "Invalid trigger",
-					"Each chat rule needs a valid channel, provider user ID and exact command; reward rules need an exact provider, channel and reward ID; lifecycle rules need a unique event; media rules need a unique source and event; hotkey rules need a unique slot; timers need a unique identifier and interval of 2–86400 seconds. Enabled targets must exist; sequence files must contain only bounded, exact visibility/filter/parameter cues with looping off. Variable names must be identifiers; conditions need a comparison and integer. Viewer counters require a chat command or reward, Always, and no follow-up actions. Duplicate commands for the same identity are not allowed.");
+					"Each chat rule needs a valid channel, provider user ID and exact command; reward rules need an exact provider, channel and reward ID; lifecycle rules need a unique event; media rules need a unique source and event; visual rules need a unique saved Soma watcher and edge; hotkey rules need a unique slot; timers need a unique identifier and interval of 2–86400 seconds. Enabled targets must exist; sequence files must contain only bounded, exact visibility/filter/parameter cues with looping off. Variable names must be identifiers; conditions need a comparison and integer. Viewer counters require a chat command or reward, Always, and no follow-up actions. Duplicate commands for the same identity are not allowed.");
 				return;
 			}
 			keys.insert(key);
@@ -2000,7 +2099,7 @@ void ChatTriggers::applyChain(const QList<AutomationRule::Action> &chain, const 
 	     completed, int(chain.size()), submittedAsync ? "submitted/applied" : "applied");
 }
 
-void ChatTriggers::dispatch(int index, const AutomationRule::Rule &rule)
+void ChatTriggers::dispatch(int index, const AutomationRule::Rule &rule, std::optional<VisualEventInput::Edge> visual)
 {
 	if (!ready_ || dialog_ || obs_frontend_preview_program_mode_active())
 		return;
@@ -2020,7 +2119,7 @@ void ChatTriggers::dispatch(int index, const AutomationRule::Rule &rule)
 	trace("Rule queued");
 	QMetaObject::invokeMethod(
 		this,
-		[this, generation, current, index, typed = rule] {
+		[this, generation, current, index, typed = rule, visual] {
 			if (generation != generation_)
 				return;
 			pending_.remove(index);
@@ -2032,6 +2131,14 @@ void ChatTriggers::dispatch(int index, const AutomationRule::Rule &rule)
 							!mediaStateMatches(index, typed))) {
 				trace("Rule cancelled");
 				return;
+			}
+			if (typed.trigger.kind == AutomationRule::TriggerKind::Visual) {
+				auto snapshot = visualSnapshot();
+				if (!visual || !snapshot || !VisualEventInput::stillCurrent(*snapshot, *visual) ||
+				    generation != generation_ || current != collection()) {
+					trace("Rule cancelled");
+					return;
+				}
 			}
 			lastDispatch_.insert(index, clock_.elapsed());
 			auto action = typed.primary;

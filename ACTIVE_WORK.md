@@ -1122,3 +1122,28 @@ Successful native scratch removed on Windows volume; failed scratch
 retained for diagnosis. Docs updated. No install/push.
 E-07 named slot capture/rename/delete, selectable multi-slot widget and
 inline progress indicator remain next; preserve A/B v1 compatibility.
+
+## 2026-12-12 — Soma visual watcher automation
+
+Typed schema-2 visual trigger binds exact watcher UUID + matched/lost
+edge in the active collection. Editor discovers saved watchers from
+Soma's GUI-thread soma_visual_watchers_v1 procedure, retains missing
+saved identity, permits disabled unavailable rules. No standalone
+provider or network dependency. Enabled visual rules poll at 100 ms;
+cursor establishes baseline on resume/epoch change, skips gaps/rewinds,
+rejects malformed/unknown payloads, ignores edges older than 1500 ms.
+Queued dispatch rechecks collection/generation, epoch, watcher armed
+state, latest edge sequence and confirmed state before existing
+conditions/actions/chain preflight. Editing/Studio Mode suspends and
+does not replay. Native source action is an ordinary checked visibility
+action; other action families share the existing dispatcher, not
+separately qualified for this trigger. RED missing consumer header,
+GREEN 139 pure automation assertions, strict final build and six
+CTest groups, 164 Qt/libobs passes no skips. Actual loaded Soma at
+6d08595 plus Timeline native probe: 27/27 initial/restart, source color
+change → saved watcher → actual scene-item hide, baseline/no replay,
+editor and Studio Mode pause, fresh edge after resumption. Initial
+21/21 probe also passed. Successful Windows-backed scratch removed.
+No install or push. Further visual trigger work: dedicated native
+scene/parameter/morph/chain coverage, producer loss and collection
+switch consumer probe, measured polling cost.

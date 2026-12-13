@@ -1,4 +1,5 @@
 #include "automation-rule.h"
+#include "visual-event-input.h"
 #include <QCoreApplication>
 #include <QJsonDocument>
 #include <cstdio>
@@ -343,5 +344,79 @@ int main(int argc, char **argv)
 	draft.trigger.command = "!edited";
 	check("typed_edit_id_retained",
 	      typedDrafts.replaceTyped({draft}) && typedDrafts.rules().first().id == draft.id);
+	auto visual = draft;
+	visual.trigger.kind = TriggerKind::Visual;
+	visual.trigger.watcherId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+	visual.trigger.event = "matched";
+	RuleCollection visualRules, roundtripVisual;
+	check("visual_typed_roundtrip",
+	      visualRules.replaceTyped({visual}) && roundtripVisual.load(visualRules.serialize()) &&
+		      roundtripVisual.rules().first().trigger.watcherId == visual.trigger.watcherId);
+	check("visual_match_key", matchKey(visual.trigger) == "visual:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa:matched");
+	visual.trigger.event = "unknown";
+	check("visual_invalid_edge", !visualRules.replaceTyped({visual}));
+	using namespace VisualEventInput;
+	const QString id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", epoch = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+	auto snapshot = [&](int seq, int first, const QString &e = QString()) {
+		QJsonArray events;
+		for (int i = first; i <= seq; ++i)
+			events.append(QJsonObject{{"sequence", QString::number(i)},
+						  {"watcher_id", id},
+						  {"edge", "matched"},
+						  {"score", 1},
+						  {"age_ms", 50}});
+		return QJsonObject{{"version", 1},
+				   {"available", true},
+				   {"armed", true},
+				   {"epoch", e.isEmpty() ? epoch : e},
+				   {"sequence", QString::number(seq)},
+				   {"watchers", QJsonArray{QJsonObject{{"id", id},
+								       {"name", "Test"},
+								       {"source_uuid", id},
+								       {"mode", "color"},
+								       {"armed", true},
+								       {"state", "matched"},
+								       {"score", 1}}}},
+				   {"events", events}};
+	};
+	Cursor cursor;
+	check("visual_baseline", cursor.consume(parse(snapshot(2, 1))).isEmpty());
+	check("visual_new_edge", cursor.consume(parse(snapshot(3, 1))).size() == 1);
+	check("visual_duplicate", cursor.consume(parse(snapshot(3, 1))).isEmpty());
+	check("visual_gap", cursor.consume(parse(snapshot(40, 9))).isEmpty());
+	check("visual_after_gap", cursor.consume(parse(snapshot(41, 10))).size() == 1);
+	check("visual_epoch_change",
+	      cursor.consume(parse(snapshot(2, 1, "cccccccc-cccc-cccc-cccc-cccccccccccc"))).isEmpty());
+	auto malformed = snapshot(3, 1);
+	malformed["sequence"] = "03";
+	check("visual_malformed", !parse(malformed));
+	cursor.consume({});
+	check("visual_reconnect_baseline", cursor.consume(parse(snapshot(5, 1))).isEmpty());
+	check("visual_rewind_refused",
+	      cursor.consume(parse(snapshot(4, 1))).isEmpty() && cursor.consume(parse(snapshot(5, 1))).isEmpty());
+	auto stale = snapshot(6, 1);
+	auto staleEvents = stale["events"].toArray();
+	auto last = staleEvents.last().toObject();
+	last["age_ms"] = 1501;
+	staleEvents.replace(staleEvents.size() - 1, last);
+	stale["events"] = staleEvents;
+	check("visual_stale_edge_skipped", cursor.consume(parse(stale)).isEmpty());
+	auto current = parse(snapshot(7, 1));
+	auto fresh = cursor.consume(current);
+	check("visual_current_edge", fresh.size() == 1 && stillCurrent(*current, fresh.first()));
+	check("visual_recheck_superseded", fresh.size() == 1 && !stillCurrent(*parse(snapshot(8, 1)), fresh.first()));
+	check("visual_recheck_epoch",
+	      fresh.size() == 1 &&
+		      !stillCurrent(*parse(snapshot(7, 1, "cccccccc-cccc-cccc-cccc-cccccccccccc")), fresh.first()));
+	auto missing = snapshot(7, 1);
+	missing["watchers"] = QJsonArray{};
+	check("visual_missing_watcher_rejected", !parse(missing));
+	auto duplicateVisual = snapshot(7, 1);
+	auto visualRows = duplicateVisual["watchers"].toArray();
+	visualRows.append(visualRows.first());
+	duplicateVisual["watchers"] = visualRows;
+	check("visual_duplicateVisual_watcher_rejected", !parse(duplicateVisual));
+	auto oldVisual = with(v7, 7, {{"trigger", "visual"}, {"watcherId", id}, {"event", "matched"}});
+	check("visual_not_legacy_trigger", !migrateLegacyRule(oldVisual));
 	return failures ? 1 : 0;
 }

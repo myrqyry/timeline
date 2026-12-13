@@ -6,12 +6,12 @@
 #include <optional>
 
 namespace AutomationRule {
-enum class TriggerKind { Chat, Hotkey, Timer, Reward, Lifecycle, Media, ViewerChat };
+enum class TriggerKind { Chat, Hotkey, Timer, Reward, Lifecycle, Media, ViewerChat, Visual };
 enum class ActionKind { Visibility, Counter, Timeline, ViewerCounter, Filter, Parameter, Scene, Media, Morph };
 enum class ConditionMode { All, Any };
 struct Trigger {
 	TriggerKind kind = TriggerKind::Chat;
-	QString platform, channel, user, command, rewardId, timerName, event, mediaSource;
+	QString platform, channel, user, command, rewardId, timerName, event, mediaSource, watcherId;
 	int slot = 0, seconds = 0;
 };
 struct Action {

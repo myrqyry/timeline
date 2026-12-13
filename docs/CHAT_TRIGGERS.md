@@ -1,7 +1,7 @@
 # Native automation triggers
 
 Timeline can consume Chatterino12's versioned native chat event signal inside OBS
-without requiring Streamer.bot, a separate bot process, or a network listener. An optional local Streamer.bot input can replace the native signal for one configured room. Supports up to 32 configurable rules per scene collection, using chat commands, native hotkeys, interval timers, channel reward redemptions or OBS lifecycle events. Actions include production look recalls, direct media controls, direct scene switching, explicit show/hide, filter enable/disable, defined parameter values, saved Timeline sequences and integer variable updates. New rules are disabled by default.
+without requiring Streamer.bot, a separate bot process, or a network listener. An optional local Streamer.bot input can replace the native signal for one configured room. Supports up to 32 configurable rules per scene collection, using chat commands, native hotkeys, interval timers, channel reward redemptions, OBS lifecycle and media playback events, or Soma visual watcher events. Actions include production look recalls, direct media controls, direct scene switching, explicit show/hide, filter enable/disable, defined parameter values, saved Timeline sequences and integer variable updates. New rules are disabled by default.
 
 ## Setup
 
@@ -72,6 +72,37 @@ by that branch. Empty optional chains are omitted. UUIDs survive
 edits to trigger identity or actions; duplicate UUIDs and duplicate
 trigger match identities both refuse the whole document. Cooldown
 remains fixed at one second in this schema revision.
+
+## Soma visual watcher events
+
+Soma can recognize configured regions without running a language model.
+In Soma, use Context & Tools → Perception → Visual to apply a source,
+select a live region, save a named color or pattern watcher, and arm it
+explicitly. In Timeline's Automation Triggers choose **Soma visual watcher**,
+select the saved watcher and either **Pattern or color matched** or
+**Match lost**, then configure an existing native action or chain. The
+watcher need not be armed while editing. Both modules must be loaded in
+the same OBS process; no network listener or model is needed.
+
+Rules bind the watcher UUID, not its name, and are scoped to the current
+scene collection. A missing provider or watcher cannot cause an action.
+The typed trigger is
+`{"kind":"visual","watcherId":"<canonical UUID>","event":"matched"}`
+(or `lost`). Older builds that do not recognize this trigger refuse and
+preserve the entire saved document.
+
+Timeline polls Soma's `soma_visual_watchers_v1` read-only procedure at
+100 ms intervals only while an enabled visual rule exists and automation
+is active. It consumes confirmed new edges, never the initial match
+baseline, and discards prior history after editor, Studio Mode, collection
+or provider suspension, epoch change, or a missed ring interval.
+Only events aged at most 1500 ms are eligible. Immediately before queued
+dispatch, Timeline rechecks the same collection/generation, watcher ID,
+armed state, epoch, latest edge sequence, and current confirmed state.
+If a subsequent edge superseded the event, the old action is dropped.
+Existing cooldown, exact target validation, conditions, sequence
+admission and follow-up behavior still apply; missed or refused events
+are not retried. Arming does not persist across restart.
 
 ## Optional Streamer.bot input (local host)
 

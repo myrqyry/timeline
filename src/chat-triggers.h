@@ -18,6 +18,7 @@
 #include "automation-sequence-queue.h"
 #include "automation-variables.h"
 #include "automation-rule.h"
+#include "visual-event-input.h"
 #include "streamerbot-input.h"
 
 class ProductionMorph;
@@ -35,7 +36,10 @@ private:
 	void invalidate();
 	void receive(calldata_t *data);
 	void receiveEvent(const QJsonObject &event, bool external);
-	void dispatch(int index, const AutomationRule::Rule &rule);
+	void dispatch(int index, const AutomationRule::Rule &rule, std::optional<VisualEventInput::Edge> visual = {});
+	void visualTick();
+	QTimer visualTimer_;
+	VisualEventInput::Cursor visualCursor_;
 	bool preflightChain(const QList<AutomationRule::Action> &chain) const;
 	void applyChain(const QList<AutomationRule::Action> &chain, const QString &scope, quint64 generation);
 	void suspendInputs();
