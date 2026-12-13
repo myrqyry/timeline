@@ -130,7 +130,23 @@ static void run()
 			QTest::mouseMove(canvas, canvas->rect().center() + QPoint(12, 8));
 			QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier,
 					    canvas->rect().center() + QPoint(12, 8));
-			if (qEnvironmentVariableIsSet("VIS_TEMPLATE") || qEnvironmentVariableIsSet("VIS_SEARCH")) {
+			if (qEnvironmentVariableIsSet("VIS_HSV")) {
+				auto *hsv = dock->findChild<QPushButton *>("soma-watcher-hsv");
+				name->setText("Red signal");
+				bool authored = false;
+				QTimer::singleShot(150, main, [&] {
+					auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+					auto *field = dialog ? dialog->findChild<QLineEdit *>("soma-hsv-color") : nullptr;
+					auto *area = dialog ? dialog->findChild<QSpinBox *>("soma-hsv-area") : nullptr;
+					if (!field || !area) { if (dialog) dialog->reject(); return; }
+					field->setText("#FF0000");area->setValue(16);
+					dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+					authored = true;
+				});
+				if (hsv && hsv->isEnabled()) hsv->click();
+				check("hsv_authored", authored && report().value("watchers").toArray().size() == 1 &&
+					report().value("watchers").toArray().first().toObject().value("mode") == "color");
+			} else if (qEnvironmentVariableIsSet("VIS_TEMPLATE") || qEnvironmentVariableIsSet("VIS_SEARCH")) {
 				auto *refName = dock->findChild<QLineEdit *>("soma-reference-name");
 				auto *crop = dock->findChild<QPushButton *>("soma-reference-crop");
 				auto *use = dock->findChild<QPushButton *>(qEnvironmentVariableIsSet("VIS_SEARCH") ?

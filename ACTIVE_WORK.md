@@ -1166,3 +1166,8 @@ VIS_EDIT=1 native visual trigger qualification renames a saved Soma
 watcher after Timeline binds its UUID, then verifies that the existing
 visibility action still executes on fresh edges, including after OBS
 restart. VIS_SEARCH=1 VIS_EDIT=1 passed 30/30. Test-only change.
+
+VIS_HSV=1 VIS_EDIT=1 native visual-trigger probe qualifies actual Soma
+HSV authoring, UUID-preserving rename, native visibility action, no
+replay and Studio Mode pause across initial/restart (30/30).
+Test-only integration; no dispatcher changes.

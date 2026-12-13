@@ -617,3 +617,7 @@ Soma's Edit watcher dialog preserves the UUID and existing Timeline
 binding when changing the name, thresholds, confirmation count or
 nominal search dimensions. Re-arm explicitly after edits. Add
 `VIS_EDIT=1` to the native probe to test a rename after binding.
+
+The optional OpenCV HSV connected-color detector publishes existing
+color edges, with optional location boxes. `VIS_HSV=1 VIS_EDIT=1`
+qualifies its native trigger and identity preservation on rename/restart.
