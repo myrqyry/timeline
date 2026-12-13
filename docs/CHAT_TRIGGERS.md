@@ -621,3 +621,6 @@ nominal search dimensions. Re-arm explicitly after edits. Add
 The optional OpenCV HSV connected-color detector publishes existing
 color edges, with optional location boxes. `VIS_HSV=1 VIS_EDIT=1`
 qualifies its native trigger and identity preservation on rename/restart.
+
+Use `VIS_HSV=1 VIS_SHAPE=1 VIS_EDIT=1` to qualify the contour-filtered
+color watcher path. The event contract is unchanged.

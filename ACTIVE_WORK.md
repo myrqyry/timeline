@@ -1171,3 +1171,6 @@ VIS_HSV=1 VIS_EDIT=1 native visual-trigger probe qualifies actual Soma
 HSV authoring, UUID-preserving rename, native visibility action, no
 replay and Studio Mode pause across initial/restart (30/30).
 Test-only integration; no dispatcher changes.
+
+VIS_HSV=1 VIS_SHAPE=1 VIS_EDIT=1 passed 30/30 native checks for a
+rectangle-filtered Soma color watcher, rename, restart and actual action.

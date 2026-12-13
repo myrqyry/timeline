@@ -140,6 +140,11 @@ static void run()
 					auto *area = dialog ? dialog->findChild<QSpinBox *>("soma-hsv-area") : nullptr;
 					if (!field || !area) { if (dialog) dialog->reject(); return; }
 					field->setText("#FF0000");area->setValue(16);
+					if (qEnvironmentVariableIsSet("VIS_SHAPE")) {
+						auto *shape = dialog->findChild<QComboBox *>("soma-hsv-shape");
+						if (!shape || shape->findText("Rectangle") < 0) { dialog->reject(); return; }
+						shape->setCurrentIndex(shape->findText("Rectangle"));
+					}
 					dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
 					authored = true;
 				});

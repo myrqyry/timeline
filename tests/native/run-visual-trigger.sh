@@ -22,6 +22,7 @@ for phase in initial restart; do
   if [[ "${VIS_TEMPLATE:-}" == 1 ]]; then args+=(VIS_TEMPLATE=1); expected=15; fi
   if [[ "${VIS_SEARCH:-}" == 1 ]]; then args+=(VIS_SEARCH=1); expected=15; fi
   if [[ "${VIS_HSV:-}" == 1 ]]; then args+=(VIS_HSV=1); expected=15; fi
+  if [[ "${VIS_SHAPE:-}" == 1 ]]; then args+=(VIS_SHAPE=1); fi
   if [[ "$phase" == restart ]]; then args+=(VIS_RESTART=1); expected=13; fi
   if [[ "${VIS_EDIT:-}" == 1 ]]; then args+=(VIS_EDIT=1); expected=$((expected+1)); fi
   set +e
