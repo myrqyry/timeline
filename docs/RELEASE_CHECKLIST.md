@@ -105,6 +105,25 @@ use have not been demonstrated**.
   macOS ARM64 and macOS Intel). It does not replace the legacy release matrix.
   Exact-candidate hosted results, actual downloads and native loads remain open.
 
+## Audit fixes checkpoint — 2026-12-15
+
+Local evidence only (no hosted run implied):
+
+- Compile-time minor pin: `src/obs-compatibility.h` now checks both
+  `LIBOBS_API_MAJOR_VER` and `LIBOBS_API_MINOR_VER` against
+  `TIMELINE_EXPECTED_OBS_MAJOR/MINOR` (31.1 / 32.2 / 33.0 from `buildspec.json`).
+- Header-derived API gate: `tools/check_api_surface.py` fails CI if `src/`
+  calls an `obs_*`/`gs_*` symbol absent from the SDK headers (wired into
+  `linux-build.yml` after SDK provisioning).
+- Timeline schema: `schemaVersion: 1` marker; unknown root/settings keys
+  round-trip verbatim; legacy documents load as version 0.
+- `integrations.ini` now saves via temp-file + rename.
+- Blank-area menu test no longer hangs: driver is posted before
+  `sendEvent` so it runs inside `QMenu::exec()`'s loop (was a 5-minute
+  timeout on the clean tree).
+- ASan/UBSan: `ubuntu-asan-x86_64` preset + `sanitizer.yml`; local strict
+  run passes under ASan/UBSan (hosted rerun still required before tagging).
+
 ## Before tagging (release blockers)
 
 - [ ] Confirm formatting and the [Build Project](../.github/workflows/build-project.yaml)

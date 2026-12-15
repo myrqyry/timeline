@@ -134,7 +134,7 @@ All unmarked items remain open or require reconciliation. Implementation order: 
 
 ## 81–90: Reliability
 
-81. Explicit schema version and unknown-field preservation
+81. Explicit schema version and unknown-field preservation (implemented: `schemaVersion` marker, root/settings unknown keys round-trip verbatim; verified by `testTimelineSchemaVersionPreservesUnknownFields`)
 82. Rotating config backups
 83. Execution log/timing diagnostics
 84. Import target-remapping wizard
@@ -142,7 +142,7 @@ All unmarked items remain open or require reconciliation. Implementation order: 
 86. Nested execution bounds (implemented)
 87. Visible save/load error feedback
 88. Dirty shutdown saves (partial)
-89. Atomic integrations.ini persistence
+89. Atomic integrations.ini persistence (implemented: temp-file render + rename in `PluginIntegrations::setEnabled`; verified by `testPluginIntegrationAtomicIniSave`)
 90. Transition-override cleanup before scene-collection switch
 
 ## 91–100: Distribution and maintenance
@@ -151,9 +151,9 @@ All unmarked items remain open or require reconciliation. Implementation order: 
 92. Automated real-OBS smoke CI
 93. Windows/macOS QtTest CI
 94. Scheduler and parameter benchmarks
-95. ASan/UBSan CI
+95. ASan/UBSan CI (implemented locally: `ubuntu-asan-x86_64` preset + `sanitizer.yml` workflow; hosted matrix run still pending)
 96. Guided Windows installer with major-version conflict detection
-97. Cohesive TimelineDock submodules
+97. Cohesive TimelineDock submodules (partial: bank/persistence extracted to `src/timeline-bank.cpp`, pure move)
 98. Unified typed TargetRef codec
 99. Interactive starter templates
 100. CI localization and asset integrity gate

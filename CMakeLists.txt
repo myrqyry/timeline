@@ -16,10 +16,13 @@ endif()
 
 if(TIMELINE_OBS_COMPATIBILITY STREQUAL "obs31")
   set(TIMELINE_EXPECTED_OBS_MAJOR 31)
+  set(TIMELINE_EXPECTED_OBS_MINOR 1)
 elseif(TIMELINE_OBS_COMPATIBILITY STREQUAL "obs32")
   set(TIMELINE_EXPECTED_OBS_MAJOR 32)
+  set(TIMELINE_EXPECTED_OBS_MINOR 2)
 else()
   set(TIMELINE_EXPECTED_OBS_MAJOR 33)
+  set(TIMELINE_EXPECTED_OBS_MINOR 0)
 endif()
 
 # C++ Standard
@@ -58,6 +61,7 @@ set(
   src/production-morph.cpp
   src/automation-sequence-queue.cpp
   src/timeline-dock.cpp
+  src/timeline-bank.cpp
   src/timeline-model.cpp
   src/timeline-scheduler.cpp
   src/obs-executor.cpp
@@ -112,7 +116,11 @@ target_link_libraries(
 
 # Include directories
 target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_compile_definitions(${PROJECT_NAME} PRIVATE TIMELINE_EXPECTED_OBS_MAJOR=${TIMELINE_EXPECTED_OBS_MAJOR})
+target_compile_definitions(
+  ${PROJECT_NAME}
+  PRIVATE TIMELINE_EXPECTED_OBS_MAJOR=${TIMELINE_EXPECTED_OBS_MAJOR}
+          TIMELINE_EXPECTED_OBS_MINOR=${TIMELINE_EXPECTED_OBS_MINOR}
+)
 
 # Optional obs-websocket vendor integration
 if(ENABLE_OBS_WEBSOCKET_VENDOR)

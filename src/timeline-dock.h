@@ -163,6 +163,8 @@ private:
 	void pasteEvents();
 	void nudgeSelectedEvents(double deltaMs);
 	void updateControlsLayout();
+	void updateToolbarOverflow();
+	bool toolbarOverflowed = false;
 	double getSnapIntervalMs() const;
 	double snapTimeMs(double timeMs) const;
 	void applySnapIntervalToItems();
@@ -188,6 +190,9 @@ private:
 
 	QList<TimelineEvent> clipboard;
 	QString storageFilePath;
+	// Unknown root/settings keys from the loaded document (roadmap #81).
+	QJsonObject preservedRootFields;
+	QJsonObject preservedSettingsFields;
 
 	TimelineModel *model = nullptr;
 	TimelineScheduler *scheduler = nullptr;

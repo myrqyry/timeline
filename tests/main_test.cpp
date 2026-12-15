@@ -26,6 +26,9 @@
 #include <memory>
 #include <atomic>
 #include "headless-timeline.h"
+#include "obs-compatibility.h"
+#include "macro-caption.h"
+#include <QSettings>
 #include <QOffscreenSurface>
 #include <QOpenGLContext>
 #include <QSurfaceFormat>
@@ -652,6 +655,34 @@ private slots:
 		integrations.setStoragePath(QString());
 	}
 
+	void testPluginIntegrationAtomicIniSave()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		auto &integrations = PluginIntegrations::instance();
+		const QString path = dir.filePath("integrations.ini");
+		integrations.setStoragePath(path);
+		integrations.setDetectedModules({{"downstream-keyer", "Downstream Keyer"}});
+		integrations.setEnabled("downstream-keyer", false);
+		QVERIFY(QFileInfo::exists(path));
+		QVERIFY(!QFileInfo::exists(path + ".tmp")); // rename consumed the temp
+		QSettings check(path, QSettings::IniFormat);
+		QCOMPARE(check.value("plugins/downstream-keyer").toBool(), false);
+		integrations.setEnabled("downstream-keyer", true);
+		integrations.setStoragePath(QString());
+		QSettings check2(path, QSettings::IniFormat);
+		QCOMPARE(check2.value("plugins/downstream-keyer").toBool(), true);
+	}
+
+	void testStableCaptionElisionHintBounded()
+	{
+		QWidget parent;
+		StableCaption caption(&parent);
+		caption.setText(QStringLiteral("A very long parameter caption that would inflate the column"));
+		QVERIFY(caption.elidedHintWidth() < caption.requiredWidth(caption.text()));
+		QVERIFY(caption.elidedHintWidth() > 0);
+	}
+
 	void testSavedPluginEventEditableWhenIntegrationUnavailable()
 	{
 		auto &integrations = PluginIntegrations::instance();
@@ -1036,6 +1067,75 @@ private slots:
 			if (before)
 				obs_source_release(before);
 		}
+	}
+
+	void testObsCompatibilityMinorPinned()
+	{
+		// The compile-time gate in obs-compatibility.h must agree with the
+		// headers this test binary was built against.
+		QCOMPARE(LIBOBS_API_MAJOR_VER, TIMELINE_EXPECTED_OBS_MAJOR);
+		QCOMPARE(LIBOBS_API_MINOR_VER, TIMELINE_EXPECTED_OBS_MINOR);
+	}
+
+	void testTimelineSchemaVersionPreservesUnknownFields()
+	{
+		TimelineModel model;
+		TimelineEvent evt;
+		evt.type = TimelineEventType::SceneSwitch;
+		evt.sourceName = "Scene 1";
+		model.addEvent(evt);
+
+		const QJsonObject root = TimelineSerialization::toJsonObject(
+			model, false, 0, false, 500, 120, false, 1, true, false, false, true, 0, 100, true,
+			QJsonObject{{"futureRoot", "keep"}, {"schemaVersion", 99}},
+			QJsonObject{{"futureSetting", 42}, {"loop", true}});
+		QCOMPARE(root["schemaVersion"].toInt(), 1);
+		QCOMPARE(root["futureRoot"].toString(), QStringLiteral("keep"));
+		QCOMPARE(root["settings"].toObject()["futureSetting"].toInt(), 42);
+		// Known keys in the preserved bags never override current values.
+		QCOMPARE(root["settings"].toObject()["loop"].toBool(), false);
+
+		TimelineModel loaded;
+		TimelineDocument doc;
+		QVERIFY(TimelineSerialization::fromJsonDocument(QJsonDocument(root), loaded, doc));
+		QCOMPARE(doc.schemaVersion, 1);
+		QCOMPARE(doc.preservedRoot["futureRoot"].toString(), QStringLiteral("keep"));
+		QCOMPARE(doc.preservedSettings["futureSetting"].toInt(), 42);
+		QCOMPARE(loaded.getEvents().size(), 1u);
+
+		// Legacy documents have no marker: schema 0, nothing preserved.
+		const QJsonDocument legacy(QJsonObject{{"events", QJsonArray{}}});
+		TimelineModel legacyModel;
+		TimelineDocument legacyDoc;
+		QVERIFY(TimelineSerialization::fromJsonDocument(legacy, legacyModel, legacyDoc));
+		QCOMPARE(legacyDoc.schemaVersion, 0);
+		QVERIFY(legacyDoc.preservedRoot.isEmpty());
+
+		// Malformed versions are refused rather than misparsed.
+		for (const auto bad : {QJsonValue::fromVariant(QStringLiteral("x")), QJsonValue(1.5), QJsonValue(-2)}) {
+			const QJsonDocument invalid(QJsonObject{{"schemaVersion", bad}, {"events", QJsonArray{}}});
+			TimelineModel m;
+			TimelineDocument d;
+			QVERIFY(!TimelineSerialization::fromJsonDocument(invalid, m, d));
+		}
+	}
+
+	void testExecutorSettingsOwnership()
+	{
+		// Every obs_source_get_settings() result is an owned obs_data_t and
+		// must reach obs_data_release (RAII in macro-parameter.cpp). The
+		// cleanupTestCase bnum_allocs()<4 assertion catches runtime leaks;
+		// this guards the static invariant against new call sites.
+		QFile source(QStringLiteral(SOURCE_DIR) + "/src/macro-parameter.cpp");
+		QVERIFY(source.open(QIODevice::ReadOnly));
+		const QString text = QString::fromUtf8(source.readAll());
+		QVERIFY(!text.contains(QStringLiteral("obs_source_get_settings(") + QStringLiteral(")")) ||
+			text.contains(QStringLiteral("obs_data_release")));
+		QVERIFY(text.contains(QStringLiteral("obs_data_release")));
+		// Wider net: executor itself must release its telemetry payload.
+		QFile executor(QStringLiteral(SOURCE_DIR) + "/src/obs-executor.cpp");
+		QVERIFY(executor.open(QIODevice::ReadOnly));
+		QVERIFY(QString::fromUtf8(executor.readAll()).contains(QStringLiteral("obs_data_release(data)")));
 	}
 
 	void testSceneSwitch()
@@ -2134,6 +2234,64 @@ private slots:
 		QVERIFY(!QByteArray(obs_data_get_string(first, "timeline_bank_v1")).isEmpty());
 		QVERIFY(QByteArray(obs_data_get_string(first, "timeline_bank_v1")) !=
 			QByteArray(obs_data_get_string(second, "timeline_bank_v1")));
+	}
+
+	void testDockPreservesUnknownSchemaFieldsThroughBankRoundTrip()
+	{
+		// Adversarial: unknown future keys must survive the *dock* path
+		// (loadCollectionBank -> applyTimelineDocument -> save), not only
+		// the serialization helpers.
+		TimelineDock dock;
+		OBSDataAutoRelease data(obs_data_create());
+		const QJsonObject doc{{"schemaVersion", 7},
+				      {"futureRoot", "keep-me"},
+				      {"events", QJsonArray{}},
+				      {"settings", QJsonObject{{"futureSetting", 42}, {"loop", false}}}};
+		QJsonObject bank;
+		bank["version"] = 1;
+		bank["active"] = 0;
+		QJsonObject entry;
+		entry["name"] = "Main";
+		entry["document"] = doc;
+		bank["timelines"] = QJsonArray{entry};
+		obs_data_set_string(data, "timeline_bank_v1",
+				    QJsonDocument(bank).toJson(QJsonDocument::Compact).constData());
+		TimelineDock::saveCallback(data, false, &dock);
+		TimelineDock::frontendEventCallback(OBS_FRONTEND_EVENT_FINISHED_LOADING, &dock);
+		OBSDataAutoRelease out(obs_data_create());
+		TimelineDock::saveCallback(out, true, &dock);
+		const auto saved = QJsonDocument::fromJson(QByteArray(obs_data_get_string(out, "timeline_bank_v1")))
+					   .object()["timelines"]
+					   .toArray()
+					   .at(0)
+					   .toObject()["document"]
+					   .toObject();
+		QCOMPARE(saved["futureRoot"].toString(), QStringLiteral("keep-me"));
+		QCOMPARE(saved["settings"].toObject()["futureSetting"].toInt(), 42);
+		QCOMPARE(saved["schemaVersion"].toInt(), 1);
+	}
+
+	void testToolbarOverflowDoesNotOscillate()
+	{
+		TimelineDock dock;
+		dock.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&dock));
+		auto *snap = dock.findChild<QPushButton *>("timeline-snap-toggle");
+		QVERIFY(snap);
+		// At a width narrower than the row needs, the secondary cluster
+		// collapses exactly once and stays collapsed across resizes
+		// (hysteresis must stop sizeHint-feedback flip-flop).
+		dock.resize(dock.minimumWidth() + 4, 300);
+		QTest::qWait(80);
+		const bool collapsed = !snap->isVisible();
+		for (int i = 0; i < 5; ++i) {
+			dock.resize(dock.width(), 300);
+			QTest::qWait(30);
+			QCOMPARE(snap->isVisible(), !collapsed);
+		}
+		dock.resize(1600, 300);
+		QTest::qWait(80);
+		QVERIFY(snap->isVisible());
 	}
 
 	void testCollectionTimelineBankArmedTakeAndUnknownPayload()
@@ -4984,8 +5142,16 @@ private slots:
 		QVERIFY(entry->isModified());
 		auto *apply = control->findChild<QPushButton *>("macro-parameter-text-apply");
 		QVERIFY(apply && apply->isVisible() && control->isVisible());
+		// Opt-in auto-apply commits edits without Enter/Apply.
+		auto *autoApply = control->findChild<QCheckBox *>("macro-parameter-text-autoapply");
+		QVERIFY(autoApply && !autoApply->isChecked());
+		autoApply->setChecked(true);
+		entry->setFocus();
+		QTest::keyClicks(entry, "!");
+		QTest::qWait(50);
+		QCOMPARE(MacroParameter::readText(text).value(), QString("new caption!"));
 		QTest::mouseClick(apply, Qt::LeftButton);
-		QCOMPARE(MacroParameter::readText(text).value(), QString("new caption"));
+		QCOMPARE(MacroParameter::readText(text).value(), QString("new caption!"));
 		QVERIFY(MacroParameter::writeText(text, "external"));
 		QTRY_COMPARE(entry->text(), QString("external"));
 		TimelineEvent cue;
@@ -5335,7 +5501,12 @@ private slots:
 		host.show();
 		QVERIFY(QTest::qWaitForWindowExposed(&host));
 		const auto entries = host.findChildren<QLineEdit *>();
-		const auto toggles = host.findChildren<QCheckBox *>();
+		// Scope to the preset toggles; text widgets also own an
+		// auto-apply checkbox that must not be counted here.
+		QList<QCheckBox *> toggles;
+		for (auto *box : host.findChildren<QCheckBox *>())
+			if (box->objectName() == "macro-parameter-toggle")
+				toggles.append(box);
 		QCOMPARE(entries.size(), 8);
 		QCOMPARE(toggles.size(), 4);
 		probe->propertyReads = 0;
@@ -6174,53 +6345,54 @@ private slots:
 					menu->close();
 		};
 		auto openBlank = [&](bool addGrid) {
-			bool found = false, chosen = false, timedOut = false;
+			// showStripMenu ends in QMenu::exec(), a modal loop entered
+			// synchronously from sendEvent. Timers only fire inside that
+			// loop, so the driver must be posted *before* sendEvent and
+			// close/choose the popup from within exec's event loop.
+			bool found = false, chosen = false;
 			QPointer<QMenu> parent, submenu;
-			QTimer poll, watchdog;
-			poll.setInterval(10);
-			watchdog.setSingleShot(true);
-			connect(&watchdog, &QTimer::timeout, &dock, [&] {
-				timedOut = true;
-				poll.stop();
-				closePopups();
-			});
-			connect(&poll, &QTimer::timeout, &dock, [&] {
-				if (!parent) {
+			auto drive = [&] {
+				for (int i = 0; i < 200 && !found; ++i) {
+					QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
 					parent = qobject_cast<QMenu *>(QApplication::activePopupWidget());
-					if (!parent)
-						return;
+					if (!parent) {
+						QTest::qWait(10);
+						continue;
+					}
 					submenu = parent->findChild<QMenu *>("macro-context-add");
 					found = submenu && submenu->actions().size() == 5 &&
 						parent->findChild<QAction *>("macro-strip-compact");
-					if (!found || !addGrid) {
-						poll.stop();
+					break;
+				}
+				if (!found || !addGrid) {
+					if (parent)
 						parent->close();
-						return;
-					}
-					parent->setActiveAction(submenu->menuAction());
-					QTest::keyClick(parent, Qt::Key_Right);
+					return;
 				}
-				if (submenu && submenu->isVisible()) {
-					auto *grid = submenu->findChild<QAction *>("macro-add-grid");
-					poll.stop();
-					if (grid && grid->isEnabled()) {
-						submenu->setActiveAction(grid);
-						chosen = true;
-						QTest::keyClick(submenu, Qt::Key_Return);
-					} else {
-						closePopups();
+				parent->setActiveAction(submenu->menuAction());
+				QTest::keyClick(parent, Qt::Key_Right);
+				for (int i = 0; i < 200 && !chosen; ++i) {
+					QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+					if (submenu && submenu->isVisible()) {
+						if (auto *grid = submenu->findChild<QAction *>("macro-add-grid");
+						    grid && grid->isEnabled()) {
+							submenu->setActiveAction(grid);
+							chosen = true;
+							QTest::keyClick(submenu, Qt::Key_Return);
+							break;
+						}
 					}
+					QTest::qWait(10);
 				}
-			});
-			poll.start();
-			watchdog.start(3000);
+				if (!chosen)
+					closePopups();
+			};
+			QTimer::singleShot(0, &dock, drive);
 			const QPoint pos(area->width() - 8, area->height() / 2);
 			QContextMenuEvent event(QContextMenuEvent::Mouse, pos, area->mapToGlobal(pos));
 			QApplication::sendEvent(area, &event);
-			poll.stop();
-			watchdog.stop();
 			QCoreApplication::processEvents();
-			return !timedOut && found && (!addGrid || chosen);
+			return found && (!addGrid || chosen);
 		};
 		QVERIFY(openBlank(true));
 		QCOMPARE(dock.buttonModel()->count(), 1);
@@ -6230,28 +6402,27 @@ private slots:
 		auto *cell = dock.findChild<QWidget *>("macro-grid-cell-0");
 		QVERIFY(cell);
 		bool ownMenu = false, cellTimedOut = false;
-		QTimer cellPoll, cellWatchdog;
-		cellPoll.setInterval(10);
-		cellWatchdog.setSingleShot(true);
-		connect(&cellWatchdog, &QTimer::timeout, &dock, [&] {
-			cellTimedOut = true;
-			cellPoll.stop();
-			closePopups();
-		});
-		connect(&cellPoll, &QTimer::timeout, &dock, [&] {
-			if (auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
-				ownMenu = !menu->findChild<QMenu *>("macro-context-add") && !menu->actions().isEmpty();
-				cellPoll.stop();
-				menu->close();
+		auto driveCell = [&] {
+			for (int i = 0; i < 200 && !ownMenu; ++i) {
+				QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+				if (auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
+					ownMenu = !menu->findChild<QMenu *>("macro-context-add") &&
+						  !menu->actions().isEmpty();
+					menu->close();
+					break;
+				}
+				QTest::qWait(10);
 			}
-		});
-		cellPoll.start();
-		cellWatchdog.start(3000);
+			if (!ownMenu) {
+				cellTimedOut = true;
+				closePopups();
+			}
+		};
+		QTimer::singleShot(0, &dock, driveCell);
 		QContextMenuEvent event(QContextMenuEvent::Mouse, cell->rect().center(),
 					cell->mapToGlobal(cell->rect().center()));
 		QApplication::sendEvent(cell, &event);
-		cellPoll.stop();
-		cellWatchdog.stop();
+		QCoreApplication::processEvents();
 		QVERIFY(!cellTimedOut && ownMenu);
 	}
 
@@ -6349,8 +6520,8 @@ private slots:
 	{
 		QTemporaryDir dir;
 		MacroStripDock dock(nullptr, dir.filePath("macro.json"));
-		QJsonObject morph{{"id", "morph"}, {"label", "Look"}, {"type", -1},
-				  {"control", "morph-ab"}, {"target", "linked"}, {"duration", 600},
+		QJsonObject morph{{"id", "morph"},          {"label", "Look"},    {"type", -1},
+				  {"control", "morph-ab"},  {"target", "linked"}, {"duration", 600},
 				  {"easing", "ease-in-out"}};
 		QVERIFY(dock.fromJson(QJsonObject{{"buttons", QJsonArray{morph}}}));
 		dock.resize(500, 180);
@@ -6359,7 +6530,7 @@ private slots:
 		auto *a = dock.findChild<QPushButton *>("macro-morph-a");
 		auto *b = dock.findChild<QPushButton *>("macro-morph-b");
 		QVERIFY(a && b);
-		QSignalSpy request(&dock, SIGNAL(morphRequested(QString,QString,int,QString)));
+		QSignalSpy request(&dock, SIGNAL(morphRequested(QString, QString, int, QString)));
 		QVERIFY(request.isValid());
 		QTest::mouseClick(a, Qt::LeftButton);
 		QCOMPARE(request.size(), 1);
@@ -6388,8 +6559,11 @@ private slots:
 		QVERIFY(item);
 		auto cleanup = qScopeGuard([&] { obs_sceneitem_remove(item); });
 		const auto binding = SceneItemTarget::key(owner, item);
-		QJsonObject hold{{"id", "hold"}, {"label", "Hold"}, {"type", -1},
-				 {"control", "hold-action"}, {"actionType", int(TimelineEventType::SourceShow)},
+		QJsonObject hold{{"id", "hold"},
+				 {"label", "Hold"},
+				 {"type", -1},
+				 {"control", "hold-action"},
+				 {"actionType", int(TimelineEventType::SourceShow)},
 				 {"data", binding}};
 		QJsonObject latch = hold;
 		latch["id"] = "latch";

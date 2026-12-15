@@ -698,8 +698,13 @@ public:
 			applyText->setObjectName("macro-parameter-text-apply");
 			applyText->setAutoDefault(false);
 			applyText->setMinimumHeight(int(MacroButtonWidget::kBubbleSize));
+			// Opt-in: commit on every edit instead of waiting for Enter/Apply.
+			autoApply = new QCheckBox(tr("Auto-apply"), textRow);
+			autoApply->setObjectName("macro-parameter-text-autoapply");
+			autoApply->setToolTip(tr("Send text to OBS as you type."));
 			textLayout->addWidget(textEntry);
 			textLayout->addWidget(applyText);
+			textLayout->addWidget(autoApply);
 			controlLayout->addWidget(textRow, 0, Qt::AlignCenter);
 			controlLayout->addWidget(editText, 0, Qt::AlignCenter);
 			editText->hide();
@@ -711,6 +716,10 @@ public:
 			};
 			connect(textEntry, &QLineEdit::returnPressed, this, apply);
 			connect(applyText, &QPushButton::clicked, this, apply);
+			connect(textEntry, &QLineEdit::textEdited, this, [this, apply] {
+				if (autoApply && autoApply->isChecked())
+					apply();
+			});
 			connect(editText, &QPushButton::clicked, this, [this] {
 				auto current = MacroParameter::readText(binding);
 				if (!current)
@@ -1070,6 +1079,7 @@ private:
 	QCheckBox *toggle = nullptr;
 	QLineEdit *textEntry = nullptr;
 	QPushButton *applyText = nullptr;
+	QCheckBox *autoApply = nullptr;
 	QWidget *textRow = nullptr;
 	QPushButton *editText = nullptr;
 	StableCaption *label = nullptr;

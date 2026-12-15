@@ -1,14 +1,55 @@
 #include "timeline-serialization.h"
 #include <QFile>
 #include <QSaveFile>
+#include <QSet>
+
+namespace {
+const QSet<QString> &knownRootKeys()
+{
+	static const QSet<QString> keys{"schemaVersion", "events", "settings"};
+	return keys;
+}
+const QSet<QString> &knownSettingsKeys()
+{
+	static const QSet<QString> keys{"loop",
+					"endTime",
+					"snap",
+					"snapIntervalMs",
+					"bpm",
+					"gridToBpm",
+					"noteLengthBeats",
+					"centerControls",
+					"alternatingBg",
+					"compactMode",
+					"showEndTimeOnDock",
+					"showRecordButton",
+					"currentTimeMs",
+					"zoomPixelsPerSecond"};
+	return keys;
+}
+QJsonObject unknownKeys(const QJsonObject &source, const QSet<QString> &known)
+{
+	QJsonObject result;
+	for (auto it = source.constBegin(); it != source.constEnd(); ++it)
+		if (!known.contains(it.key()))
+			result[it.key()] = it.value();
+	return result;
+}
+} // namespace
 
 QJsonObject TimelineSerialization::toJsonObject(const TimelineModel &model, bool loop, double endTimeSeconds, bool snap,
 						double snapIntervalMs, double bpm, bool gridToBpm,
 						double noteLengthBeats, bool centerControls, bool alternatingBg,
 						bool compactMode, bool showEndTimeOnDock, double currentTimeMs,
-						double zoomPixelsPerSecond, bool showRecordButton)
+						double zoomPixelsPerSecond, bool showRecordButton,
+						const QJsonObject &preservedRoot, const QJsonObject &preservedSettings)
 {
 	QJsonObject root;
+	// Unknown future keys from a newer document survive a round-trip.
+	for (auto it = preservedRoot.constBegin(); it != preservedRoot.constEnd(); ++it)
+		if (!knownRootKeys().contains(it.key()))
+			root[it.key()] = it.value();
+	root["schemaVersion"] = 1;
 	root["events"] = model.toJson();
 
 	QJsonObject settings;
@@ -26,6 +67,9 @@ QJsonObject TimelineSerialization::toJsonObject(const TimelineModel &model, bool
 	settings["showRecordButton"] = showRecordButton;
 	settings["currentTimeMs"] = currentTimeMs;
 	settings["zoomPixelsPerSecond"] = zoomPixelsPerSecond;
+	for (auto it = preservedSettings.constBegin(); it != preservedSettings.constEnd(); ++it)
+		if (!knownSettingsKeys().contains(it.key()))
+			settings[it.key()] = it.value();
 	root["settings"] = settings;
 	return root;
 }
@@ -53,11 +97,24 @@ bool TimelineSerialization::fromJsonDocument(const QJsonDocument &doc, TimelineM
 			*errorMessage = "Timeline JSON requires an events array";
 		return false;
 	}
+	// Explicit schema marker: absent = legacy (0). A future version this
+	// build cannot interpret must not silently drop its unknown fields.
+	const auto versionValue = root["schemaVersion"];
+	if (!versionValue.isUndefined() &&
+	    (!versionValue.isDouble() || versionValue.toDouble() != versionValue.toInt(-1) ||
+	     versionValue.toInt(-1) < 1 || versionValue.toInt(-1) > 1000000)) {
+		if (errorMessage)
+			*errorMessage = "Timeline JSON has an invalid schemaVersion";
+		return false;
+	}
+	outDocument.schemaVersion = versionValue.isUndefined() ? 0 : versionValue.toInt();
+	outDocument.preservedRoot = unknownKeys(root, knownRootKeys());
 	const QJsonArray events = root["events"].toArray();
 	model.fromJson(events);
 
 	outDocument.events = events;
 	const QJsonObject settings = root["settings"].toObject();
+	outDocument.preservedSettings = unknownKeys(settings, knownSettingsKeys());
 	outDocument.loop = settings["loop"].toBool(false);
 	outDocument.endTimeSeconds = settings["endTime"].toDouble(0.0);
 	outDocument.snap = settings["snap"].toBool(false);

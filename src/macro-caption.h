@@ -62,6 +62,14 @@ public:
 		return qCeil(QFontMetricsF(macroCaptionFont(parentWidget(), secondary), this).horizontalAdvance(sample)) +
 		       margins.left() + margins.right() + 14;
 	}
+	// Floor for elided painting ("…" + padding). Lays out strictly between
+	// an empty caption and the full-text requiredWidth().
+	int elidedHintWidth()
+	{
+		return qCeil(QFontMetricsF(macroCaptionFont(parentWidget(), secondary), this)
+				     .horizontalAdvance(QStringLiteral("…"))) +
+		       contentsMargins().left() + contentsMargins().right() + 14;
+	}
 
 protected:
 	void paintEvent(QPaintEvent *) override

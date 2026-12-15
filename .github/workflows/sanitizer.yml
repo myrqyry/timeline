@@ -1,0 +1,44 @@
+name: Sanitizer (ASan/UBSan)
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+
+jobs:
+  asan:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake ninja-build xvfb xauth libgl1-mesa-dri \
+            extra-cmake-modules pkg-config zsh \
+            qt6-base-dev qt6-svg-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev \
+            libpulse-dev libasound2-dev libjansson-dev libsimde-dev libdrm-dev \
+            libegl-dev libgl-dev libwayland-dev wayland-protocols uthash-dev uuid-dev \
+            libx11-dev libx11-xcb-dev libxcb1-dev zlib1g-dev
+
+      - name: Provision OBS 32 SDK
+        run: .github/scripts/build-ubuntu --target ubuntu-x86_64 --config RelWithDebInfo
+
+      - name: Configure sanitizer build
+        run: cmake --preset ubuntu-asan-x86_64 -DTIMELINE_OBS_COMPATIBILITY=obs32
+
+      - name: Build
+        run: cmake --build build_asan_x86_64 -j
+
+      - name: Test under virtual X display
+        env:
+          QT_QPA_PLATFORM: xcb
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          TIMELINE_REQUIRE_OBS_RUNTIME: '1'
+          LD_LIBRARY_PATH: ${{ github.workspace }}/.deps/obs32/lib
+          ASAN_OPTIONS: detect_leaks=0
+          UBSAN_OPTIONS: halt_on_error=1
+        run: xvfb-run -a ctest --test-dir build_asan_x86_64 --output-on-failure

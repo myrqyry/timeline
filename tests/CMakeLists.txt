@@ -20,6 +20,7 @@ set(
   ../src/timeline-scheduler.cpp
   ../src/timeline-model.cpp
   ../src/timeline-dock.cpp
+  ../src/timeline-bank.cpp
   ../src/timecode-display.cpp
   ../src/timeline-event-item.cpp
   ../src/timeline-serialization.cpp
@@ -43,7 +44,9 @@ add_executable(run_tests ${TEST_SOURCES})
 
 target_compile_definitions(
   run_tests
-  PRIVATE TIMELINE_EXPECTED_OBS_MAJOR=${TIMELINE_EXPECTED_OBS_MAJOR} OBS_TIMELINE_HAS_WEBSOCKET=1
+  PRIVATE TIMELINE_EXPECTED_OBS_MAJOR=${TIMELINE_EXPECTED_OBS_MAJOR}
+          TIMELINE_EXPECTED_OBS_MINOR=${TIMELINE_EXPECTED_OBS_MINOR} OBS_TIMELINE_HAS_WEBSOCKET=1
+          SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/.."
 )
 
 target_link_libraries(

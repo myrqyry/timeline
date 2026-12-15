@@ -5,8 +5,10 @@
 
 #include <QAction>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QMenu>
+#include <QSaveFile>
 #include <QSettings>
 
 #include <algorithm>
@@ -104,11 +106,27 @@ void PluginIntegrations::setEnabled(const QString &id, bool enabled)
 	m_preferences.insert(key, enabled);
 	if (!m_storagePath.isEmpty()) {
 		QDir().mkpath(QFileInfo(m_storagePath).absolutePath());
-		QSettings settings(m_storagePath, QSettings::IniFormat);
-		settings.setValue(QStringLiteral("plugins/") + key, enabled);
-		settings.sync();
-		if (settings.status() != QSettings::NoError)
+		// Render the whole file to a sibling temp and rename over the
+		// target: a crash mid-write must not truncate the previous
+		// preferences (roadmap #89).
+		const QString tempPath = m_storagePath + ".tmp";
+		bool saved = false;
+		{
+			QSettings settings(tempPath, QSettings::IniFormat);
+			for (auto it = m_preferences.cbegin(); it != m_preferences.cend(); ++it)
+				settings.setValue(QStringLiteral("plugins/") + it.key(), it.value());
+			settings.sync();
+			saved = settings.status() == QSettings::NoError;
+		}
+		// Windows QFile::rename refuses an existing target (unlike POSIX):
+		// remove only after the temp rendered successfully, then rename.
+		// A failed rename leaves no prefs file rather than a truncated one.
+		if (saved && QFile::exists(m_storagePath))
+			QFile::remove(m_storagePath);
+		if (!saved || !QFile::rename(tempPath, m_storagePath)) {
+			QFile::remove(tempPath);
 			blog(LOG_WARNING, "[Timeline] Could not save plugin integration selection");
+		}
 	}
 }
 
