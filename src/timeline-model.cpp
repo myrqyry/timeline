@@ -215,7 +215,9 @@ bool TimelineModel::replaceEventsChecked(const std::vector<std::pair<TimelineEve
 {
 	auto next = events;
 	QSet<QString> seen;
-	for (const auto &[original, replacement] : edits) {
+	for (const auto &edit : edits) {
+		const auto &original = edit.first;
+		const auto &replacement = edit.second;
 		if (original.id.isEmpty() || replacement.id != original.id || seen.contains(original.id))
 			return false;
 		seen.insert(original.id);
