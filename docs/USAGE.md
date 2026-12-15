@@ -460,7 +460,8 @@ downgrading. List/enum and color properties remain unsupported.
 
 Choose Text entry to expose editable text properties. Single-line fields
 use an inline entry and an explicit **Apply** button, keeping unsubmitted
-edits separate from the live value. External updates refresh clean entries
+edits separate from the live value. Check **Auto-apply** for that widget
+to send text as you type instead; this opt-in defaults off. External updates refresh clean entries
 without replacing a draft. Multiline properties open an editable text
 dialog, with OK to apply and Cancel to leave the source unchanged. This
 keeps the strip compact regardless of text length. Drafts are not persisted.
@@ -545,7 +546,9 @@ cue clipboard are local to the active timeline session.
 Timeline edits request an OBS scene-collection save after 250 ms.
 Macro Strip still saves its global workspace to its plugin configuration
 directory after 300 ms. Manual Timeline import/export uses individual JSON
-documents, including legacy bare event arrays.
+documents, including legacy bare event arrays. Saves emit schemaVersion 1;
+unknown root and settings values are retained through edits. This does not
+mean unfamiliar events or future document semantics are supported.
 
 **Migrating from the global timeline:** select the intended collection,
 choose or create a named timeline, then choose **Import legacy global

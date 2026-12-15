@@ -28,7 +28,7 @@ jobs:
         run: .github/scripts/build-ubuntu --target ubuntu-x86_64 --config RelWithDebInfo
 
       - name: Configure sanitizer build
-        run: cmake --preset ubuntu-asan-x86_64 -DTIMELINE_OBS_COMPATIBILITY=obs32
+        run: cmake --preset ubuntu-asan-x86_64 -DTIMELINE_OBS_COMPATIBILITY=obs32 -DCMAKE_PREFIX_PATH="${{ github.workspace }}/.deps/obs32"
 
       - name: Build
         run: cmake --build build_asan_x86_64 -j

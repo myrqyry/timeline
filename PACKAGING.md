@@ -15,8 +15,10 @@ plugin (project name: `timeline`) for local installation in OBS Studio.
 
 ## Configure
 
-The build produces one binary for one OBS major version. Select `obs31`,
-`obs32`, or `obs33` before configuring. Use a separate build directory per
+The build produces one binary for one OBS compatibility target. Select
+`obs31` (31.1), `obs32` (32.2), or `obs33` (33.0) before configuring.
+Compilation checks both API major and minor; patch versions and actual
+ABI/runtime qualification remain separate. Use a separate build directory per
 target; never install binaries for different OBS majors over one another.
 
 ```bash
@@ -143,8 +145,10 @@ The additive [shared qualification workflow](.github/workflows/shared-ci.yml)
 also configures OBS 32.2.0 and 33.0.3 test binaries for Linux x86_64, Windows
 x64, macOS ARM64 and macOS Intel. These use a separate pinned SDK driver and
 verified payload format, not the legacy release archives. See
-[shared CI details](.github/scripts/SHARED-CI.md). Current candidate hosted
-results and native runtime loading remain unverified.
+[shared CI details](.github/scripts/SHARED-CI.md). At 33ed10d both Linux
+and Windows SDK jobs passed; all macOS jobs failed compilation on a Qt
+range-loop warning. The subsequent local correction requires a hosted rerun.
+Native Windows/macOS runtime loading remains unverified.
 
 - OBS31/32 Debian packages retain `/usr/lib/obs-plugins/` and
   `/usr/share/obs/obs-plugins/timeline/`. OBS33 uses

@@ -11,7 +11,7 @@ Timeline is an OBS Studio dock plugin for composing and running scheduled OBS ac
 - New explicit targets use stable source/filter, scene-item or hotkey registerer identity; do not silently substitute a different target. Parameter controls and scheduled values share the live OBS property catalog and typed settings-update path.
 - Preserve duration boundaries, playback/loop behavior and nested timeline cancellation. Nested temporary transitions unwind child-first; nested timeline cycles must not run indefinitely.
 - Invalid imports cannot silently destroy working state. Macro Strip saves atomically to writable OBS module configuration, retains unsaved in-memory edits on failed writes, and treats scene-collection copies as recovery backups rather than authority over newer edits.
-- Artifacts for OBS31, OBS32 and OBS33 are SDK/ABI-specific. Passing mocks/builds/packaging is not the same as testing real OBS user interactions or Windows/macOS runtime loading.
+- Artifacts for OBS31, OBS32 and OBS33 are SDK/ABI-specific; compile-time major/minor pins are 31.1, 32.2 and 33.0. Passing mocks/builds/packaging is not the same as testing real OBS user interactions or Windows/macOS runtime loading.
 - Keep the maintainer's normal OBS profile, scene collections, plugins and stream configuration untouched in testing. Merging, tagging and releasing remain separate actions.
 
 ## Architecture and authority
@@ -52,4 +52,16 @@ Timeline is an OBS Studio dock plugin for composing and running scheduled OBS ac
 
 - The preview milestone label does not match the draft-release workflow's accepted tag syntax. See the pre-tag gates in `docs/RELEASE_CHECKLIST.md` before choosing a release tag.
 - Full interactive editing and event execution in real OBS, clean upgrades and Windows/macOS runtime installation remain release gates, not supported claims.
-- `ACTIVE_WORK.md` tracks the current runtime-improvement branch and preview readiness; `TIMELINE_ROADMAP.md` records accepted work and verified checkpoints.
+- `ACTIVE_WORK.md` preserves the runtime-improvement history and preview readiness; `TIMELINE_ROADMAP.md` records accepted work and verified checkpoints.
+
+
+## December 15 qualification boundary
+
+Current main checkpoint 33ed10d: six strict local CTest groups,
+171 Qt passes, zero failures/skips. Shared hosted Linux and Windows
+legs passed, macOS compilation failed; legacy Linux checker tracking
+and sanitizer SDK discovery failed separately. See the current shared
+CI record. Source fixes and local checks are not fresh hosted proof.
+Schema version 1 retains unknown root/settings values during bank
+saves; unknown event semantics are not certified. Preserve the existing
+secondary worktree and do not merge or release as part of docs work.

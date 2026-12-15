@@ -265,7 +265,7 @@ bool MacroSerialization::fromJsonDocument(const QJsonDocument &doc, MacroButtonM
 						*errorMessage = "Invalid linked macro destinations";
 					return false;
 				}
-				for (const auto &entry : links) {
+				for (const auto entry : links) {
 					const auto link = entry.toObject();
 					const auto target = decodeBinding(link["binding"]);
 					if (!target || !link["from"].isDouble() || !link["to"].isDouble() ||

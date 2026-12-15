@@ -110,6 +110,7 @@ lifetime, and callback teardown must remain easy to trace.
 | --- | --- | --- |
 | `plugin-main.cpp` | OBS module registration, dock registration, module callbacks, Macro Strip persistence | OBS frontend API |
 | `timeline-dock.cpp/.h` | Main timeline UI, editing, playhead, ruler, grid, import/export | Qt widgets and graphics scene |
+| `timeline-bank.cpp` | Scene-collection bank selection, persistence and recovery | OBS collection data and Timeline documents |
 | `timeline-model.cpp/.h` | Sorted event records and model mutation signals | Plain `TimelineEvent` data |
 | `timeline-scheduler.cpp/.h` | Playhead clock, start/end detection, looping, finish signals | `TimelineModel` in, Qt signals out |
 | `obs-executor.cpp/.h` | Translate timeline actions into OBS API calls | OBS frontend/libobs APIs |
@@ -356,7 +357,9 @@ The text read/write path validates the live schema and avoids numeric
 conversion. String values use UTF-8 OBS settings updates and versioned
 JSON cue payloads; embedded NUL is rejected. The single-line control
 preserves a local draft until Apply (or the native returnPressed signal),
-and external readback updates only clean entries. Multiline editing uses
+and external readback updates only clean entries. The unchecked-by-default
+Auto-apply control permits live writes on individual text edits; all writes
+still validate the binding. Multiline editing uses
 a modal dialog to preserve the strip's two-row layout; committed values
 are not stored in the macro configuration. Older versions do not
 understand text bindings and may reject macro documents containing them;

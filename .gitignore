@@ -14,6 +14,9 @@
 !/examples
 !/src
 !/tests
+!/tools/
+/tools/*
+!/tools/check_api_surface.py
 !.clang-format
 !.gersemirc
 !.gitignore
