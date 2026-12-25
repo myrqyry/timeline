@@ -1153,17 +1153,33 @@ An opt-in scene-collection command can consume Chatterino12 events and invoke th
 ## Optional authored music intent ABI v1
 
 The Settings → Music intent cues menu imports an existing
-`intent.timeline.json` from Rhythm Fighter. This is a read-only cue track
+`intent.timeline.json` from Rhythm Fighter or Droplette's
+`audio.analysis.json`. This is a read-only cue track
 relative to the existing Timeline playhead, not a replacement Timeline
 document. It does not launch audio, identify a song, change BPM/end time
 or fire OBS actions. Align the audio and Timeline manually. The track
 is session-only, cleared on document/collection replacement or explicit
-clear. Invalid import leaves the previous track intact. The input cap
-is 8 MiB / 65,536 unique typed events. Cue times and strengths must be
+clear. Invalid import leaves the previous track intact. The authored array cap
+is 8 MiB / 65,536 unique typed events. Droplette analysis is capped at 32 MiB
+and 65,536 projected events; only timing fields are projected. Cue times and strengths must be
 finite and bounded; authored durations up to 60 seconds are allowed.
 The last cue per lane determines a linear envelope; beat/accent use
 250 ms, remaining lanes use authored duration or 250 ms. Playback pause
 or freeze publishes zero. Backward seek reconstructs, without event replay.
+
+`droplette-rhythm.hpp` implements a native, bounded projection of Droplette's
+portable rhythm-clock contract (`scripts/lib/rhythm-sidecar-contract.mjs`
+at producer commit `11d80399a019fa18ed4a21a936813d88e57bbe6a`).
+It validates duration, BPM, finite ordered timing arrays and conflicting
+aliases, fingerprint syntax and repair receipt consistency. It checks the
+sample-rate/hop beat lattice without retiming any observed values.
+Only current-lattice analysis is accepted; unqualified clocks are rejected.
+ Onset/downbeat accents
+at identical times are coalesced. No inferred lyrics, sections or stem
+power cues. These checks are not independent DSP or verification that the
+source audio bytes match a fingerprint. The adjacent import shortcut resolves
+only the existing selected local source and its canonical sibling analysis,
+then reuses the same validated cue track evaluator.
 
 The 56-byte versioned caller-owned observation shares the transport
 heartbeat and uses the same try-lock reader pattern. Eight lanes are

@@ -594,6 +594,40 @@ private slots:
 		scheduler->restart();
 	}
 
+	void testDropletteMusicIntentImport()
+	{
+		QTemporaryDir dir;
+		TimelineDock dock(nullptr, dir.filePath("timeline.json"));
+		const auto path = dir.filePath("audio.analysis.json");
+		QFile file(path);
+		QVERIFY(file.open(QIODevice::WriteOnly));
+		QVERIFY(file.write(
+				R"({"meta":{"durationMs":10000,"bpm":150,"sampleRate":22050},"features":{"rms":{"fps":30}},"rhythmic":{"beats":[0.4,0.8,1.2,1.6],"downbeats":[0.4],"onsets":[0.6]}})") >
+			0);
+		file.close();
+		QVERIFY(dock.importMusicIntentFile(path));
+		bool statusFound = false;
+		for (const auto *action : dock.findChildren<QAction *>())
+			statusFound |= action->text().contains("Droplette") && action->text().contains("6 cues");
+		QVERIFY(statusFound);
+		auto clock = dock.musicalTransportSnapshot();
+		clock.position_ms = 400;
+		clock.playing = 1;
+		auto intent = dock.musicIntentSnapshot(clock);
+		QCOMPARE(intent.levels[SYNAPSE_BEAT_PULSE], 1.0f);
+		QCOMPARE(intent.levels[SYNAPSE_ACCENT_HIT], 1.0f);
+		clock.playing = 0;
+		QCOMPARE(dock.musicIntentSnapshot(clock).levels[SYNAPSE_BEAT_PULSE], 0.0f);
+		QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+		QVERIFY(file.write("{}") == 2);
+		file.close();
+		QVERIFY(!dock.importMusicIntentFile(path));
+		clock.playing = 1;
+		QCOMPARE(dock.musicIntentSnapshot(clock).levels[SYNAPSE_BEAT_PULSE], 1.0f);
+		dock.clearMusicIntent();
+		QCOMPARE(dock.musicIntentSnapshot(clock).version, uint32_t(0));
+	}
+
 	void testPluginIntegrationsDetectSupportedAndUnsupportedModules()
 	{
 		auto &integrations = PluginIntegrations::instance();

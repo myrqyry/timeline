@@ -54,6 +54,7 @@ public:
 	mqr_musical_transport_v1 musicalTransportSnapshot() const;
 	synapse_music_intent_v1 musicIntentSnapshot(const mqr_musical_transport_v1 &) const;
 	Q_INVOKABLE bool importMusicIntentFile(const QString &fileName);
+	Q_INVOKABLE bool importBoundDropletteAnalysis();
 	Q_INVOKABLE void clearMusicIntent();
 	Q_INVOKABLE bool bindMusicMediaSource(const QString &uuid);
 
@@ -265,6 +266,8 @@ private:
 	bool showRecordButton = true;
 	bool showEndTimeOnDock = true;
 	MusicIntentTrack musicIntent;
+	QString boundDropletteAnalysisPath() const;
+	void updateMusicIntentStatus();
 	QString musicMediaUuid, musicMediaPath;
 	QAction *musicIntentStatus = nullptr;
 	double bpm = 120.0;

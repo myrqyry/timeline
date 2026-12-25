@@ -24,6 +24,9 @@
 #include <QJsonObject>
 #include <QListWidget>
 #include <QFile>
+#include <QTemporaryFile>
+#include <QTemporaryDir>
+#include <util/platform.h>
 #include <QUrl>
 #include <QUrlQuery>
 #include <obs.hpp>
@@ -205,6 +208,107 @@ void probe()
 		check("overlay_linked", waitReceipt("overlay:linked:0"));
 		check("hitumote_linked", waitReceipt("hitumote:linked:0"));
 		check("decoy_no_link", !receipt("decoy:linked:"));
+		// Production importer -> real Timeline scheduler -> native ABI ->
+		// selected source-local procedure. No audio or external service.
+		if (qEnvironmentVariableIsSet("SYNAPSE_PROC_FIXTURE")) {
+			QWidget *timeline = nullptr;
+			for (auto *widget : main->findChildren<QWidget *>())
+				if (QString(widget->metaObject()->className()) == "TimelineDock")
+					timeline = widget;
+			QObject *scheduler = nullptr;
+			if (timeline)
+				for (auto *object : timeline->findChildren<QObject *>())
+					if (QString(object->metaObject()->className()) == "TimelineScheduler")
+						scheduler = object;
+			auto *module = obs_get_module("timeline");
+			auto reader = module ? reinterpret_cast<synapse_music_intent_reader_v1>(
+						       os_dlsym(obs_get_module_lib(module), "timeline_music_intent_v1"))
+					     : nullptr;
+			QTemporaryFile analysis;
+			bool imported = false;
+			if (timeline && analysis.open()) {
+				analysis.write(
+					R"({"meta":{"durationMs":10000,"bpm":150,"sampleRate":22050},"features":{"rms":{"fps":30}},"rhythmic":{"beats":[0.4,0.8,1.2,1.6],"downbeats":[0.4],"onsets":[0.6]}})");
+				analysis.flush();
+				QMetaObject::invokeMethod(timeline, "importMusicIntentFile", Qt::DirectConnection,
+							  Q_RETURN_ARG(bool, imported),
+							  Q_ARG(QString, analysis.fileName()));
+			}
+			check("droplette_import", imported && scheduler && reader);
+			if (imported && scheduler && reader) {
+				auto seek = [&](double pos) {
+					QMetaObject::invokeMethod(scheduler, "seek", Qt::DirectConnection,
+								  Q_ARG(double, pos));
+				};
+				auto control = [&](const char *name) {
+					QMetaObject::invokeMethod(scheduler, name, Qt::DirectConnection);
+				};
+				synapse_music_intent_v1 intent{};
+				seek(400);
+				QTest::qWait(90);
+				check("droplette_paused", reader(&intent, sizeof(intent)) && intent.levels[0] == 0);
+				control("start");
+				QTest::qWait(90);
+				check("droplette_abi", reader(&intent, sizeof(intent)) && intent.levels[0] > 0.2f &&
+							       intent.levels[1] > 0.2f && intent.levels[2] == 0);
+				check("droplette_overlay", receipt("music-overlay:1"));
+				check("droplette_hitumote", receipt("music-hitumote:1"));
+				check("droplette_decoy", !receipt("music-decoy:"));
+				control("pause");
+				QTest::qWait(100);
+				check("droplette_pause_zero", reader(&intent, sizeof(intent)) &&
+								      intent.levels[0] == 0 && intent.levels[1] == 0);
+				QMetaObject::invokeMethod(timeline, "clearMusicIntent", Qt::DirectConnection);
+				QTest::qWait(150);
+				check("droplette_clear", !reader(&intent, sizeof(intent)));
+
+				// Real OBS Media Source, deliberately inactive. Qualify directory
+				// discovery and binding without creating or playing test music.
+				QTemporaryDir mediaDir;
+				const auto audioPath = mediaDir.filePath("audio.wav");
+				QFile audio(audioPath);
+				const bool fileReady = audio.open(QIODevice::WriteOnly);
+				audio.close();
+				const auto adjacentPath = mediaDir.filePath("audio.analysis.json");
+				const bool sidecarReady = QFile::copy(analysis.fileName(), adjacentPath);
+				OBSDataAutoRelease mediaSettings(obs_data_create());
+				obs_data_set_bool(mediaSettings, "is_local_file", true);
+				obs_data_set_bool(mediaSettings, "close_when_inactive", true);
+				obs_data_set_bool(mediaSettings, "restart_on_activate", false);
+				obs_data_set_int(mediaSettings, "speed_percent", 100);
+				obs_data_set_string(mediaSettings, "local_file", qPrintable(audioPath));
+				auto *media = obs_source_create("ffmpeg_source", "Droplette adjacent fixture",
+								mediaSettings, nullptr);
+				bool bound = false;
+				if (media)
+					QMetaObject::invokeMethod(timeline, "bindMusicMediaSource",
+								  Qt::DirectConnection, Q_RETURN_ARG(bool, bound),
+								  Q_ARG(QString,
+									QString::fromUtf8(obs_source_get_uuid(media))));
+				check("droplette_bound_media", fileReady && sidecarReady && media && bound);
+				bool adjacent = false;
+				QMetaObject::invokeMethod(timeline, "importBoundDropletteAnalysis",
+							  Qt::DirectConnection, Q_RETURN_ARG(bool, adjacent));
+				check("droplette_adjacent", adjacent);
+				if (media) {
+					OBSDataAutoRelease changed(obs_data_create());
+					obs_data_set_string(changed, "local_file",
+							    qPrintable(mediaDir.filePath("other.wav")));
+					obs_source_update(media, changed);
+					bool revoked = true;
+					QMetaObject::invokeMethod(timeline, "importBoundDropletteAnalysis",
+								  Qt::DirectConnection, Q_RETURN_ARG(bool, revoked));
+					check("droplette_changed_media_rejected", !revoked);
+					obs_source_release(media);
+				}
+				QMetaObject::invokeMethod(timeline, "clearMusicIntent", Qt::DirectConnection);
+				// Crowd Conductor checks below must use their own fresh receipts.
+				QFile receipts(qEnvironmentVariable("SYNAPSE_PROBE_RECEIPT"));
+				check("droplette_receipts_reset",
+				      receipts.open(QIODevice::WriteOnly | QIODevice::Truncate));
+			}
+		}
+
 		QDockWidget *dock = nullptr;
 		for (auto *candidate : main->findChildren<QDockWidget *>())
 			if (candidate->windowTitle() == "Macro Strip")
@@ -274,8 +378,11 @@ static void sinkEvent(void *context, calldata_t *data)
 	for (const auto &level : music.value("levels").toArray())
 		active |= level.toDouble() > 0;
 	QFile file(qEnvironmentVariable("SYNAPSE_PROBE_RECEIPT"));
-	if (file.open(QIODevice::Append))
+	if (file.open(QIODevice::Append)) {
 		file.write(name + (live ? ":live:" : ":linked:") + (active ? "1\n" : "0\n"));
+		if (!music.isEmpty())
+			file.write("music-" + name + (active ? ":1\n" : ":0\n"));
+	}
 }
 static void *sinkCreate(obs_data_t *, obs_source_t *source)
 {

@@ -1196,3 +1196,18 @@ motion. Actual CEF mixed-plugin run confirmed selected browser heartbeat and
 unlinked decoy; full positive CEF qualification blocked by GPU subprocess crash
 in allowlisted mount namespace, and mixed run did not complete. No live
 profile changes, installation, push or hardware performance claim.
+
+## 2026-12-24: Droplette current-clock cue import
+
+Native direct analysis import and a shortcut to the sidecar beside the
+explicitly bound local audio.wav/audio.mp3 Media Source. Current clock
+lattice required; reject outdated/unqualified clocks, preserve previous
+cue track, and do not rescale beat times. Only observed beat/accent lanes,
+no invented phrase or structural cues. Existing native transport, browser
+link, manual authored JSON import and session lifecycle remain intact.
+Strict CTest 7/7 (172 Qt passes; no failures/skips); isolated staged OBS
+fixture verifies actual importer, scheduler, native cue ABI, two selected
+browser-procedure consumers, decoy exclusion, pause/clear, adjacent media
+binding and changed-file rejection. Browser sink is a procedure fixture,
+not a new CEF rendering qualification. Droplette catalog timing correction
+is upstream work; no local OBS install or push.

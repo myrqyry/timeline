@@ -731,15 +731,36 @@ void TimelineDock::setupUi()
 	auto *musicMenu = settingsMenu->addMenu(tr("Music intent cues"));
 	musicIntentStatus = musicMenu->addAction(tr("No cue track loaded"));
 	musicIntentStatus->setEnabled(false);
-	musicMenu->addAction(tr("Import intent.timeline.json…"), this, [this] {
+	musicMenu->addAction(tr("Import music cues or Droplette analysis…"), this, [this] {
 		const auto generation = documentGeneration.load();
-		const auto file = QFileDialog::getOpenFileName(this, tr("Import authored music cues"), {},
+		const auto file = QFileDialog::getOpenFileName(this, tr("Import music cues or Droplette analysis"), {},
 							       tr("JSON files (*.json)"));
-		if (!file.isEmpty() && generation == documentGeneration.load() && timelineReady() &&
-		    !importMusicIntentFile(file))
-			QMessageBox::warning(this, tr("Music intent cues"),
-					     tr("Invalid cue file. Previous track retained."));
+		if (file.isEmpty() || generation != documentGeneration.load() || !timelineReady())
+			return;
+		if (!importMusicIntentFile(file)) {
+			QMessageBox::warning(
+				this, tr("Music intent cues"),
+				tr("Invalid cue file or unqualified Droplette beat clock. Use current analysis. Previous track retained."));
+		} else if (!musicIntent.description().isEmpty()) {
+			QMessageBox::information(
+				this, tr("Music intent cues"),
+				tr("%1\n\nChoose the matching local OBS Media Source under Musical clock source, "
+				   "or align the Timeline playhead manually. Import does not start playback.")
+					.arg(musicIntent.description()));
+		}
 	});
+	auto *adjacent = musicMenu->addAction(tr("Import Droplette analysis beside bound media"), this, [this] {
+		if (!importBoundDropletteAnalysis())
+			QMessageBox::warning(
+				this, tr("Music intent cues"),
+				tr("No valid current Droplette analysis beside this recording. Previous track retained."));
+		else
+			QMessageBox::information(this, tr("Music intent cues"), musicIntent.description());
+	});
+	adjacent->setObjectName("timeline-import-bound-droplette");
+	connect(musicMenu, &QMenu::aboutToShow, this,
+		[this, adjacent] { adjacent->setEnabled(!boundDropletteAnalysisPath().isEmpty()); });
+	adjacent->setEnabled(false);
 	musicMenu->addAction(tr("Clear cue track"), this, &TimelineDock::clearMusicIntent);
 	auto *clockMenu = musicMenu->addMenu(tr("Musical clock source"));
 	connect(clockMenu, &QMenu::aboutToShow, this, [this, clockMenu] {
@@ -1346,17 +1367,60 @@ mqr_musical_transport_v1 TimelineDock::musicalTransportSnapshot() const
 		0};
 }
 
+QString TimelineDock::boundDropletteAnalysisPath() const
+{
+	if (musicMediaUuid.isEmpty() || !timelineReady())
+		return {};
+	auto *source = obs_get_source_by_uuid(musicMediaUuid.toUtf8().constData());
+	const auto path = musicMediaFile(source);
+	if (source)
+		obs_source_release(source);
+	if (path.isEmpty() || path != musicMediaPath)
+		return {};
+	const QFileInfo media(path);
+	if (!media.isFile() || (media.fileName() != "audio.wav" && media.fileName() != "audio.mp3"))
+		return {};
+	const QFileInfo sidecar(media.dir().filePath("audio.analysis.json"));
+	return sidecar.isFile() ? sidecar.absoluteFilePath() : QString();
+}
+
+bool TimelineDock::importBoundDropletteAnalysis()
+{
+	const auto path = boundDropletteAnalysisPath();
+	if (path.isEmpty())
+		return false;
+	QFile file(path);
+	MusicIntentTrack next;
+	if (!file.open(QIODevice::ReadOnly) || file.size() > droplette::MaxSidecarBytes ||
+	    !next.loadImported(file.read(droplette::MaxSidecarBytes + 1)) || next.description().isEmpty())
+		return false;
+	musicIntent = std::move(next);
+	updateMusicIntentStatus();
+	return true;
+}
+
 bool TimelineDock::importMusicIntentFile(const QString &fileName)
 {
 	if (!timelineReady())
 		return false;
 	QFile file(fileName);
-	if (!file.open(QIODevice::ReadOnly) || file.size() > 8 * 1024 * 1024 ||
-	    !musicIntent.load(file.read(8 * 1024 * 1024 + 1)))
+	if (!QFileInfo(fileName).isFile() || !file.open(QIODevice::ReadOnly) ||
+	    file.size() > droplette::MaxSidecarBytes ||
+	    !musicIntent.loadImported(file.read(droplette::MaxSidecarBytes + 1)))
 		return false;
-	if (musicIntentStatus)
-		musicIntentStatus->setText(tr("%1 authored cues · session only").arg(musicIntent.size()));
+	updateMusicIntentStatus();
 	return true;
+}
+
+void TimelineDock::updateMusicIntentStatus()
+{
+	if (musicIntentStatus) {
+		const auto description = musicIntent.description();
+		musicIntentStatus->setText(
+			description.isEmpty()
+				? tr("%1 authored cues · session only").arg(musicIntent.size())
+				: tr("%1 · %2 cues · session only").arg(description).arg(musicIntent.size()));
+	}
 }
 
 void TimelineDock::clearMusicIntent()

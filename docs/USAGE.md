@@ -3,6 +3,37 @@
 The [README](../README.md) is the quick start. This guide describes action
 semantics, binding behavior and operational details for the current preview.
 
+## Music intent cues
+
+1. Add the desired local Droplette recording as an OBS Media Source at
+   normal speed.
+2. In Timeline, open Settings → Music intent cues → Musical clock source
+   and select the source.
+3. Choose **Import Droplette analysis beside bound media** when the
+   selected filename is `audio.wav` or `audio.mp3` and its folder contains
+   `audio.analysis.json`. Use **Import music cues or Droplette analysis…**
+   to select an analysis file separately (also accepts Rhythm Fighter's
+   `intent.timeline.json`).
+4. Play the media normally; pause/seek follows the media clock. For browser
+   overlays, select the desired Browser Sources in Tools → Synapse Browser
+   Link. For native plugins, use their existing Timeline musical-intent
+   inputs.
+
+The status shows the cue count and the beat and accent cue source. Droplette onsets map to accent pulses; clock-lattice
+qualified beats map to beat pulses and downbeats to accents. Strength 1
+denotes occurrence, not measured loudness. Other semantic lanes remain zero.
+Unqualified beat clocks are rejected rather than stretched or guessed;
+repair the analysis in Droplette before importing.
+The import reads timing metadata only and does not change the source file.
+
+Both cue track and clock binding are session-only. Invalid imports retain
+the previous track. Replacing the bound source's file invalidates the clock
+and the adjacent-import shortcut until you explicitly rebind; the shortcut
+is not cryptographic media identity verification. For a manually selected
+analysis file, make sure it belongs to the same recording. Manual Timeline
+clock mode requires aligning the playhead yourself. The scheduler and its
+BPM remain independent.
+
 ## Recording live Macro Strip adjustments
 
 Press **Record** in the Timeline toolbar while playback is stopped. The

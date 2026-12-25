@@ -1,5 +1,6 @@
 #pragma once
 #include "music-intent-v1.h"
+#include "droplette-rhythm.hpp"
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -18,10 +19,12 @@ class MusicIntentTrack {
 	};
 	std::array<std::vector<Cue>, SYNAPSE_MUSIC_INTENT_FIELDS> lanes;
 	size_t count = 0;
+	QString sourceDescription;
 
 public:
 	size_t size() const { return count; }
 	void clear() { *this = MusicIntentTrack{}; }
+	QString description() const { return sourceDescription; }
 	bool load(const QByteArray &raw)
 	{
 		if (raw.isEmpty() || raw.size() > 8 * 1024 * 1024)
@@ -29,7 +32,28 @@ public:
 		auto doc = QJsonDocument::fromJson(raw);
 		if (!doc.isArray())
 			return false;
-		const auto events = doc.array();
+		return loadEvents(doc.array());
+	}
+
+	bool loadImported(const QByteArray &raw)
+	{
+		if (raw.isEmpty() || raw.size() > droplette::MaxSidecarBytes)
+			return false;
+		const auto doc = QJsonDocument::fromJson(raw);
+		if (doc.isArray())
+			return raw.size() <= 8 * 1024 * 1024 && loadEvents(doc.array());
+		if (!doc.isObject())
+			return false;
+		const auto imported = droplette::importRhythm(doc.object());
+		if (!imported || !loadEvents(imported->events))
+			return false;
+		sourceDescription = imported->description;
+		return true;
+	}
+
+private:
+	bool loadEvents(const QJsonArray &events)
+	{
 		if (events.isEmpty() || events.size() > 65536)
 			return false;
 		static const QStringList types{"beat_pulse",      "accent_hit",          "vocal_phrase_start",
@@ -68,6 +92,8 @@ public:
 		*this = std::move(next);
 		return true;
 	}
+
+public:
 	std::array<float, SYNAPSE_MUSIC_INTENT_FIELDS> levels(double position, bool playing) const
 	{
 		std::array<float, SYNAPSE_MUSIC_INTENT_FIELDS> result{};

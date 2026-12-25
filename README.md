@@ -546,3 +546,21 @@ A missing provider is null, while a valid zero means a quiet or paused signal.
 The linked page decides its own presentation; Timeline never edits browser
 render settings or claims a browser acknowledgment. Timeline itself hosts this
 Synapse transport, so Synapse/Renderloom installation is not required.
+
+### Droplette music cues
+
+For a local Droplette recording, add its `audio.wav` or `audio.mp3` as a
+normal OBS Media Source. In Timeline's Settings → Music intent cues →
+Musical clock source, select that source, then choose **Import Droplette
+analysis beside bound media**. Timeline reads the adjacent
+`audio.analysis.json`; no conversion, analysis process or extra service is
+needed. For analysis stored elsewhere, choose **Import music cues or
+Droplette analysis…** and select the file manually.
+
+The cue track follows the selected Media Source and feeds Synapse-aware
+plugins and linked overlays. The importer preserves original timing, uses
+beat/downbeat cues only when the current Droplette clock lattice matches,
+and refuses unqualified beat clocks.
+Use current, verified analysis for cues. Import does not play audio,
+change scheduler BPM, fire OBS actions or authenticate the recording.
+See [Music cue setup](docs/USAGE.md#music-intent-cues).
