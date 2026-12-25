@@ -105,6 +105,21 @@ use have not been demonstrated**.
   macOS ARM64 and macOS Intel). It does not replace the legacy release matrix.
   Exact-candidate hosted results, actual downloads and native loads remain open.
 
+## Linux SDK declaration gate
+
+The Linux qualification provisions the upstream obs-websocket API header at
+the same pinned revision and SHA-256 used by the shared build. The compiler
+receives that separate include directory and enables the vendor integration;
+`tools/check_api_surface.py --sdk-dir <libobs-headers> --header-dir
+<websocket-headers> --src src` scans both declaration roots. Missing or empty
+header roots and calls to undeclared symbols fail the check. The test-only
+WebSocket substitute is not an SDK declaration source.
+
+Run `python3 tests/test_api_surface.py` to exercise separate declarations,
+unknown-symbol rejection, and missing/empty header rejection independently
+of the installed SDK. The hosted workflow runs these cases before scanning
+the actual provisioned headers.
+
 ## Audit fixes checkpoint — 2026-12-15
 
 Local evidence only (no hosted run implied):

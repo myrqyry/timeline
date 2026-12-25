@@ -205,6 +205,20 @@ ${_usage_host:-}"
           -UOBS_DATA_DESTINATION
         )
 
+        # The dedicated Linux qualification supplies an independently pinned
+        # upstream WebSocket header. Build against the same declarations
+        # the API gate validates; never use the test-only substitute.
+        if [[ -n ${TIMELINE_WEBSOCKET_INCLUDE_DIR:-} ]]; then
+          if [[ ! -f ${TIMELINE_WEBSOCKET_INCLUDE_DIR}/obs-websocket-api.h ]]; then
+            log_error "Pinned obs-websocket-api.h not found in ${TIMELINE_WEBSOCKET_INCLUDE_DIR}"
+            return 2
+          fi
+          cmake_args+=(
+            -DENABLE_OBS_WEBSOCKET_VENDOR=ON
+            "-DOBS_WEBSOCKET_INCLUDE_DIR=${TIMELINE_WEBSOCKET_INCLUDE_DIR}"
+          )
+        fi
+
         local cmake_version
         read -r _ _ cmake_version <<< "$(cmake --version)"
 

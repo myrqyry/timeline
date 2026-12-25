@@ -62,15 +62,28 @@ jobs:
             libxcb1-dev \
             zlib1g-dev
 
+      - name: Provision pinned obs-websocket API
+        env:
+          TIMELINE_WEBSOCKET_INCLUDE_DIR: ${{ runner.temp }}/timeline-obs-websocket
+        run: |
+          mkdir -p "$TIMELINE_WEBSOCKET_INCLUDE_DIR"
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/obsproject/obs-websocket/1ef34bf48110c2a18184e50e41cd0b1a855e2147/lib/obs-websocket-api.h -o "$TIMELINE_WEBSOCKET_INCLUDE_DIR/obs-websocket-api.h"
+          printf '%s  %s\n' c29e8e38ee66c36db79cae86217ab0f270aad39f97e82090809d087c281b7948 "$TIMELINE_WEBSOCKET_INCLUDE_DIR/obs-websocket-api.h" | sha256sum -c -
+
       - name: Configure
         env:
           TIMELINE_OBS_COMPATIBILITY: ${{ matrix.obsCompatibility }}
+          TIMELINE_WEBSOCKET_INCLUDE_DIR: ${{ runner.temp }}/timeline-obs-websocket
         run: .github/scripts/build-ubuntu --target ubuntu-x86_64 --config RelWithDebInfo
 
-      # After Configure: .deps/<compat>/include/obs only exists once the
-      # pinned SDK has been provisioned there.
-      - name: Verify declared libobs API surface
-        run: python3 tools/check_api_surface.py --sdk-dir .deps/${{ matrix.obsCompatibility }}/include/obs --src src
+      # After Configure the libobs SDK and the separate pinned vendor header
+      # are the same declaration roots used by the compilation.
+      - name: Verify declared libobs and WebSocket API surface
+        env:
+          TIMELINE_WEBSOCKET_INCLUDE_DIR: ${{ runner.temp }}/timeline-obs-websocket
+        run: |
+          python3 tests/test_api_surface.py
+          python3 tools/check_api_surface.py --sdk-dir .deps/${{ matrix.obsCompatibility }}/include/obs --header-dir "$TIMELINE_WEBSOCKET_INCLUDE_DIR" --src src
 
       - name: Test under virtual X display
         env:

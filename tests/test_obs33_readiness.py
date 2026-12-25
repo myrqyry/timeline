@@ -42,6 +42,16 @@ assert "XDG_DATA_HOME" in cmake and ".local/share" in cmake
 build_script = (root / ".github/scripts/build-ubuntu").read_text()
 assert "-DTIMELINE_SYSTEM_INSTALL=ON" in build_script
 assert "-UOBS_PLUGIN_DESTINATION" in build_script and "-UOBS_DATA_DESTINATION" in build_script
+# The same pinned companion header must be passed to compilation and the
+# strict SDK declaration gate; a blanket symbol allowlist is not acceptable.
+assert "1ef34bf48110c2a18184e50e41cd0b1a855e2147/lib/obs-websocket-api.h" in workflow
+assert "c29e8e38ee66c36db79cae86217ab0f270aad39f97e82090809d087c281b7948" in workflow
+assert workflow.count("TIMELINE_WEBSOCKET_INCLUDE_DIR: ${{ runner.temp }}/timeline-obs-websocket") == 3
+assert '--header-dir "$TIMELINE_WEBSOCKET_INCLUDE_DIR"' in workflow
+assert 'python3 tests/test_api_surface.py' in workflow
+assert '-DOBS_WEBSOCKET_INCLUDE_DIR=${TIMELINE_WEBSOCKET_INCLUDE_DIR}' in build_script
+assert "-DENABLE_OBS_WEBSOCKET_VENDOR=ON" in build_script
+
 assert '"${CMAKE_INSTALL_LIBDIR}/obs-modules/plugins"' in cmake
 print("PASS: Timeline OBS33 SDK, runner, package and installation contracts")
 

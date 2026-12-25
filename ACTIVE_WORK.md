@@ -5,6 +5,10 @@
 
 Implement the accepted 100-item improvement program in [the roadmap](.meristem/TIMELINE_ROADMAP.md), preserve verified checkpoints, and qualify a specific candidate against [the release checklist](docs/RELEASE_CHECKLIST.md).
 
+## 2026-12-24 — Pinned WebSocket SDK declaration gate
+- Hosted Linux OBS31/32/33 qualification at db423ca failed on four existing obs-websocket static inline calls; the dedicated check scanned only libobs headers. Reproduced all four errors against the actual local SDK with its pinned WebSocket header moved into a disposable separate header root. Linux CI provisions the same SHA-256-pinned upstream header used by shared CI, passes it to CMake and the declaration gate, and does not whitelist missing calls. Missing/empty roots and unknown calls fail.
+- Split SDK RED→GREEN, four Python CLI tests, OBS33 configuration/runner/install readiness, explicit configured plugin compile command with vendor integration enabled and the separate header, local existing build and 7/7 strict Xvfb OBS32 CTest groups pass. No C++ runtime or data changed; hosted exact-candidate rerun pending. Apple Silicon runner acquisition cancellations are independent of this source fix.
+
 ## Current state — 2026-11-27
 
 - Branch `feat/timeline-runtime-improvements` at prior runtime checkpoint `a30efab` plus the individual-dock follow-up (see HEAD), based on shared CI checkpoint `f7503ce`. Local `main` and local tracking ref `origin/main` were both `b8adbda` when inspected; no new remote fetch is implied.
