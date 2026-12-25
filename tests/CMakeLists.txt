@@ -77,3 +77,8 @@ add_test(NAME music-intent COMMAND music-intent-test)
 add_executable(automation-rule-test automation-rule-test.cpp ../src/automation-rule.cpp)
 target_link_libraries(automation-rule-test PRIVATE Qt6::Core)
 add_test(NAME automation-rule COMMAND automation-rule-test)
+
+add_executable(browser-signal-test browser-signal-test.cpp)
+target_include_directories(browser-signal-test PRIVATE ../src)
+target_link_libraries(browser-signal-test PRIVATE Qt6::Core OBS::libobs)
+add_test(NAME browser-signal COMMAND browser-signal-test)

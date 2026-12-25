@@ -15,6 +15,7 @@
 #include "chat-triggers.h"
 #include "crowd-conductor.h"
 #include "production-morph.h"
+#include "browser-link.h"
 #include <mutex>
 #include <memory>
 #include "rhythm-triggers.h"
@@ -30,6 +31,7 @@ static std::unique_ptr<mqr::RhythmTriggers> rhythmTriggers;
 static std::unique_ptr<ChatTriggers> chatTriggers;
 static std::unique_ptr<CrowdConductor> crowdConductor;
 static std::unique_ptr<ProductionMorph> productionMorph;
+static std::unique_ptr<BrowserLink> browserLink;
 static QPointer<MacroStripDock> g_macroStripDock;
 static obs_frontend_event_cb g_macroStripEventCb = nullptr;
 static QPointer<QTimer> g_transportTimer;
@@ -130,12 +132,18 @@ static void macroStripFrontendEvent(enum obs_frontend_event event, void *private
 	case OBS_FRONTEND_EVENT_FINISHED_LOADING:
 		g_nativeActionsFrontendLoaded = true;
 		g_nativeActionsReady = true;
+		if (browserLink)
+			browserLink->setReady(true);
 		break;
 	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED:
 		g_nativeActionsReady = g_nativeActionsFrontendLoaded;
+		if (browserLink)
+			browserLink->setReady(g_nativeActionsReady);
 		break;
 	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING:
 	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP:
+		if (browserLink)
+			browserLink->setReady(false);
 		g_nativeActionsReady = false;
 		if (g_timelineDock)
 			g_timelineDock->clearMusicIntent();
@@ -145,6 +153,8 @@ static void macroStripFrontendEvent(enum obs_frontend_event event, void *private
 		}
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
+		if (browserLink)
+			browserLink->setReady(false);
 		g_frontendExited = true;
 		if (g_transportTimer)
 			g_transportTimer->stop();
@@ -227,6 +237,8 @@ bool obs_module_load(void)
 		return (crowdConductor && crowdConductor->armed()) ||
 		       (g_timelineDock && g_timelineDock->morphBlocked());
 	});
+	browserLink = std::make_unique<BrowserLink>(
+		[](synapse_music_intent_v1 &value) { return timeline_music_intent_v1(&value, sizeof(value)); });
 	obs_frontend_add_save_callback(macroStripSaveCallback, nullptr);
 	g_macroStripEventCb = macroStripFrontendEvent;
 	obs_frontend_add_event_callback(g_macroStripEventCb, nullptr);
@@ -241,6 +253,7 @@ bool obs_module_load(void)
 
 void obs_module_unload(void)
 {
+	browserLink.reset();
 	productionMorph.reset();
 	crowdConductor.reset();
 	chatTriggers.reset();

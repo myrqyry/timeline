@@ -522,3 +522,27 @@ Rhythm trigger usability: mode-specific cells now explicitly distinguish
 missing/empty cells retain their inheritance behavior. The table shows
 the latest received connection/state and a non-executing preview of the
 selected effective action. Missing actions are labeled unavailable.
+
+
+### Synapse Browser Link
+
+Add the Overlay Kit or Hitumote page as an OBS Browser Source (hosted URL,
+local server, or portable HTML). Open **Tools → Synapse Browser Link**, check
+the sources you want to react, and Save. The list uses actual Browser Source
+names, and the dialog reports whether Crowd Conductor and authored music
+intent currently supply observations. There is no separate service, port,
+token, or browser configuration. A link stays with its source across renames
+and scene-collection saves; replacing its URL or local file requires checking
+it again. Uncheck a source to retire the link. Hidden sources receive nothing
+and resume automatically when shown. Choose only trusted overlay pages.
+
+The fixed source-local event `synapseBrowserSignalV1` carries normalized
+audience level/count and eight authored cue levels, with their original
+freshness deadline. Audience is the local Crowd Conductor aggregate, not
+room-specific chat evidence. It contains no usernames, room IDs, credentials,
+commands, music files, or arbitrary JavaScript. The observer expires audience
+after 750 ms, music after 100 ms, and the link heartbeat after one second.
+A missing provider is null, while a valid zero means a quiet or paused signal.
+The linked page decides its own presentation; Timeline never edits browser
+render settings or claims a browser acknowledgment. Timeline itself hosts this
+Synapse transport, so Synapse/Renderloom installation is not required.

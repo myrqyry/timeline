@@ -59,6 +59,7 @@ set(
   src/streamerbot-input.cpp
   src/crowd-conductor.cpp
   src/production-morph.cpp
+  src/browser-link.cpp
   src/automation-sequence-queue.cpp
   src/timeline-dock.cpp
   src/timeline-bank.cpp

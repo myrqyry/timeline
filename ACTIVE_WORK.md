@@ -1181,3 +1181,18 @@ watcher, actual visibility action, rename, Studio Mode and restart.
 VIS_FEATURE=1 VIS_EDIT=1 VIS_FLOW=1 passed 32/32 native checks: optical
 flow estimate present without an action, actual verified lost edge executes,
 rename and restart preserve the rule. Test-only change.
+
+## 2026-12-24: Synapse Browser Link
+
+Source-local OBS event subscription for Overlay Kit and Hitumote via Tools →
+Synapse Browser Link. Explicit selected UUID and persisted hashed destination;
+no socket/server/configuration, no credentials or control authority. Native
+audience and authored music levels independently expire at their original
+deadlines. Idle source scan 1 Hz; visible selected sources receive up to 30 Hz.
+Final strict CTest 7/7 (43.54s); real isolated OBS UI, Crowd Conductor and
+synthetic Browser Source procedure probe 15/15 plus saved link/decoy check.
+Actual production Chromium clients pass visual activation, expiry and reduced
+motion. Actual CEF mixed-plugin run confirmed selected browser heartbeat and
+unlinked decoy; full positive CEF qualification blocked by GPU subprocess crash
+in allowlisted mount namespace, and mixed run did not complete. No live
+profile changes, installation, push or hardware performance claim.

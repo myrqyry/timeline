@@ -1207,3 +1207,23 @@ shader readback, path replacement, rebind, speed rejection, stop and
 removal). The new binding's native methods were exercised directly;
 the menu's interactive visual appearance was not separately qualified.
 Timeline CTest 5/5 passed. No live profile changes.
+
+
+#### Synapse Browser Link
+
+`browser-link.cpp` owns one GUI-thread timer and a bounded collection of
+linked UUIDs. It enumerates at one-second intervals; idle scanning is 1 Hz,
+active dispatch up to 30 Hz to visible source-local `javascript_event` procs.
+Source private settings persist only the SHA-256 destination fingerprint.
+The fingerprint is revalidated at dispatch, so changing a URL or local file
+stops delivery and source renames do not. The selection dialog preflights
+source identity before storing any changes. Collection transitions and exit
+stop the timer, retire targets and dismiss the dialog. `browser-signal-v1.h`
+projects the validated existing provider ABI values into a bounded JSON
+observation. It translates original monotonic age to wall-clock milliseconds
+without extending freshness. No network endpoint or action surface exists.
+
+The native test fixture compares exact deadlines and actual libobs procedure
+routing, and the separate manual probe exercises the real Timeline source-link
+dialog and Crowd Conductor with a synthetic browser procedure. An additional
+manual CEF diagnostic accepts built Overlay Kit and Hitumote directories.
