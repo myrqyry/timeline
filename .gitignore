@@ -48,3 +48,8 @@
 # meristem:local-ignore:start
 .meristem/local/
 # meristem:local-ignore:end
+
+# Static user-facing showcase and its native capture runner
+!/site/
+!/scripts/
+/site/__pycache__/

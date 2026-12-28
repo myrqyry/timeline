@@ -1,0 +1,56 @@
+name: Timeline showcase
+on:
+  push:
+    branches: [main]
+    paths: ['site/**', 'scripts/*showcase*', 'tests/native/showcase-*', '.github/workflows/pages.yml']
+  pull_request:
+    paths: ['site/**', 'scripts/*showcase*', 'tests/native/showcase-*', '.github/workflows/pages.yml']
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the verified user guide to GitHub Pages from main
+        type: boolean
+        default: false
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: timeline-showcase-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify captured native screenshots and browser UX
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+          python scripts/verify-showcase.py --browser
+      - uses: actions/upload-pages-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+        with:
+          path: site
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v5
+      - name: Publish user guide
+        id: deployment
+        uses: actions/deploy-pages@v4

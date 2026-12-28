@@ -16,6 +16,8 @@ sequences, or build your own live control surface with Macro Strip.
 
 ![Timeline compact mode](docs/screenshots/synthwave84/timeline-compact.png)
 
+[**Interactive user guide and native screenshots →**](https://myrqyry.github.io/timeline/)
+
 [Getting started](#getting-started) · [Installation](#installation) · [Timeline](#timeline) · [Macro Strip](#macro-strip) ·
 [Saving and recovery](#compatibility-and-saved-state) · [Shortcuts](#keyboard-shortcuts) · [Documentation](#documentation)
 
