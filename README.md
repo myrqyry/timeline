@@ -469,14 +469,18 @@ Only play timeline files you trust; they can change your OBS state.
 | Local Linux OBS32, checkpoint `380d9ed` | 141/141 strict Qt/libobs checks, no failures or skips; 41/41 native OBS checks including Record visibility, real menu clicks and restart. |
 | Macro Strip layout, checkpoint `00c0547` | 34/34 native checks each in dark and light Colorway styles, including aligned captions, miniature grids, normal/compact modes and restart. |
 | [Shared workflow 49516019208](https://github.com/myrqyry/timeline/actions/runs/49516019208), `33ed10d` | Both Linux and both Windows SDK legs passed; all four macOS jobs failed on a Qt JSON range-loop warning. |
+| [December 24 shared run 51715972627](https://github.com/myrqyry/timeline/actions/runs/51715972627), `ca7edff` | Seven of eight caller jobs passed, including all macOS and both Linux; Windows OBS33 caller verification failed. |
+| [Linux Build](https://github.com/myrqyry/timeline/actions/runs/51715972157), [sanitizer](https://github.com/myrqyry/timeline/actions/runs/51715972218) and [template build](https://github.com/myrqyry/timeline/actions/runs/51715972200), `ca7edff` | All Linux OBS31/32/33 declaration/build gates and hosted ASan/UBSan passed; the separate template jobs passed, with release creation skipped. |
 | Local strict regression, December 15 | 171 Qt passes and six CTest groups at 33ed10d; no failures or skips. |
 | [Earlier successful package run](https://github.com/myrqyry/timeline/actions/runs/46099089314), `9d657eb` | All eight OBS32/33 platform/SDK jobs passed. These packages predate the latest Macro Strip and toolbar changes. |
 
 Windows/macOS compilation and packaging do not establish interactive runtime
 support. Native runtime acceptance, frame-time profiling and clean-upgrade
 gates remain open. The blank-area menu regression completes locally and
-the later shared Linux OBS33 job passed. Separate legacy Linux and
-sanitizer workflows have configuration failures; see [shared CI](.github/scripts/SHARED-CI.md).
+the later shared Linux OBS33 job passed. Earlier legacy Linux and
+sanitizer workflow failures are superseded by the December 24 passing runs
+above; the shared Windows OBS33 failure remains open. See
+[shared CI](.github/scripts/SHARED-CI.md).
 
 The Synthwave 84 examples are earlier production-widget captures using
 synthetic sources; the latest Scenes and Record crops come from isolated
